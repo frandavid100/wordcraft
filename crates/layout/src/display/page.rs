@@ -1,6 +1,6 @@
 use super::glyphs::{Authors, upright_east_asian};
 use super::lines::{LineRender, lines};
-use super::objects::{ShapeLook, effects_in, graphic_draws, object_draws, shape_draws, spun};
+use super::objects::{ShapeLook, effects_in, graphic_draws, object_draws, picture_draws, shape_draws, spun};
 use super::options::{DisplayOptions, Hidden, MarkupOptions};
 use super::paint::Stroke;
 use super::{
@@ -525,7 +525,11 @@ fn item_in(doc: &Document, it: &Placed, opts: &DisplayOptions, authors: &Authors
             spun(
                 *spin,
                 *rect,
-                vec![Draw::Image { rect: *rect, media: media.clone(), crop: *crop, link, alpha, alt: String::new(), fx: *fx, decorative: false }],
+                picture_draws(
+                    *rect,
+                    Draw::Image { rect: *rect, media: media.clone(), crop: *crop, link, alpha, alt: String::new(), fx: *fx, decorative: false },
+                    fx.outline,
+                ),
                 out,
             )
         }

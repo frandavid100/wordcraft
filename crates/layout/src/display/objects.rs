@@ -620,6 +620,31 @@ pub(super) fn spun(spin: Spin, rect: Rect, items: Vec<Draw>, out: &mut Vec<Draw>
     }
 }
 
+/// A picture `image` in `rect` and its outline, stroked on the edge of the picture's frame: turned
+/// with it when both are drawn inside its spin. Each line of a compound outline is a rectangle of
+/// its own, dashed in multiples of its own width. A width of 0 is a hairline.
+pub(super) fn picture_draws(rect: Rect, image: Draw, outline: Option<wordcraft_doc::picfx::PicOutline>) -> Vec<Draw> {
+    let mut out = vec![image];
+    let Some(o) = outline else { return out };
+    let dash = o.dash.line_dash();
+    out.extend(o.compound.lines(o.points()).into_iter().map(|(offset, width)| {
+        // A frame narrower than an inner line's inset shrinks to its centre line, never inside out.
+        let (dx, dy) = (offset.max(-rect.w / 2.0), offset.max(-rect.h / 2.0));
+        Draw::Shape {
+            rect: Rect::new(rect.x - dx, rect.y - dy, rect.w + 2.0 * dx, rect.h + 2.0 * dy),
+            kind: ShapeKind::Rectangle,
+            fill: None,
+            stroke: Some(o.color),
+            stroke_width: width,
+            dash: if width > 0.0 { dash.pattern(width) } else { Vec::new() },
+            cap: Default::default(),
+            effects: Default::default(),
+            corner: None,
+        }
+    }));
+    out
+}
+
 /// A picture, shape or group drawn in `rect` (its unturned frame), turned by its own spin about
 /// the rect's centre; a group's members are turned inside it. `outer` is the spin it is already
 /// drawn inside (its group's). Nothing for anything else.
@@ -632,16 +657,20 @@ pub(super) fn object_draws(o: &InlineObject, rect: Rect, outer: Spin, alpha: f32
             spun(
                 own,
                 rect,
-                vec![Draw::Image {
+                picture_draws(
                     rect,
-                    media: media.clone(),
-                    crop: *crop,
-                    link: link.map(str::to_owned),
-                    alpha,
-                    alt: alt.clone(),
-                    fx: *fx,
-                    decorative,
-                }],
+                    Draw::Image {
+                        rect,
+                        media: media.clone(),
+                        crop: *crop,
+                        link: link.map(str::to_owned),
+                        alpha,
+                        alt: alt.clone(),
+                        fx: *fx,
+                        decorative,
+                    },
+                    fx.outline,
+                ),
                 out,
             )
         }

@@ -25,12 +25,14 @@
 //! `blacklevel` 0.35 (Washout) as 0.30, +205.3, the same as `a:lum` (70 000, −70 000), and
 //! `gain` 1, `blacklevel` 0.2 as the very same picture as `bright="40000"`.
 
+use crate::line_dash::LineDash;
+use crate::props::Rgb;
 use serde::{Deserialize, Serialize};
 
 /// The largest magnitude of a correction (100 %).
 pub const FX_MAX: i32 = 100_000;
 
-/// Brightness, contrast and transparency of a picture (see the module docs).
+/// Brightness, contrast, transparency and outline of a picture (see the module docs).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PicFx {
@@ -40,17 +42,143 @@ pub struct PicFx {
     pub contrast: i32,
     /// 0 (opaque) ..= 100 000 (invisible).
     pub transparency: i32,
+    /// The line around the picture's frame (`a:ln` in `pic:spPr`); it doesn't take part in the
+    /// picture's transparency.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<PicOutline>,
+}
+
+/// EMUs in a point.
+const EMU_PER_POINT: f32 = 12_700.0;
+/// The widest outline, points.
+pub const MAX_OUTLINE: f32 = 100.0;
+
+/// A picture's outline: a line `width` EMUs wide in all, centred on the edge of its frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PicOutline {
+    pub color: Rgb,
+    pub width: u32,
+    #[serde(default, skip_serializing_if = "OutlineDash::is_solid")]
+    pub dash: OutlineDash,
+    #[serde(default, skip_serializing_if = "CompoundLine::is_single")]
+    pub compound: CompoundLine,
+}
+
+impl PicOutline {
+    /// An outline `width` points wide (bounded to 0..=[`MAX_OUTLINE`]).
+    pub fn new(color: Rgb, width: f32, dash: OutlineDash, compound: CompoundLine) -> PicOutline {
+        let width = if width.is_finite() { width.clamp(0.0, MAX_OUTLINE) } else { 0.0 };
+        PicOutline { color, width: (width * EMU_PER_POINT).round() as u32, dash, compound }
+    }
+
+    /// Its whole width, points.
+    pub fn points(&self) -> f32 {
+        (self.width as f32 / EMU_PER_POINT).min(MAX_OUTLINE)
+    }
+}
+
+/// The preset dashes of [`LineDash`], in a form that can be copied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OutlineDash {
+    #[default]
+    Solid,
+    Dot,
+    Dash,
+    LongDash,
+    DashDot,
+    LongDashDot,
+    LongDashDotDot,
+    SystemDash,
+    SystemDot,
+    SystemDashDot,
+    SystemDashDotDot,
+}
+
+impl OutlineDash {
+    pub fn is_solid(&self) -> bool {
+        *self == Self::Solid
+    }
+
+    pub fn line_dash(self) -> LineDash {
+        match self {
+            Self::Solid => LineDash::Solid,
+            Self::Dot => LineDash::Dot,
+            Self::Dash => LineDash::Dash,
+            Self::LongDash => LineDash::LongDash,
+            Self::DashDot => LineDash::DashDot,
+            Self::LongDashDot => LineDash::LongDashDot,
+            Self::LongDashDotDot => LineDash::LongDashDotDot,
+            Self::SystemDash => LineDash::SystemDash,
+            Self::SystemDot => LineDash::SystemDot,
+            Self::SystemDashDot => LineDash::SystemDashDot,
+            Self::SystemDashDotDot => LineDash::SystemDashDotDot,
+        }
+    }
+}
+
+/// An outline's compound type (`a:ln/@cmpd`, ECMA-376 §20.1.10.15): one line, or two or three
+/// parallel ones sharing its width.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompoundLine {
+    #[default]
+    Single,
+    Double,
+    /// A thick line outside a thin one.
+    ThickThin,
+    /// A thin line outside a thick one.
+    ThinThick,
+    /// A thick line between two thin ones.
+    Triple,
+}
+
+impl CompoundLine {
+    pub fn is_single(&self) -> bool {
+        *self == Self::Single
+    }
+
+    /// The parallel lines of an outline `width` points wide, outermost first: how far outside the
+    /// outline's centre each one's centre is, and its own width. Lines and gaps share the width:
+    /// thirds for Double, quarters for the thick and thin pair, sixths for Triple.
+    pub fn lines(self, width: f32) -> Vec<(f32, f32)> {
+        let half = width / 2.0;
+        match self {
+            Self::Single => vec![(0.0, width)],
+            Self::Double => {
+                let u = width / 3.0;
+                vec![(u, u), (-u, u)]
+            }
+            Self::ThickThin => {
+                let u = width / 4.0;
+                vec![(half - u, 2.0 * u), (-half + u / 2.0, u)]
+            }
+            Self::ThinThick => {
+                let u = width / 4.0;
+                vec![(half - u / 2.0, u), (-half + u, 2.0 * u)]
+            }
+            Self::Triple => {
+                let u = width / 6.0;
+                vec![(half - u / 2.0, u), (0.0, 2.0 * u), (-half + u / 2.0, u)]
+            }
+        }
+    }
 }
 
 impl PicFx {
     /// Corrections clamped to their ranges.
     pub fn new(bright: i32, contrast: i32, transparency: i32) -> PicFx {
-        PicFx { bright: bright.clamp(-FX_MAX, FX_MAX), contrast: contrast.clamp(-FX_MAX, FX_MAX), transparency: transparency.clamp(0, FX_MAX) }
+        PicFx {
+            bright: bright.clamp(-FX_MAX, FX_MAX),
+            contrast: contrast.clamp(-FX_MAX, FX_MAX),
+            transparency: transparency.clamp(0, FX_MAX),
+            outline: None,
+        }
     }
 
     /// The same corrections, each clamped to its range (for values that came from anywhere).
     pub fn clamped(self) -> PicFx {
-        PicFx::new(self.bright, self.contrast, self.transparency)
+        PicFx { outline: self.outline, ..PicFx::new(self.bright, self.contrast, self.transparency) }
     }
 
     /// No correction at all.
@@ -174,7 +302,7 @@ mod tests {
     #[test]
     fn hostile_values_clamp() {
         for v in [i32::MIN, -100_001, 0, 100_001, i32::MAX] {
-            let fx = PicFx { bright: v, contrast: v, transparency: v };
+            let fx = PicFx { bright: v, contrast: v, transparency: v, outline: None };
             let _ = fx.table();
             assert!((0.0..=1.0).contains(&fx.opacity()));
             let mut px = [1u8, 2, 3, 4];
@@ -186,5 +314,26 @@ mod tests {
         // Contrast 100 %: a threshold at mid-grey, no NaN.
         let t = PicFx::new(0, FX_MAX, 0).table();
         assert_eq!((t[0], t[127], t[128], t[255]), (0, 0, 255, 255));
+    }
+
+    #[test]
+    fn compound_lines_fill_the_outlines_band() {
+        for c in [CompoundLine::Single, CompoundLine::Double, CompoundLine::ThickThin, CompoundLine::ThinThick, CompoundLine::Triple] {
+            let lines = c.lines(12.0);
+            let (first, last) = (lines[0], lines[lines.len() - 1]);
+            assert!((first.0 + first.1 / 2.0 - 6.0).abs() < 1e-4, "{c:?} reaches the outer edge");
+            assert!((last.0 - last.1 / 2.0 + 6.0).abs() < 1e-4, "{c:?} reaches the inner edge");
+            assert!(lines.windows(2).all(|l| l[0].0 - l[0].1 / 2.0 > l[1].0 + l[1].1 / 2.0), "{c:?} leaves gaps");
+        }
+    }
+
+    #[test]
+    fn an_outline_survives_clamping_and_is_bounded() {
+        let outline = PicOutline::new(Rgb(1, 2, 3), 1e9, OutlineDash::Dash, CompoundLine::Double);
+        assert_eq!(outline.points(), MAX_OUTLINE);
+        assert_eq!(PicOutline::new(Rgb::BLACK, f32::NAN, OutlineDash::Solid, CompoundLine::Single).width, 0);
+        let fx = PicFx { outline: Some(outline), ..Default::default() };
+        assert!(!fx.is_identity() && fx.clamped() == fx);
+        assert!(!serde_json::to_string(&PicFx::default()).unwrap().contains("outline"));
     }
 }

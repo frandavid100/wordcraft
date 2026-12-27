@@ -1021,6 +1021,54 @@ fn picture_brightness_contrast_transparency() {
     assert!(!top.iter().any(|p| p[0] == 100));
 }
 
+/// A picture's outline is centred on its frame's edge, turns with it, ignores the picture's own
+/// transparency, and a double one shows what is under it between its two lines.
+#[test]
+fn picture_outline_is_drawn_around_its_frame() {
+    use wordcraft_doc::para::{Anchor, Float, InlineObject, Wrap};
+    use wordcraft_doc::picfx::{CompoundLine, OutlineDash, PicFx, PicOutline};
+    let mut d = Document::new();
+    let png = wordcraft_geom::picture::encode_format(
+        &image::DynamicImage::from(image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 0, 0, 255]))),
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    let media = d.add_media(png, "png");
+    let mut p = wordcraft_doc::Paragraph::new();
+    let mut add = |x: f32, rot: f32, transparency: i32, dash: OutlineDash, compound: CompoundLine| {
+        let obj = InlineObject::Image {
+            media: media.clone(),
+            w: 100.0,
+            h: 60.0,
+            alt: String::new(),
+            float: Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Page, v_rel: Anchor::Page, x, y: 300.0, rot, ..Default::default() },
+            crop: [0.0; 4],
+            fx: PicFx { outline: Some(PicOutline::new(Rgb(0, 0, 200), 12.0, dash, compound)), ..PicFx::new(0, 0, transparency) },
+            ole: None,
+        };
+        p.insert_object(0, obj, &Default::default()).unwrap();
+    };
+    add(50.0, 0.0, 100_000, OutlineDash::Solid, CompoundLine::Single);
+    add(200.0, 90.0, 0, OutlineDash::Solid, CompoundLine::Single);
+    add(350.0, 0.0, 0, OutlineDash::Solid, CompoundLine::Double);
+    add(480.0, 0.0, 100_000, OutlineDash::Dash, CompoundLine::Single);
+    d.body = vec![wordcraft_doc::para_block(p)];
+    let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
+    let img = render_page(&d, &l.pages[0], 1.0, &RenderOptions::default());
+    let blue = |x: u32, y: u32| img.pixel(x, y) == [0, 0, 200, 255];
+    // Both sides of the frame's left edge, and nothing past the band; the picture itself is invisible.
+    assert!(blue(46, 330) && blue(53, 330));
+    assert_eq!([img.pixel(40, 330), img.pixel(100, 330)], [[255; 4]; 2]);
+    // Turned 90° about its centre (250, 330): 60 wide and 100 tall.
+    assert!(blue(217, 330) && blue(250, 277) && !blue(200, 330));
+    // Double: line, gap (paper outside the edge, picture inside), line.
+    assert!(blue(345, 330) && blue(354, 330));
+    assert_eq!([img.pixel(349, 330), img.pixel(351, 330)], [[255; 4], [200, 0, 0, 255]]);
+    // Dashed: both line and gap along the top edge.
+    let top: Vec<bool> = (490..570).map(|x| blue(x, 300)).collect();
+    assert!(top.contains(&true) && top.contains(&false));
+}
+
 /// A letterhead's page frame (a `frame` shape in the header) is drawn as a border with a hole,
 /// not a filled box over the whole page.
 #[test]
