@@ -314,10 +314,10 @@ fn draw_glyph_runs(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
             end_k -= 1;
         }
         let thick = (st.size / 18.0).max(0.5);
-        let underline = match (ins_mark, del_mark) {
-            (Some(InsertMark::Underline), _) | (_, Some(DeleteMark::Underline)) => Underline::Single,
-            (Some(InsertMark::DoubleUnderline), _) | (_, Some(DeleteMark::DoubleUnderline)) => Underline::Double,
-            _ => rc.underline,
+        let (underline, by_word) = match (ins_mark, del_mark) {
+            (Some(InsertMark::Underline), _) | (_, Some(DeleteMark::Underline)) => (Underline::Single, false),
+            (Some(InsertMark::DoubleUnderline), _) | (_, Some(DeleteMark::DoubleUnderline)) => (Underline::Double, false),
+            _ => (rc.underline, rc.underline_words),
         };
         let double = rc.double_strike || del_mark == Some(DeleteMark::DoubleStrikethrough);
         let struck = rc.strike || double || ins_mark == Some(InsertMark::Strikethrough) || del_mark == Some(DeleteMark::Strikethrough);
@@ -326,14 +326,10 @@ fn draw_glyph_runs(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
             if underline != Underline::None {
                 let uy = base - st.shift + st.size * 0.12;
                 let ucolor = rc.underline_color.unwrap_or(color);
-                if underline == Underline::Words {
-                    let words = word_spans(pl, line, (run_start, end_k), x, (x0, x1));
-                    for (a, b) in words {
-                        out.push(Draw::Line { x0: a, y0: uy, x1: b, y1: uy, width: thick, color: ucolor, stroke: Stroke::Solid, alpha, text_bg });
-                    }
-                } else {
-                    let w = if underline == Underline::Thick { thick * 2.0 } else { thick };
-                    out.push(Draw::Line { x0, y0: uy, x1, y1: uy, width: w, color: ucolor, stroke: stroke_of(underline), alpha, text_bg });
+                let lines = if by_word { word_spans(pl, line, (run_start, end_k), x, (x0, x1)) } else { vec![(x0, x1)] };
+                let width = if underline == Underline::Thick { thick * 2.0 } else { thick };
+                for (x0, x1) in lines {
+                    out.push(Draw::Line { x0, y0: uy, x1, y1: uy, width, color: ucolor, stroke: stroke_of(underline), alpha, text_bg });
                 }
             }
             if struck {
@@ -397,7 +393,7 @@ fn emphasis_mark(mark: wordcraft_doc::props::EmphasisMark, cx: f32, base: f32, s
 }
 
 /// The words among clusters `k0..k1` that lie inside `(x0, x1)`, as their left and right edges:
-/// a Words underline draws one line per word, since flat-ended lines per letter would show seams
+/// a words-only underline draws one line per word, since flat-ended lines per letter would show seams
 /// where they meet.
 fn word_spans(pl: &ParaLayout, line: &crate::para::Line, (k0, k1): (usize, usize), x: f32, (x0, x1): (f32, f32)) -> Vec<(f32, f32)> {
     let mut words: Vec<(f32, f32)> = Vec::new();

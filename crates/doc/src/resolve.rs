@@ -24,6 +24,8 @@ pub struct ResolvedChar {
     pub italic: bool,
     pub underline: Underline,
     pub underline_color: Option<Rgb>,
+    /// The underline skips the spaces between words.
+    pub underline_words: bool,
     pub strike: bool,
     pub double_strike: bool,
     pub color: TextColor,
@@ -90,6 +92,7 @@ impl From<&CharProps> for ResolvedChar {
             italic: c.italic.unwrap_or(false),
             underline: c.underline.unwrap_or_default(),
             underline_color: c.underline_color,
+            underline_words: c.skips_spaces(),
             strike: c.strike.unwrap_or(false),
             double_strike: c.double_strike.unwrap_or(false),
             color: c.color.unwrap_or_default(),

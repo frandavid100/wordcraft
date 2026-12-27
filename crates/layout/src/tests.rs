@@ -6844,6 +6844,27 @@ fn words_underline_draws_one_line_per_word() {
 }
 
 #[test]
+fn any_underline_style_can_skip_the_spaces() {
+    use wordcraft_doc::props::Underline;
+    for style in [Underline::Single, Underline::Double, Underline::Thick, Underline::Dotted, Underline::Wave] {
+        let mut d = Document::from_text("ab cd");
+        let mut set = |words| {
+            d.format_range(&Pos::body(0, 0), &Pos::body(0, 5), &|c| (c.underline, c.underline_words) = (Some(style), words)).unwrap();
+            border_lines(&d)
+        };
+        let whole = set(None);
+        assert_eq!(whole.len(), 1, "{style:?}: {whole:?}");
+        let words = set(Some(true));
+        assert_eq!(words.len(), 2, "{style:?}: {words:?}");
+        assert!(words[0].2 < words[1].0, "{style:?}: the space has no line: {words:?}");
+    }
+    // Turned off over a style's Words, it is a plain line.
+    let mut d = Document::from_text("ab cd");
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, 5), &|c| (c.underline, c.underline_words) = (Some(Underline::Words), Some(false))).unwrap();
+    assert_eq!(border_lines(&d).len(), 1);
+}
+
+#[test]
 fn paragraph_border_lines_meet_in_square_corners() {
     use wordcraft_doc::props::{Border, Borders};
     let mut d = Document::from_text("Boxed");

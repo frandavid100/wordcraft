@@ -365,6 +365,10 @@ pub struct CharProps {
     /// Tracked formatting change (`w:rPrChange`): the formatting before it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fmt_change: Option<Box<PropChange<CharProps>>>,
+    /// Whether the underline skips the spaces between words, whatever its style. Unset, only
+    /// [`Underline::Words`] skips them. Last, so that positional arguments keep their places.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underline_words: Option<bool>,
 }
 
 /// East Asian typography settings of a run (ISO/IEC 29500-1 §17.3.2.10, `w:eastAsianLayout`):
@@ -541,6 +545,11 @@ pub struct NumChange {
 }
 
 impl CharProps {
+    /// Whether an underline of this run leaves out the spaces between words.
+    pub fn skips_spaces(&self) -> bool {
+        self.underline_words.unwrap_or(self.underline == Some(Underline::Words))
+    }
+
     /// The same formatting outside a hyperlink: no link target, and no "Hyperlink" character
     /// style that came with it. What a paragraph mark or text typed next to a link gets.
     pub fn unlinked(&self) -> CharProps {
@@ -562,8 +571,8 @@ impl CharProps {
     }
 
     fn minus_text_style(&mut self, base: &CharProps) {
-        drop_same_fields!(self, base; style, font, sym_font, size, bold, italic, underline, underline_color, strike, double_strike, color, highlight,
-            shading, border, vert_align, caps, small_caps, hidden, spacing, scale, position, kern, outline, shadow, emboss, engrave, lang, no_proof, rtl);
+        drop_same_fields!(self, base; style, font, sym_font, size, bold, italic, underline, underline_color, underline_words, strike, double_strike, color,
+            highlight, shading, border, vert_align, caps, small_caps, hidden, spacing, scale, position, kern, outline, shadow, emboss, engrave, lang, no_proof, rtl);
     }
 
     fn minus_run_visibility(&mut self, base: &CharProps) {
@@ -602,8 +611,8 @@ impl CharProps {
     }
 
     fn overlay_text_style(&mut self, patch: &CharProps) {
-        overlay_fields!(self, patch; style, font, sym_font, size, bold, italic, underline, underline_color, strike, double_strike, color, highlight,
-            shading, border, vert_align, caps, small_caps, hidden, spacing, scale, position, kern, outline, shadow, emboss, engrave, lang, no_proof, rtl);
+        overlay_fields!(self, patch; style, font, sym_font, size, bold, italic, underline, underline_color, underline_words, strike, double_strike, color,
+            highlight, shading, border, vert_align, caps, small_caps, hidden, spacing, scale, position, kern, outline, shadow, emboss, engrave, lang, no_proof, rtl);
     }
 
     fn overlay_run_visibility(&mut self, patch: &CharProps) {

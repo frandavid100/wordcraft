@@ -83,6 +83,8 @@ fn every_char_prop_round_trips() {
         italic: Some(false),
         underline: Some(Underline::DotDash),
         underline_color: Some(Rgb(1, 2, 3)),
+        // Written by Leaf's craft-docx only, whose own tests cover it.
+        underline_words: None,
         strike: Some(true),
         double_strike: Some(false),
         color: Some(TextColor::Rgb(Rgb(0xAA, 0x10, 0x20))),

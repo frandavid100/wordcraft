@@ -94,7 +94,7 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"value"?: bool}"#),
         CommandSpec::new("format.underline", "Underline", "Home › Font", underline)
             .key("Mod+U")
-            .params(r#"{"value"?: bool, "style"?: "single|double|thick|dotted|dash|dotDash|dotDotDash|wave|words"}"#),
+            .params(r#"{"value"?: bool, "style"?: "single|double|thick|dotted|dash|dotDash|dotDotDash|wave|words", "words"?: bool (skip the spaces, whatever the style), "keepWords"?: bool (with style: go on skipping them where the text does)}"#),
         CommandSpec::new("format.doubleUnderline", "Double Underline", "Home › Font › Underline", |s, _| {
             underline(s, &json!({"style": "double"}))
         })
@@ -406,15 +406,39 @@ fn toggle(s: &mut Session, v: &Value, get: fn(&ResolvedChar) -> bool, set: fn(&m
     apply(s, &|c| set(c, on))
 }
 
+/// `format.underline`: the line's `style`, on or off.
+///
+/// Skipping the spaces between words is a property of its own: `words` alone changes only that.
+/// A plain line that skips them is stored as [`Underline::Words`], which every format has.
 fn underline(s: &mut Session, v: &Value) -> CmdResult {
     let style = p::str(v, "style").map(Underline::from_ooxml);
+    let words = p::bool(v, "words");
+    if let (Some(words), None, None) = (words, p::bool(v, "value"), style) {
+        return apply(s, &|c| set_words(c, words));
+    }
+    let keep = p::bool(v, "keepWords").unwrap_or(false);
     let on = match (p::bool(v, "value"), style) {
         (Some(b), _) => b,
         (None, Some(_)) => true,
         (None, None) => turns_on(s, |r| r.underline != Underline::None),
     };
     let u = if on { style.unwrap_or(Underline::Single) } else { Underline::None };
-    apply(s, &|c| c.underline = Some(u))
+    apply(s, &|c| {
+        let words = words.or_else(|| (keep && c.skips_spaces()).then_some(true));
+        (c.underline, c.underline_words) = (Some(u), None);
+        if let Some(words) = words.filter(|_| u != Underline::None) {
+            set_words(c, words);
+        }
+    })
+}
+
+fn set_words(c: &mut wordcraft_doc::CharProps, words: bool) {
+    let plain = matches!(c.underline, Some(Underline::Single | Underline::Words));
+    if plain {
+        c.underline = Some(if words { Underline::Words } else { Underline::Single });
+    }
+    // Text without a line of its own may take one from its style: say it either way.
+    c.underline_words = if plain { None } else { Some(words) };
 }
 
 /// `format.font`: `name` is the font (Latin text, and Persian/Arabic text too); `eastAsia` sets the
@@ -1042,6 +1066,7 @@ fn compute_state(s: &Session) -> Value {
         "bold": s.math.as_ref().map_or_else(|| all.iter().all(shown_bold), |m| super::equation::bold_shown(s, m)),
         "italic": all.iter().all(shown_italic),
         "underline": all.iter().all(|r| r.underline != Underline::None),
+        "underlineWords": same(&|r| json!(r.underline_words)),
         "underlineColor": same(&|r| json!(r.underline_color.map_or_else(|| "auto".to_string(), |c| c.hex()))),
         "shading": same(&|r| json!(r.shading.map(|c| c.hex()))),
         "strike": all.iter().all(|r| r.strike),
