@@ -399,7 +399,7 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
         let legacy = table::float_offset_shift(ctx, t);
         let h: f32 = tl.rows.iter().map(|r| r.height).sum();
         if h <= pb.uncapped_bottom() - pb.top + 0.01 {
-            let Some((x, top)) = place_floating_table(ctx, pb, &tl, &f, legacy, block, body_top) else { return };
+            let Some((x, top)) = place_floating_table(ctx, pb, (t, &tl), &f, legacy, block, body_top) else { return };
             // Running on, it starts where it stands: at its own top (its vertical offset kept),
             // never above the text before it, and at the left edge clearing the floating tables
             // before it gave it.
@@ -779,14 +779,42 @@ fn table_space(space: Option<f32>) -> f32 {
     space.filter(|s| s.is_finite() && *s > 0.0).map_or(0.0, |s| s.min(MAX_TABLE_SPACE))
 }
 
+// A body block is either a paragraph or a table, so this cannot collide with a paragraph's
+// object index in the early-float map.
+const FLOATING_TABLE_OBJECT: usize = usize::MAX;
+
+/// Where the page's wrap areas hold floating table `block`, known from the page's start.
+fn seeded_table(pb: &PageBuilder, block: usize) -> Option<usize> {
+    let early = pb.early.get(&pb.pages.len().saturating_sub(1))?;
+    early.iter().position(|(b, k, _)| (*b, *k) == (block, FLOATING_TABLE_OBJECT)).filter(|k| *k < pb.seeded)
+}
+
+/// Remember a floating table which intersects earlier text. Like a floating drawing, it must
+/// be known before that text is laid out on the next pass. Keep an existing seed after the text
+/// moves clear of it, and replace that seed's exclusion instead of appending it twice.
+fn remember_floating_table(ctx: &mut Ctx, pb: &mut PageBuilder, block: usize, area: WrapArea, covers_text: bool) {
+    let page = pb.pages.len().saturating_sub(1);
+    let key = (block, FLOATING_TABLE_OBJECT);
+    let seed = seeded_table(pb, block);
+    let above = (area.0.y < pb.y - 0.5 && (covers_text || seed.is_some())).then(|| (page, area.clone()));
+    ctx.floats_above.insert(key, above);
+    if let Some(slot) = seed.and_then(|k| pb.excl.get_mut(k)) {
+        *slot = area.clone();
+    } else {
+        pb.excl.push(area.clone());
+    }
+    pb.float_tables.push(area.0);
+}
+
 /// Place floating table `tl` (`w:tblpPr`): at its own position, which takes no room in the text
-/// flow; the text after it wraps around it. `None` once placed; for a table placed relative to the
-/// paragraph that would run off the page and leaves no usable width beside it, nothing is placed
-/// and its left edge and top are returned: the caller runs it on in the text from there.
+/// flow; the text it meets before and after it wraps around it. `None` once placed; for a table
+/// placed relative to the paragraph that would run off the page and leaves no usable width beside
+/// it, nothing is placed and its left edge and top are returned: the caller runs it on in the
+/// text from there.
 fn place_floating_table(
     ctx: &mut Ctx,
     pb: &mut PageBuilder,
-    tl: &table::TableLayout,
+    (t, tl): (&wordcraft_doc::Table, &table::TableLayout),
     f: &TableFloat,
     legacy: f32,
     block: usize,
@@ -815,6 +843,14 @@ fn place_floating_table(
             h_area.0 - legacy,
             &obstacles,
         );
+        let r = if f.overlap && f.v_rel == Anchor::Paragraph { below_tables_before(r, dt, &pb.float_table_boxes) } else { r };
+        // Known from the page's start, a raised table stays where the text before it made room:
+        // moving with its paragraph, which that room pushed down, it would leave the gap empty.
+        let raised = f.v_rel == Anchor::Paragraph && f.v_align.is_none() && f.y <= -12.0;
+        let seed = raised.then(|| seeded_table(pb, block)).flatten().and_then(|k| pb.excl.get(k)).map(|(area, ..)| area.y + dt);
+        let r = seed.map_or(r, |y| Rect { y, ..r });
+        // Raised past the paper's edge it would not be seen at all.
+        let r = if f.v_rel == Anchor::Paragraph && r.y < 0.0 { Rect { y: pb.top, ..r } } else { r };
         let area = r.inset(-dl, -dt, -dr, -db);
         // A table placed relative to the paragraph that would run off the page runs on across the
         // pages in the text from where it stands when it leaves no usable width beside it, as Word
@@ -822,13 +858,26 @@ fn place_floating_table(
         // float, so the following text still wraps beside them. One placed on the page or margin
         // moves to the next page with its anchor, like Word, when it would cover the text already
         // on the page and doesn't fit below it.
-        if attempt == 0 && !pb.at_top() {
+        // Floating tables take no room in the text, so a page can hold some and still be at its top.
+        let moved_on = !pb.at_top() || (f.v_rel == Anchor::Paragraph && !pb.float_table_boxes.is_empty());
+        if attempt == 0 && moved_on {
             if f.v_rel == Anchor::Paragraph {
                 if r.bottom() > pb.bottom + 0.01 {
                     let col_left = pb.col_x();
                     let col_right = col_left + pb.col_w();
                     let side_room = (area.x.min(col_right) - col_left).max(col_right - area.right().max(col_left));
-                    if side_room < MIN_SPAN {
+                    // One placed above where its paragraph starts never splits: Word moves it whole
+                    // (all 50 such tables in 5,000 published documents, by the breaks Word saved).
+                    // Nor does one whose first row can't start here: the table then stands at its
+                    // offset on the next page, floating.
+                    let raised = f.y < 0.0 && f.v_align.is_none();
+                    let starts = || {
+                        t.rows
+                            .first()
+                            .zip(tl.rows.first())
+                            .is_some_and(|(row, laid)| row_can_start(ctx.doc, row, laid, pb.bottom - r.y, pb.bottom - body_top, false))
+                    };
+                    if side_room < MIN_SPAN && !raised && starts() {
                         return Some((r.x, r.y));
                     }
                     pb.advance(block, body_top);
@@ -839,6 +888,17 @@ fn place_floating_table(
                 continue;
             }
         }
+        // The text before a table placed on the page or margin keeps clear of it. One raised at
+        // least a line above its paragraph is there on purpose too, but moves only paragraphs:
+        // pushing a table down can take the anchor, and the raised table with it, to another page.
+        // Less than a line only brushes the line before, which keeps its place.
+        let rewrap = pb.page().is_some_and(|page| match f.v_rel {
+            Anchor::Page | Anchor::Margin => page.items.iter().any(|item| placed_intersects(item, &area)),
+            _ => {
+                raised
+                    && page.items.iter().any(|item| matches!(item, Placed::Lines { path, .. } if path.0.len() == 1) && placed_intersects(item, &area))
+            }
+        });
         if let Some(pg) = pb.page() {
             let mut y = r.y;
             for row in &tl.rows {
@@ -851,11 +911,24 @@ fn place_floating_table(
             }
             pg.float_tables.push(Path::top(block));
         }
-        pb.excl.push((area, false, None, WrapText::BothSides, AreaKind::Table));
-        pb.float_tables.push(area);
+        remember_floating_table(ctx, pb, block, (area, false, None, WrapText::BothSides, AreaKind::Table), rewrap);
+        pb.float_table_boxes.push(r);
         return None;
     }
     None
+}
+
+/// `r`, the place of a table anchored to the text that may overlap others, moved below the
+/// floating tables before it on the page that it would cover: tables one after another in the
+/// text, with only empty or hidden paragraphs between them, follow each other as in Word.
+/// Touching or standing side by side is not covering.
+fn below_tables_before(mut r: Rect, dist_top: f32, boxes: &[Rect]) -> Rect {
+    for _ in 0..64 {
+        let covered = boxes.iter().filter(|b| b.inset(0.5, 0.5, 0.5, 0.5).intersects(&r));
+        let Some(below) = covered.map(|b| b.bottom()).reduce(f32::max) else { break };
+        r.y = below + dist_top;
+    }
+    r
 }
 
 fn placed_intersects(item: &Placed, rect: &Rect) -> bool {

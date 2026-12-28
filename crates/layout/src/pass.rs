@@ -251,6 +251,7 @@ fn new_page_builder<'p>(
         restart_at: None,
         excl: Vec::new(),
         float_tables: Vec::new(),
+        float_table_boxes: Vec::new(),
         line_no: 0,
         page_items_start: 0,
         block_marks: Vec::new(),

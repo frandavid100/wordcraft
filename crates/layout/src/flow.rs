@@ -794,7 +794,7 @@ impl<'a> Flow<'a> {
     /// The lines going into a new column (or page) were broken around the wrap areas where the
     /// paragraph started: break them again around this column's (the lines before stay as they
     /// were, and so do the paragraph's own floating objects), when they differ (#1374).
-    fn relay_wrap(&mut self, ctx: &mut Ctx, pb: &PageBuilder) {
+    fn relay_wrap(&mut self, ctx: &mut Ctx, pb: &mut PageBuilder) {
         if self.l0 == 0 || pb.web || self.wrap_relays >= MAX_WRAP_RELAYS {
             return;
         }
@@ -809,12 +809,27 @@ impl<'a> Flow<'a> {
         #[cfg(test)]
         WRAP_RELAYS.with(|c| c.set(c.get() + 1));
         let relaid = self.relay(ctx, &here);
-        // A normal whole-paragraph relay must keep the original line and height. After a
-        // width relay, the breaker starts at the saved continuation origin; an exclusion may
-        // move its first line below that origin, and placement keeps the resulting clearance.
+        // The lines already placed must stay as they were. A float on the new page can push the
+        // continued line down: carry that displacement into this page's origin, as subtracting
+        // the first line's top while placing would lose it. After a width relay, the breaker
+        // starts at the saved continuation origin and placement keeps the clearance itself.
+        let resized = self.width_relays > 0;
+        let kept = |k: usize| {
+            k == self.l0
+                && relaid
+                    .lines
+                    .iter()
+                    .take(k)
+                    .zip(&self.pl.lines)
+                    .all(|(a, b)| a.start == b.start && a.stop == b.stop && (a.top - b.top).abs() < 0.01)
+        };
         if let Some(k) = relaid.lines.iter().position(|l| l.start == resume)
-            && relaid.lines.get(k).is_some_and(|l| if self.width_relays > 0 { l.top >= t - 0.01 } else { (l.top - t).abs() < 0.01 })
+            && (resized || kept(k))
+            && let Some(top) = relaid.lines.get(k).map(|l| l.top).filter(|top| *top >= t - 0.01)
         {
+            if !resized {
+                pb.y += (top - t).max(0.0);
+            }
             (self.pl, self.rel, self.l0) = (relaid, here, k);
         }
     }
