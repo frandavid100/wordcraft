@@ -365,6 +365,12 @@ fn the_rounding_allowance_is_for_the_columns_as_laid_out() {
     cell_widths(&mut s, 0, [1.1, 0.9]);
     cell_widths(&mut s, 1, [1.0, 1.0]);
     assert_refused(&mut s, "widths");
+    // As a share of the page too.
+    for i in [0, 1] {
+        let props = &mut s.doc.table_mut(StoryRef::Body, &Path::top(i)).unwrap().props;
+        (props.fixed, props.width, props.width_pct) = (true, None, Some(100.0));
+    }
+    assert_refused(&mut s, "widths");
 }
 
 #[test]
