@@ -648,6 +648,12 @@ struct TableFrame {
     x: f32,
 }
 
+/// The column widths `t` declares, before AutoFit and the table's own width: its grid, or its
+/// cells' widths where they all agree on other column edges.
+pub fn declared_columns(t: &Table) -> Vec<f32> {
+    preferred_grid(t, t.grid.iter().sum())
+}
+
 /// The table's column widths before autofit: its grid, or equal shares of `avail` without one,
 /// then the cells' absolute and percentage widths. Nested measurement needs the same preferred
 /// weights as layout before sharing span minima.

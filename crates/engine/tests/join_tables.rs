@@ -320,6 +320,48 @@ fn preferred_cell_widths_must_not_replace_an_identical_declared_grid() {
     assert_refused(&mut s, "preferred cell widths");
 }
 
+/// Sets every cell of the table at `block` to `widths`, one per column.
+fn cell_widths(s: &mut Session, block: usize, widths: [f32; 2]) {
+    for row in &mut s.doc.table_mut(StoryRef::Body, &Path::top(block)).unwrap().rows {
+        for (cell, w) in row.cells.iter_mut().zip(widths) {
+            cell.props.width = Some(w);
+        }
+    }
+}
+
+#[test]
+fn cell_widths_rounded_apart_from_the_grid_join_without_moving_a_column() {
+    // Word processors round cells and columns to twips separately. The first pair comes from
+    // the document in Leaf #277: a 4535 twip cell in a 4536 twip column.
+    for (first, second) in [([149.95, 150.0], [149.95, 150.0]), ([149.95, 150.05], [150.0, 150.0]), ([150.0, 150.0], [150.05, 150.0])] {
+        for fixed in [true, false] {
+            let mut s = fixture(false);
+            cell_widths(&mut s, 0, first);
+            cell_widths(&mut s, 1, second);
+            for i in [0, 1] {
+                s.doc.table_mut(StoryRef::Body, &Path::top(i)).unwrap().props.fixed = fixed;
+            }
+            let before = [cell_edges(&mut s, 0), cell_edges(&mut s, 1)].concat();
+            assert_eq!(before.len(), 8);
+            join(&mut s);
+            let after = cell_edges(&mut s, 0);
+            assert_eq!(after.len(), 8);
+            assert!(before.iter().zip(&after).all(|(a, b)| (a.0 - b.0).abs() <= 0.11 && (a.1 - b.1).abs() <= 0.11), "{before:?} {after:?}");
+        }
+    }
+}
+
+#[test]
+fn cell_widths_that_both_tables_use_instead_of_the_grid_are_kept() {
+    let mut s = fixture(false);
+    cell_widths(&mut s, 0, [100.0, 200.0]);
+    cell_widths(&mut s, 1, [100.0, 200.0]);
+    let before = [cell_edges(&mut s, 0), cell_edges(&mut s, 1)].concat();
+    assert_eq!(before.len(), 8);
+    join(&mut s);
+    assert_eq!(cell_edges(&mut s, 0), before);
+}
+
 #[test]
 fn first_cell_properties_must_not_move_the_joined_table_origin() {
     let mut s = fixture(false);
