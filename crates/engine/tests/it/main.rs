@@ -6,6 +6,7 @@ mod drop_cap;
 mod find_validation;
 mod macro_packages;
 mod odt_charts;
+mod odt_copy;
 mod odt_fields;
 mod odt_forms;
 mod odt_objects;

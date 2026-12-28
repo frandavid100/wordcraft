@@ -778,7 +778,11 @@ fn a_new_change_is_dated_in_utc_in_opendocument() {
     s.run("text.insert", &json!({"text": " One"})).unwrap();
     let utc = "2026-11-16T08:33:24Z";
     let dates = |d: &Document| d.revisions.iter().map(|r| r.date.clone()).collect::<Vec<_>>();
-    for (name, date) in [("new.odt", utc), ("new.fodt", utc), ("new.docx", "2026-11-16T16:33:24Z"), ("new.xml", "2026-11-16T16:33:24Z")] {
+    let text = wordcraft_formats::odt::import(&crate::io::save_bytes("new.odt", &s.doc).unwrap()).unwrap();
+    assert_eq!(dates(&text), [utc], "the ODT's text");
+    let local = "2026-11-16T16:33:24Z";
+    // (Leaf: an ODT opened here has the change as it was dated, from the copy in it.)
+    for (name, date) in [("new.odt", local), ("new.fodt", utc), ("new.docx", local), ("new.xml", local)] {
         let opened = crate::io::open_bytes(name, &crate::io::save_bytes(name, &s.doc).unwrap()).unwrap();
         assert_eq!(dates(&opened), [date], "{name}");
         assert!(opened.revisions.iter().all(|r| r.instant() == utc), "{name}: {:?}", opened.revisions);

@@ -2,6 +2,7 @@
 
 use wordcraft_doc::Document;
 
+pub(crate) mod odt_copy;
 #[cfg(not(target_arch = "wasm32"))]
 mod safe_save;
 #[cfg(all(test, not(target_arch = "wasm32")))]

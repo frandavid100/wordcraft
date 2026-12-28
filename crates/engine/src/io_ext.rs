@@ -17,6 +17,9 @@ pub fn open(ext: &str, bytes: &[u8], page: &wordcraft_doc::SectionProps) -> Opti
         other => wordcraft_formats::import_on(other, bytes, page).map(|r| {
             r.map(|mut doc| {
                 let odf = matches!(other, "odt" | "ott" | "fodt");
+                if odf {
+                    doc = crate::io::odt_copy::restored(doc, bytes);
+                }
                 if !odf {
                     crate::io::fit_pictures(&mut doc);
                 }
@@ -94,6 +97,11 @@ pub fn save(ext: &str, doc: &Document, opts: &crate::io::ExportOptions) -> Optio
         "htm" | "html" | "xhtml" | "rtf" => {
             let with_pictures = with_chart_pictures(doc);
             wordcraft_formats::export_with(ext, &with_pictures, &wordcraft_formats::ExportOptions { comments: opts.markup && opts.comments })
+        }
+        "odt" | "ott" => {
+            let doc = crate::io::odt_copy::prepared(doc);
+            let written = wordcraft_formats::export_with(ext, &doc, &wordcraft_formats::ExportOptions { comments: opts.markup && opts.comments })?;
+            Some(written.and_then(|odt| crate::io::odt_copy::with_copy(&doc, odt)))
         }
         other => wordcraft_formats::export_with(other, doc, &wordcraft_formats::ExportOptions { comments: opts.markup && opts.comments }),
     }
