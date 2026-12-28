@@ -150,6 +150,33 @@ fn captioned_as(doc: &Document, p: &Paragraph, ident: &str) -> bool {
     }
 }
 
+/// What table of figures `f` lists: each caption with its text, in document order. A paragraph
+/// numbered with the label's SEQ field is one whatever its style, as in Word; a caption typed by
+/// hand is one too, but not text that names it with a cross-reference.
+pub(crate) fn caption_entries(s: &Session, f: &FieldCode) -> Vec<(Path, String)> {
+    let ident = f.arg('c').or_else(|| f.arg('a')).map_or_else(|| "Figure".to_string(), seq_ident);
+    let numbered = |p: &Paragraph| {
+        p.objects.iter().any(|o| match o {
+            InlineObject::Field { instr, .. } | InlineObject::FieldStart { instr, .. } => {
+                let seq = FieldCode::parse(instr);
+                seq.name == "SEQ" && seq.args.first().is_some_and(|id| id.eq_ignore_ascii_case(&ident))
+            }
+            _ => false,
+        })
+    };
+    let has_field = |p: &Paragraph| p.objects.iter().any(|o| matches!(o, InlineObject::Field { .. } | InlineObject::FieldStart { .. }));
+    s.doc
+        .para_paths(StoryRef::Body)
+        .into_iter()
+        .filter_map(|path| {
+            let p = s.doc.para(StoryRef::Body, &path).filter(|p| numbered(p) || (!has_field(p) && captioned_as(&s.doc, p, &ident)))?;
+            let text = if f.has('a') { caption_body(p, &ident.replace('_', " ")) } else { p.plain_text() };
+            let text = text.replace(['\u{000C}', '\n'], " ").trim().to_string();
+            (!text.is_empty()).then_some((path, text))
+        })
+        .collect()
+}
+
 /// A caption's text without its label and number (`\a`): what follows its SEQ field, or for a
 /// caption typed by hand what follows the label and the number, less the separator.
 fn caption_body(p: &Paragraph, label: &str) -> String {
@@ -216,6 +243,20 @@ pub fn update_generated(s: &mut Session) -> Result<(), CmdError> {
         let mut converted = None;
         let mut index_leader = None;
         if let Some((instr, start, last, end)) = wrapped_list(s, i) {
+            // A locked field keeps its entries. A table of figures is rebuilt where it is, with
+            // its links and its style, as the contents tables are.
+            let at = Pos::body(i, start);
+            let locked = matches!(s.doc.para_at(&at).and_then(|p| p.object_at(start)), Some(InlineObject::FieldStart { locked: true, .. }));
+            if locked {
+                i = last.max(i.saturating_add(1));
+                continue;
+            }
+            if figures_label(&instr).is_some()
+                && let Some(end) = crate::cmd::references::update_figures(s, &at)?
+            {
+                i = end.max(i.saturating_add(1));
+                continue;
+            }
             if instr.starts_with("INDEX") {
                 index_leader = crate::cmd::index::wrapped_entry_leader(s, i, start, last, end);
             }
@@ -268,7 +309,10 @@ pub fn update_generated(s: &mut Session) -> Result<(), CmdError> {
             s.touch();
         }
         let kind = converted.or_else(|| s.doc.body.get(i).and_then(|b| b.as_para()).and_then(list_kind));
-        let Some(kind) = kind else {
+        let locked = s.doc.body.get(i).and_then(|b| b.as_para()).is_some_and(|p| {
+            p.objects.iter().find(|o| list_field(o).is_some()).is_some_and(|o| matches!(o, InlineObject::Field { locked: true, .. }))
+        });
+        let Some(kind) = kind.filter(|_| !locked) else {
             i += 1;
             continue;
         };

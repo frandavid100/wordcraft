@@ -14,6 +14,7 @@ mod fields;
 mod notes;
 mod numbers;
 mod properties;
+mod ranged;
 mod toc;
 
 use fields::caption;
@@ -27,6 +28,7 @@ pub(crate) use fields::{page_at, page_formats, page_label, page_text};
 pub(super) use notes::note_options;
 use notes::{note, note_refs};
 pub use properties::{bookmark_text, date_picture};
+pub(crate) use ranged::update_figures;
 #[cfg(test)]
 use toc::cached_toc_tabs;
 pub use toc::{caret_in_toc, leader, level_range, toc_instr, update_toc};
@@ -36,7 +38,7 @@ use toc::{insert_toc, remove_toc, toc_range};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("references.toc", "Table of Contents", "References › Table of Contents", insert_toc).params(
-            r#"{"levels"?: 1-9, "title"?: string (at most 1024 characters), "pageNumbers"?: bool, "rightAlign"?: bool, "tabLeader"?: "dot|hyphen|underscore|none", "hyperlinks"?: bool, "headingStyles"?: bool, "outlineLevels"?: bool, "tcFields"?: bool, "styleLevels"?: {style name: 1-9}} (replaces an existing table; {} updates it)"#,
+            r#"{"levels"?: 1-9, "title"?: string (at most 1024 characters), "pageNumbers"?: bool, "rightAlign"?: bool, "tabLeader"?: "dot|hyphen|underscore|none", "hyperlinks"?: bool, "headingStyles"?: bool, "outlineLevels"?: bool, "tcFields"?: bool, "styleLevels"?: {style name: 1-9}, "add"?: bool (another table at the caret, keeping the ones there)} (replaces an existing table; {} updates it)"#,
         ),
         CommandSpec::new("references.updateToc", "Update Table", "References › Table of Contents", |s, _| {
             update_toc(s)?;

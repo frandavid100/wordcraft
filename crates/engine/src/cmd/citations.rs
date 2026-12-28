@@ -23,8 +23,8 @@ pub(crate) use cross_refs::leading_breaks;
 pub use cross_refs::{caption_labels, ref_targets};
 #[cfg(test)]
 use generated::ENTRY_STYLE;
-pub(crate) use generated::generated_list;
 use generated::table_of_figures;
+pub(crate) use generated::{caption_entries, generated_list};
 pub use generated::{figures_instr, update_generated};
 pub(super) use generated::{is_list_entry, wrapped_list};
 pub use render::{cite, entry};

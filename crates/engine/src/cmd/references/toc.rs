@@ -1,3 +1,4 @@
+use super::ranged::{contents_ranges, is_blank, update_contents};
 use super::{
     Block, CharProps, CmdError, CmdResult, Counters, FieldCode, InlineObject, LevelSuffix, NumFormat, OBJ, Paragraph, Path, Pos, Selection, Session,
     StoryRef, TabAlign, TabLeader, TabStop, Value, delete_selection, p, page_at, page_formats, page_text, sel_result,
@@ -82,11 +83,11 @@ pub fn toc_instr(v: &Value) -> String {
 
 /// A TOC entry: the paragraph it points at, its level (0-based), its text, and the leading page
 /// breaks of that paragraph (its page is where the text after them lands).
-struct TocEntry {
-    path: Path,
-    level: u8,
-    text: String,
-    lead: usize,
+pub(super) struct TocEntry {
+    pub(super) path: Path,
+    pub(super) level: u8,
+    pub(super) text: String,
+    pub(super) lead: usize,
 }
 
 /// The headings of the body, in document order, as (body block, level 1–9, text, leading page
@@ -103,9 +104,10 @@ pub(super) fn heading_style_level(p: &Paragraph) -> Option<u8> {
 
 /// The entries a TOC field collects from the body, in document order: built-in heading styles
 /// in the `\o` range, paragraphs with an outline level (`\u`), styles listed in `\t`, and TC
-/// fields (`\f`, levels `\l`).
-fn toc_entries(s: &Session, f: &FieldCode) -> Vec<TocEntry> {
-    let o = f.has('o').then(|| f.arg('o').and_then(level_range).unwrap_or((1, 9)));
+/// fields (`\f`, levels `\l`). A field with none of those switches lists every built-in heading.
+pub(super) fn toc_entries(s: &Session, f: &FieldCode) -> Vec<TocEntry> {
+    let every_heading = !['o', 't', 'u', 'f', 'l'].iter().any(|c| f.has(*c));
+    let o = (every_heading || f.has('o')).then(|| f.arg('o').and_then(level_range).unwrap_or((1, 9)));
     let max = o.map(|r| r.1).unwrap_or(9);
     let styles: Vec<(String, u8)> = f
         .arg('t')
@@ -161,7 +163,8 @@ fn toc_entries(s: &Session, f: &FieldCode) -> Vec<TocEntry> {
             (a..=b).contains(&l).then_some(l)
         });
         if let Some(l) = by_style.or(by_outline).or(if hidden { None } else { by_heading }) {
-            let t = p.plain_text().replace(['\u{000C}', '\n', '\t'], " ").trim().to_string();
+            // A tab typed after a number stays one: Word sets such an entry like a numbered one.
+            let t = p.plain_text().replace(['\u{000C}', '\n'], " ").trim().to_string();
             if !t.is_empty() {
                 let text = number.map_or_else(|| t.clone(), |n| format!("{n}{t}"));
                 v.push(TocEntry { path: path.clone(), level: l - 1, text, lead });
@@ -192,7 +195,12 @@ pub(super) fn toc_range(s: &Session) -> Option<(usize, usize)> {
     let start = s.doc.body.iter().position(|b| b.as_para().is_some_and(|p| toc_field(p).is_some()))?;
     let mut end = start;
     while let Some(Block::Para(p)) = s.doc.body.get(end + 1).map(|b| &**b) {
-        if p.props.style.as_deref().is_some_and(|st| st.starts_with("TOC") && st != "TOCHeading") {
+        // Another table's field starts there: its entries aren't this one's.
+        let another = p.objects.iter().any(|o| match o {
+            InlineObject::Field { instr, .. } | InlineObject::FieldStart { instr, .. } => FieldCode::parse(instr).name == "TOC",
+            _ => false,
+        });
+        if !another && p.props.style.as_deref().is_some_and(|st| st.starts_with("TOC") && st != "TOCHeading") {
             end += 1;
         } else {
             break;
@@ -273,26 +281,24 @@ pub fn caret_in_toc(s: &Session) -> bool {
         return true;
     }
     // A saved or imported TOC is a range field spanning its entries until Update Table turns it
-    // into the engine's TOC (#2182, a save and reopen; not the flow in the report). Only the
-    // range Update Table would convert counts, so the menu never refreshes a different TOC.
-    s.doc.field_ranges(StoryRef::Body).into_iter().find(|r| convertible_toc_range(s, r)).is_some_and(|r| {
+    // into the engine's TOC (#2182, a save and reopen; not the flow in the report). A document can
+    // hold more tables, each a range field of its own, and Update Table rebuilds them all.
+    contents_ranges(s).into_iter().any(|r| {
         // The caret at the field's own marker (offset 0 of the first entry) and at the end of
         // the last entry belong to the range as well.
         (r.start.path.last()..=r.end.path.last()).contains(&at.path.last())
     })
 }
 
-/// The range field `range_toc_to_field` converts: an unlocked, top-level TOC (not a table of
-/// figures) when the body has no engine TOC yet.
-fn convertible_toc_range(s: &Session, r: &wordcraft_doc::FieldRange) -> bool {
-    let field = FieldCode::parse(&r.instr);
-    toc_range(s).is_none()
-        && field.name == "TOC"
-        && !field.is_table_of_figures()
-        && r.depth == 0
-        && !r.locked
-        && r.start.path.depth() == 0
-        && r.end.path.depth() == 0
+/// The range field `range_toc_to_field` converts, when the body has no engine TOC yet: the first
+/// unlocked, top-level TOC (not a table of figures) that shows something, or else the first.
+fn convertible_toc_range(s: &Session) -> Option<wordcraft_doc::FieldRange> {
+    if toc_range(s).is_some() {
+        return None;
+    }
+    let mut ranges = contents_ranges(s);
+    let shown = ranges.iter().position(|r| !is_blank(s, r)).unwrap_or(0);
+    (shown < ranges.len()).then(|| ranges.swap_remove(shown))
 }
 
 /// A TOC imported as a range field (`FieldStart`…`FieldEnd`: one without a TOC heading, or with
@@ -303,12 +309,7 @@ fn convertible_toc_range(s: &Session, r: &wordcraft_doc::FieldRange) -> bool {
 /// another range field, and only when the body has no engine TOC already. Returns the section break
 /// the range ended in, for the last new entry.
 fn range_toc_to_field(s: &mut Session) -> Result<Option<Box<SectionProps>>, CmdError> {
-    if toc_range(s).is_some() {
-        return Ok(None);
-    }
-    let Some(r) = s.doc.field_ranges(StoryRef::Body).into_iter().find(|r| convertible_toc_range(s, r)) else {
-        return Ok(None);
-    };
+    let Some(r) = convertible_toc_range(s) else { return Ok(None) };
     let Some(after_end) = r.end.off.checked_add(OBJ.len_utf8()) else { return Ok(None) };
     let end = Pos { off: after_end, ..r.end.clone() };
     let props = s.doc.para_at(&r.start).map(|p| p.props_of_char(r.start.off).clone()).unwrap_or_default();
@@ -384,15 +385,22 @@ fn toc_field(p: &Paragraph) -> Option<String> {
     })
 }
 
+/// Whether the TOC field in `p` is locked (`w:fldLock`): an update leaves its table as it is.
+fn toc_locked(p: &Paragraph) -> bool {
+    p.objects.iter().any(|o| match o {
+        InlineObject::Field { instr, locked: true, .. } => {
+            let f = FieldCode::parse(instr);
+            f.name == "TOC" && !f.is_table_of_figures()
+        }
+        _ => false,
+    })
+}
+
 /// The first cached number-separator tab formatting at each TOC level.
 pub(super) fn cached_toc_tabs(s: &Session) -> Vec<(String, Vec<TabStop>)> {
-    let span = toc_range(s).map(|(start, end)| (start.saturating_add(1), end)).or_else(|| {
-        s.doc.field_ranges(StoryRef::Body).into_iter().find_map(|r| {
-            let f = FieldCode::parse(&r.instr);
-            (r.depth == 0 && !r.locked && r.start.path.depth() == 0 && r.end.path.depth() == 0 && f.name == "TOC" && !f.is_table_of_figures())
-                .then_some((r.start.path.last(), r.end.path.last()))
-        })
-    });
+    let span = toc_range(s)
+        .map(|(start, end)| (start.saturating_add(1), end))
+        .or_else(|| convertible_toc_range(s).map(|r| (r.start.path.last(), r.end.path.last())));
     let Some(blocks) = span.and_then(|(start, end)| s.doc.body.get(start..=end)) else { return Vec::new() };
     let mut tabs: Vec<(String, Vec<TabStop>)> = Vec::new();
     for p in blocks.iter().filter_map(|b| b.as_para()) {
@@ -411,6 +419,15 @@ pub(super) fn cached_toc_tabs(s: &Session) -> Vec<(String, Vec<TabStop>)> {
 
 pub(super) fn insert_toc(s: &mut Session, v: &Value) -> CmdResult {
     let title = checked_title(v)?.unwrap_or("Contents").to_string();
+    // Another table, leaving the ones there as they are. The first one is the engine's own.
+    if p::bool(v, "add").unwrap_or(false) && (toc_range(s).is_some() || !contents_ranges(s).is_empty()) {
+        let at = delete_selection(s)?;
+        if at.story != StoryRef::Body || at.path.depth() > 0 {
+            return Err(CmdError::Failed("a table of contents goes in the main text".into()));
+        }
+        super::ranged::insert(s, &at, &title, &toc_instr(v), leader(p::str(v, "tabLeader").unwrap_or("dot")))?;
+        return sel_result(s);
+    }
     let tabs = cached_toc_tabs(s);
     let mut ending = range_toc_to_field(s)?;
     let replace = v.as_object().is_some_and(|m| !m.is_empty());
@@ -420,6 +437,7 @@ pub(super) fn insert_toc(s: &mut Session, v: &Value) -> CmdResult {
         // `{}` updates the table there; settings replace it where it is.
         Some(_) if !replace => {
             regenerate_toc(s, None, &tabs, ending)?;
+            update_contents(s)?;
             return sel_result(s);
         }
         // Word's table with its title above a section break (entries in columns): replacing it
@@ -549,7 +567,7 @@ pub(crate) fn toc_bookmark(s: &mut Session, i: usize, lead: usize) -> Result<Str
     bookmark_heading(s, &Path::top(i), lead)
 }
 
-fn bookmark_heading(s: &mut Session, path: &Path, lead: usize) -> Result<String, CmdError> {
+pub(super) fn bookmark_heading(s: &mut Session, path: &Path, lead: usize) -> Result<String, CmdError> {
     const MARK: usize = wordcraft_doc::para::OBJ.len_utf8();
     let para = s.doc.para(StoryRef::Body, path).ok_or_else(|| CmdError::Failed("heading is gone".into()))?;
     if let Some(InlineObject::BookmarkStart { name }) = para.object_at(lead)
@@ -580,16 +598,35 @@ fn bookmark_heading(s: &mut Session, path: &Path, lead: usize) -> Result<String,
     Ok(name)
 }
 
-/// Regenerate the TOC entries with page numbers (two layout passes: entries change pagination).
+/// Regenerate the entries of every table of contents with page numbers (two layout passes: entries
+/// change pagination).
 pub fn update_toc(s: &mut Session) -> Result<(), CmdError> {
     let tabs = cached_toc_tabs(s);
-    regenerate_toc(s, None, &tabs, None)
+    let end = toc_range(s).or_else(|| convertible_toc_range(s).map(|r| (r.start.path.last(), r.end.path.last()))).map(|(_, end)| end);
+    let (blocks, sel) = (s.doc.body.len(), s.sel.clone());
+    regenerate_toc(s, None, &tabs, None)?;
+    // The caret below the table stays on its text when the table's length changes.
+    if let Some(end) = end
+        && blocks != s.doc.body.len()
+    {
+        let shift = |mut p: Pos| {
+            if p.story == StoryRef::Body
+                && let Some(top) = p.path.0.first_mut().filter(|top| **top as usize > end)
+            {
+                *top = u32::try_from((*top as usize).saturating_add(s.doc.body.len()).saturating_sub(blocks)).unwrap_or(*top);
+            }
+            p
+        };
+        s.sel = Selection { anchor: shift(sel.anchor), focus: shift(sel.focus) };
+        s.clamp_selection();
+    }
+    update_contents(s)
 }
 
 /// Take the section breaks off body blocks `blocks`, which are about to be deleted: the last one,
 /// with what the sections before it hand down to it. Deleting a break takes the section's page
 /// setup, headers and footers with it.
-fn take_breaks(s: &mut Session, blocks: std::ops::Range<usize>) -> Result<Option<Box<SectionProps>>, CmdError> {
+pub(super) fn take_breaks(s: &mut Session, blocks: std::ops::Range<usize>) -> Result<Option<Box<SectionProps>>, CmdError> {
     let mut last: Option<Box<SectionProps>> = None;
     for i in blocks.rev() {
         if s.doc.body.get(i).and_then(|b| b.as_para()).is_none_or(|p| p.section.is_none()) {
@@ -615,6 +652,9 @@ fn regenerate_toc(
 ) -> Result<(), CmdError> {
     let converted = range_toc_to_field(s)?.or(ending);
     let Some((start, end)) = toc_range(s) else { return Ok(()) };
+    if s.doc.body.get(start).and_then(|b| b.as_para()).is_some_and(toc_locked) {
+        return Ok(());
+    }
     let Some(instr) = s.doc.body.get(start).and_then(|b| b.as_para()).and_then(toc_field) else { return Ok(()) };
     // A TOC field imported with an inline placeholder/cached result must have its result cleared so
     // that the engine's TOC shape matches `toc_span` and the DOCX writer spans the field across entries.
@@ -648,10 +688,9 @@ fn regenerate_toc(
     // break the TOC ends in is off the document until the entries are back.
     let after_break = s.doc.body.get(start).and_then(|b| b.as_para()).is_some_and(|p| p.section.is_some());
     let section = s.doc.section_index_of(start + usize::from(after_break));
-    let column = |x: &SectionProps| x.column_boxes().first().map_or(x.text_width(), |(_, w)| *w);
     let width = match &ending {
-        Some(own) => column(own),
-        None => s.doc.sections().get(section).map_or_else(|| column(&crate::cmd::page::sect(s)), |(_, x)| column(x)),
+        Some(own) => column_width(own),
+        None => s.doc.sections().get(section).map_or_else(|| column_width(&crate::cmd::page::sect(s)), |(_, x)| column_width(x)),
     };
     // The break is back while the headings are numbered: lists can start over after it.
     if ending.is_some() {
@@ -717,27 +756,14 @@ fn regenerate_toc(
             let link = links.get(k).cloned().flatten();
             // With a bookmark to point at, the page number is a `PAGEREF` field, as Word writes
             // it, so updating it in Word follows the heading to its new page.
-            let pageref = link.as_deref().and_then(|l| l.strip_prefix('#')).filter(|_| show_page).map(|b| format!("PAGEREF {b} \\h"));
-            let text = match (show_page, &pageref) {
-                (true, None) => format!("{}{sep}{page}", e.text),
-                (true, Some(_)) => format!("{}{sep}", e.text),
-                (false, _) => e.text.clone(),
+            let page = match link.as_deref().and_then(|l| l.strip_prefix('#')) {
+                _ if !show_page => EntryPage::Hidden,
+                Some(mark) => EntryPage::Field { instr: format!("PAGEREF {mark} \\h"), result: page },
+                None => EntryPage::Text(page),
             };
-            let props = CharProps { link, ..Default::default() };
-            let mut para = Paragraph::with_text(&text, props.clone()).styled(&format!("TOC{}", e.level + 1));
-            if let Some(instr) = pageref {
-                let field = InlineObject::Field { instr, result: page.clone(), locked: false, dirty: false, code: false, form: String::new() };
-                para.insert_object(para.len(), field, &props)?;
-            }
-            para.mark = CharProps::default();
-            if e.text.contains('\t') {
-                let cached = tabs.iter().find(|(style, _)| Some(style) == para.props.style.as_ref()).map(|(_, tabs)| tabs.clone());
-                para.props.tabs = number_tab(s, &para.props, cached.as_deref().unwrap_or_default(), &e.text, width - 0.5).or(cached);
-            }
-            if show_page && sep.contains('\t') {
-                let right = TabStop { pos: width - 0.5, align: TabAlign::Right, leader };
-                para.props.tabs = Some(entry_tabs(s, &para.props, &e.text, right));
-            }
+            let style = format!("TOC{}", e.level + 1);
+            let tabs = tabs.iter().find(|(s, _)| *s == style).map(|(_, tabs)| tabs.clone());
+            let mut para = entry_paragraph(s, &e.text, EntryLook { style, link, sep: &sep, page, tabs, width, leader })?;
             if k + 1 == entries.len() {
                 para.section.clone_from(&ending);
             }
@@ -746,6 +772,60 @@ fn regenerate_toc(
     }
     s.touch();
     Ok(())
+}
+
+/// The width of a section's text, or of its first column, as Word fits entries to it (#3889).
+pub(super) fn column_width(x: &SectionProps) -> f32 {
+    x.column_boxes().first().map_or(x.text_width(), |(_, w)| *w)
+}
+
+/// An entry's page number.
+pub(super) enum EntryPage {
+    /// Left out (`\n`).
+    Hidden,
+    /// Typed: nothing to point at.
+    Text(String),
+    /// A `PAGEREF` field, at the end of the entry.
+    Field { instr: String, result: String },
+}
+
+/// How a table shows an entry.
+pub(super) struct EntryLook<'a> {
+    pub(super) style: String,
+    pub(super) link: Option<String>,
+    /// What sets the page number off (`\p`), a tab by default.
+    pub(super) sep: &'a str,
+    pub(super) page: EntryPage,
+    /// The stops the entries at this level had.
+    pub(super) tabs: Option<Vec<TabStop>>,
+    pub(super) width: f32,
+    pub(super) leader: TabLeader,
+}
+
+/// The paragraph of a table's entry `text`.
+pub(super) fn entry_paragraph(s: &Session, text: &str, look: EntryLook<'_>) -> Result<Paragraph, CmdError> {
+    let EntryLook { style, link, sep, page, tabs, width, leader } = look;
+    let show_page = !matches!(page, EntryPage::Hidden);
+    let shown = match &page {
+        EntryPage::Hidden => text.to_string(),
+        EntryPage::Text(page) => format!("{text}{sep}{page}"),
+        EntryPage::Field { .. } => format!("{text}{sep}"),
+    };
+    let props = CharProps { link, ..Default::default() };
+    let mut para = Paragraph::with_text(&shown, props.clone()).styled(&style);
+    if let EntryPage::Field { instr, result } = page {
+        let field = InlineObject::Field { instr, result, locked: false, dirty: false, code: false, form: String::new() };
+        para.insert_object(para.len(), field, &props)?;
+    }
+    para.mark = CharProps::default();
+    if text.contains('\t') {
+        para.props.tabs = number_tab(s, &para.props, tabs.as_deref().unwrap_or_default(), text, width - 0.5).or(tabs);
+    }
+    if show_page && sep.contains('\t') {
+        let right = TabStop { pos: width - 0.5, align: TabAlign::Right, leader };
+        para.props.tabs = Some(entry_tabs(s, &para.props, text, right));
+    }
+    Ok(para)
 }
 
 /// The tab stops of a numbered entry (`1.1<tab>Title`) whose number's tab has no stop to go to

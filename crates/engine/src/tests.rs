@@ -30,6 +30,7 @@ mod paragraph_sort;
 mod paste_line_breaks;
 mod paste_table_in_cell;
 mod revision_checks;
+mod several_tables;
 mod similar;
 mod table_sort;
 mod typing;
@@ -7233,8 +7234,8 @@ fn removing_a_toc_takes_its_title_and_the_section_break_under_it() {
     assert!(paras.first().is_some_and(|(_, _, t)| t == "Contents"), "{paras:?}");
 }
 
-/// #2182: with two TOCs only the one Update Table would refresh is offered Update Field; the other
-/// range TOC doesn't claim the menu, so it never refreshes a different table.
+/// #2182: Update Field is offered in the tables Update Table refreshes, which is every one, and
+/// refreshing the second leaves it with its own instruction.
 #[test]
 fn toc_menu_targets_the_toc_update_table_refreshes() {
     use wordcraft_doc::para::InlineObject;
@@ -7252,7 +7253,15 @@ fn toc_menu_targets_the_toc_update_table_refreshes() {
         crate::cmd::references::caret_in_toc(s)
     };
     assert!(at(&mut s, 0), "the first TOC is the one Update Table converts");
-    assert!(!at(&mut s, 3), "the second range TOC is not offered the menu item");
+    assert!(!at(&mut s, 2), "the text between them isn't in either");
+    assert!(at(&mut s, 3), "the second is refreshed too");
+    s.doc.para_mut(StoryRef::Body, &wordcraft_doc::Path::top(2)).unwrap().props.style = Some("Heading3".into());
+    run(&mut s, "references.updateToc", json!({}));
+    let ranges = s.doc.field_ranges(StoryRef::Body);
+    let [second] = ranges.as_slice() else { panic!("the second stays a field around its entries: {ranges:?}") };
+    assert_eq!(second.instr, r#"TOC \o "1-3""#);
+    assert!(text(&s).contains("Head\t1"), "{}", text(&s));
+    assert!(!text(&s).contains("First"), "{}", text(&s));
 }
 
 /// Updating a TOC field that had a non-empty result (placeholder from an external generator, #878)
