@@ -6,9 +6,11 @@
 //! layout sets the substitute's characters closer or wider to fill the same room on average, and
 //! gives the line the missing font's height.
 //!
-//! The figures are measurements, not font data: the average advance of running English text, from
-//! the character widths that public PDF files made with these fonts record, and the ascent and
-//! descent they record beside them. Comic Sans MS is measured from Comic Relief, made to its widths.
+//! The figures are measurements, not font data. The average advance of running English text comes
+//! from the character widths that public PDF files made with these fonts record (Comic Sans MS, from
+//! Comic Relief, made to its widths). The line comes from the ascent and descent the same files
+//! record; for Georgia, Open Sans, Segoe UI, Tahoma, Trebuchet MS and Verdana it agrees with the
+//! metrics published in `@capsizecss/metrics` (MIT). Styles few files used repeat a near one.
 use crate::word::{Resolved, resolve_in};
 use crate::{FontDb, FontFace};
 use std::collections::HashMap;
