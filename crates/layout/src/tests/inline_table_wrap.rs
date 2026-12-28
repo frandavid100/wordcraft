@@ -509,7 +509,7 @@ fn inline_table_closes_and_reopens_merged_cell_shading_around_a_drawing_gap() {
         .items
         .iter()
         .filter_map(|item| match item {
-            Placed::Fill { rect, color } if *color == MERGE_COLOR => Some(*rect),
+            Placed::Fill { rect, color, .. } if *color == MERGE_COLOR => Some(*rect),
             _ => None,
         })
         .collect();
@@ -808,7 +808,7 @@ fn inline_table_moves_nested_paint_with_a_merged_restart_without_moving_short_co
             let fills: Vec<Rect> = items
                 .iter()
                 .filter_map(|item| match item {
-                    Placed::Fill { rect, color } if *color == OUTER_BACKGROUND => Some(*rect),
+                    Placed::Fill { rect, color, .. } if *color == OUTER_BACKGROUND => Some(*rect),
                     _ => None,
                 })
                 .collect();

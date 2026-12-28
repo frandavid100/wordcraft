@@ -129,7 +129,7 @@ fn an_overflowing_paragraph_shades_the_column_it_lands_in() {
         .items
         .iter()
         .filter_map(|it| match it {
-            Placed::Fill { rect, color } if *color == colour => Some(*rect),
+            Placed::Fill { rect, color, .. } if *color == colour => Some(*rect),
             _ => None,
         })
         .collect();

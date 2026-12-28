@@ -1233,7 +1233,7 @@ mod object_index_tests {
     #[test]
     fn object_lookup_counts_inspected_items_in_document_work() {
         let pos = Pos::body(0, 3);
-        let non_object = || Placed::Fill { rect: Rect::new(0.0, 0.0, 1.0, 1.0), color: wordcraft_doc::props::Rgb(0, 0, 0) };
+        let non_object = || Placed::Fill { rect: Rect::new(0.0, 0.0, 1.0, 1.0), color: wordcraft_doc::props::Rgb(0, 0, 0), story: StoryRef::Body };
         let layout = DocLayout {
             pages: vec![
                 Page { items: vec![object(&pos, 10.0), non_object()], ..Default::default() },

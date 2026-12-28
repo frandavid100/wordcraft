@@ -25,7 +25,7 @@ fn page_fills_with_margin(p: Paragraph, margin: f32) -> Vec<(Rgb, Rect)> {
     cell.blocks = vec![wordcraft_doc::para_block(p)];
     d.body.push(Arc::new(Block::Table(t)));
     let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
-    l.pages[0].items.iter().filter_map(|i| if let Placed::Fill { rect, color } = i { Some((*color, *rect)) } else { None }).collect()
+    l.pages[0].items.iter().filter_map(|i| if let Placed::Fill { rect, color, .. } = i { Some((*color, *rect)) } else { None }).collect()
 }
 
 fn fill(fills: &[(Rgb, Rect)], c: Rgb) -> Rect {

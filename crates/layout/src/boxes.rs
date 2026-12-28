@@ -747,8 +747,8 @@ pub(crate) fn fit_box(items: Vec<Placed>, height: f32) -> Vec<Placed> {
                     out.push(Placed::Lines { story, path, para, l0, l1: end, x, y, turn });
                 }
             }
-            Placed::Fill { rect, color } if rect.y < limit => {
-                out.push(Placed::Fill { rect: Rect::new(rect.x, rect.y, rect.w, rect.h.min(limit - rect.y)), color });
+            Placed::Fill { rect, color, story } if rect.y < limit => {
+                out.push(Placed::Fill { rect: Rect::new(rect.x, rect.y, rect.w, rect.h.min(limit - rect.y)), color, story });
             }
             Placed::Rule { x0, y0, x1, y1, border } if y0.min(y1) < limit => {
                 out.push(Placed::Rule { x0, y0: y0.min(limit), x1, y1: y1.min(limit), border });
@@ -999,7 +999,7 @@ fn shade_to_cell_edges(items: &mut [Placed], pl: &ParaLayout, width: f32, cell_e
     let left = b.left.is_none_or(|l| !l.is_visible()).then_some(left);
     let right = b.right.is_none_or(|r| !r.is_visible()).then_some(right);
     for it in items {
-        let Placed::Fill { rect, color } = it else { continue };
+        let Placed::Fill { rect, color, .. } = it else { continue };
         if *color != shade {
             continue;
         }
@@ -1052,7 +1052,7 @@ pub(crate) fn push_para(
     if let Some(c) = pl.rp.shading {
         let pad = pl.rp.borders.as_ref().map(|b| b.left.map(|l| l.space).unwrap_or(4.0)).unwrap_or(0.0);
         let (sl, sr) = (lx.min(left - pad), rx.max(right + pad));
-        items.push(Placed::Fill { rect: Rect::new(sl, top, sr - sl, bottom - top), color: c });
+        items.push(Placed::Fill { rect: Rect::new(sl, top, sr - sl, bottom - top), color: c, story });
     }
     items.push(lines);
     if let Some(b) = &pl.rp.borders {
@@ -1080,7 +1080,7 @@ pub(crate) fn push_para(
 /// and taken out together, so a long run of shaded paragraphs (Web view's one page) costs one pass.
 pub(crate) fn join_shading(items: &mut Vec<Placed>, reading: &mut Vec<usize>) {
     let shading = |items: &[Placed], k: usize| match (items.get(k), items.get(k + 1)) {
-        (Some(Placed::Fill { rect, color }), Some(Placed::Lines { para, .. })) if para.rp.shading == Some(*color) => Some((*rect, *color)),
+        (Some(Placed::Fill { rect, color, .. }), Some(Placed::Lines { para, .. })) if para.rp.shading == Some(*color) => Some((*rect, *color)),
         _ => None,
     };
     let near = |a: f32, b: f32| (a - b).abs() < 0.01;
@@ -1091,7 +1091,7 @@ pub(crate) fn join_shading(items: &mut Vec<Placed>, reading: &mut Vec<usize>) {
     while k < items.len() {
         if let Some((rect, color)) = shading(items, k) {
             if let Some(o) = open
-                && let Some(Placed::Fill { rect: above, color: c }) = items.get_mut(o)
+                && let Some(Placed::Fill { rect: above, color: c, .. }) = items.get_mut(o)
                 && *c == color
                 && near(above.x, rect.x)
                 && near(above.w, rect.w)
