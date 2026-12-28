@@ -540,6 +540,40 @@ fn forms_mode_allows_edits_only_inside_fillable_controls() {
     assert_eq!(s.doc.plain_text(StoryRef::Body), before);
 }
 
+/// A section left out of forms protection (`w:formProt` off) takes any edit; the other sections,
+/// their tables and the section breaks don't change.
+#[test]
+fn forms_mode_leaves_an_unprotected_section_open() {
+    let mut s = Session::new(Document::from_text("Locked intro.\nOpen text.\nLocked end."));
+    for (block, open) in [(0, false), (1, true)] {
+        let section = wordcraft_doc::SectionProps { form_prot: Some(!open), ..s.doc.last_section.clone() };
+        s.doc.para_mut(StoryRef::Body, &Path(vec![block])).unwrap().section = Some(Box::new(section));
+    }
+    s.run("review.restrict", &json!({"mode": "forms"})).unwrap();
+    select(&mut s, "Open");
+    assert!(in_open_section(&s.doc, &s.sel.focus));
+    s.run("text.insert", &json!({"text": "Free"})).unwrap();
+    s.run("format.bold", &json!({})).unwrap();
+    s.run("text.newParagraph", &json!({})).unwrap();
+    s.run("insert.table", &json!({"rows": 1, "cols": 2})).unwrap();
+    let before = s.doc.clone();
+    for locked in ["intro", "end"] {
+        select(&mut s, locked);
+        assert!(!in_open_section(&s.doc, &s.sel.focus));
+        assert!(s.run("text.insert", &json!({"text": "x"})).is_err());
+        assert!(s.run("format.bold", &json!({})).is_err());
+    }
+    // A deletion that reaches a protected section, or that joins the two.
+    select(&mut s, "Free");
+    let anchor = s.sel.anchor.clone();
+    select(&mut s, "Locked end");
+    s.sel.anchor = anchor;
+    assert!(s.run("text.delete", &json!({})).is_err());
+    s.run("select.all", &json!({})).unwrap();
+    assert!(s.run("text.delete", &json!({})).is_err());
+    assert_eq!(s.doc, before);
+}
+
 /// While Filling in forms is enforced, Word offers no Remove Content Control and greys out the
 /// Developer tab's control buttons and Properties. WordCraft removed a fillable control (its
 /// content left as plain text), inserted new controls inside one, and renamed one.

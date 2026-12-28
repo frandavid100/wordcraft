@@ -270,17 +270,22 @@ pub(crate) fn check_version_restore(s: &Session) -> Result<(), CmdError> {
 }
 
 /// What decides a protected document's outright refusals: whether the current author may edit
-/// any exception (`w:permStart`), and how many content controls take entries. Both walk the
-/// whole document.
+/// any exception (`w:permStart`), how many content controls take entries, and whether a section
+/// is left out of forms protection. They walk the whole document.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Facts {
     pub exceptions: bool,
     pub fillable: usize,
+    pub open_section: bool,
 }
 
 impl Facts {
     pub(crate) fn of(s: &Session) -> Facts {
-        Facts { exceptions: s.doc.perm_ranges().iter().any(|r| editable_by(r, &s.author)), fillable: s.doc.fillable_controls() }
+        Facts {
+            exceptions: s.doc.perm_ranges().iter().any(|r| editable_by(r, &s.author)),
+            fillable: s.doc.fillable_controls(),
+            open_section: has_open_section(&s.doc),
+        }
     }
 }
 
@@ -296,6 +301,7 @@ pub(crate) fn greyed_out(s: &Session, id: &str, facts: impl FnOnce() -> Facts) -
     if always_allowed(id, &Value::Null) {
         return None;
     }
+    let facts = std::cell::LazyCell::new(facts);
     if mode == "forms" {
         match id {
             "developer.removeControl" => return Some("stop protection before removing a content control"),
@@ -316,14 +322,17 @@ pub(crate) fn greyed_out(s: &Session, id: &str, facts: impl FnOnce() -> Facts) -
             | "review.trackChanges"
     );
     match mode {
-        "readOnly" => (!facts().exceptions).then_some("the document is protected (read only)"),
+        "readOnly" => (!facts.exceptions).then_some("the document is protected (read only)"),
         // A form of legacy form fields alone (#3603) takes filling them in and nothing else: every
         // other command stays greyed out, as it was before, rather than running only to be rolled
         // back by the after-check. The fields are walked only for that one command, so other
         // commands cost no more.
-        "forms" => (facts().fillable == 0 && !(id == "developer.fillFormField" && crate::cmd::form_fields::any_fillable(&s.doc)))
-            .then_some("the document is protected (read only)"),
-        "comments" if !comment_ok => (!facts().exceptions).then_some("only comments are allowed in this document"),
+        // A section left out of forms protection takes any edit, checked afterwards.
+        "forms" => {
+            (facts.fillable == 0 && !facts.open_section && !(id == "developer.fillFormField" && crate::cmd::form_fields::any_fillable(&s.doc)))
+                .then_some("the document is protected (read only)")
+        }
+        "comments" if !comment_ok => (!facts.exceptions).then_some("only comments are allowed in this document"),
         "trackedChanges" if tracked => Some("changes to this document are tracked"),
         _ => None,
     }
@@ -434,9 +443,41 @@ fn check_formatting(s: &Session, id: &str, params: &Value) -> Result<(), CmdErro
     Ok(())
 }
 
+/// The body's blocks in a section left out of forms protection (`w:formProt` off, ECMA-376
+/// §17.6.6), as Word's Restrict Editing › Select sections does: `true` where any edit is allowed.
+fn open_blocks(doc: &Document) -> Vec<bool> {
+    if doc.settings.protection.as_deref() != Some("forms") {
+        return Vec::new();
+    }
+    let mut open = doc.last_section.form_prot == Some(false);
+    let mut out: Vec<bool> = doc
+        .body
+        .iter()
+        .rev()
+        .map(|b| {
+            if let Some(section) = b.as_para().and_then(|p| p.section.as_deref()) {
+                open = section.form_prot == Some(false);
+            }
+            open
+        })
+        .collect();
+    out.reverse();
+    out
+}
+
+fn has_open_section(doc: &Document) -> bool {
+    open_blocks(doc).contains(&true)
+}
+
+/// Is `p` in a section left out of the document's forms protection?
+pub fn in_open_section(doc: &Document, p: &Pos) -> bool {
+    p.story == StoryRef::Body && p.path.0.first().and_then(|i| open_blocks(doc).get(usize::try_from(*i).ok()?).copied()).unwrap_or(false)
+}
+
 /// Which parts of a protected document stay editable: the `w:permStart` ranges `author` may
 /// edit (readOnly, comments), or — filling in forms — the interiors of the content controls
-/// whose `w:lock` allows editing them, and the values of enabled legacy form fields.
+/// whose `w:lock` allows editing them, the values of enabled legacy form fields, and the sections
+/// left out of the protection.
 enum HoleMode {
     Perms(String),
     Controls,
@@ -525,7 +566,10 @@ fn outside(doc: &Document, mode: &HoleMode) -> Vec<Piece> {
     };
     let mut out = Vec::new();
     let stories = std::iter::once(StoryRef::Body).chain(doc.parts.keys().map(|k| StoryRef::Part(*k)));
+    let open_blocks = open_blocks(doc);
     for story in stories {
+        // Its paragraph is in a section left out of the protection.
+        let free = std::cell::Cell::new(false);
         let mut open: Vec<u32> = Vec::new();
         let mut fillable: Vec<bool> = Vec::new();
         // In forms mode, only markers that pair open and close holes (orphans stay content).
@@ -537,13 +581,15 @@ fn outside(doc: &Document, mode: &HoleMode) -> Vec<Piece> {
         // The perm range or fillable control the walk is inside, innermost last.
         let in_hole = |open: &[u32], fillable: &[bool]| match mode {
             HoleMode::Perms(_) => !open.is_empty(),
-            HoleMode::Controls => fillable.last() == Some(&true),
+            HoleMode::Controls => free.get() || fillable.last() == Some(&true),
         };
         // The paragraphs with protected content, and every table, row and cell above them.
         let mut protected: HashSet<Vec<u32>> = HashSet::new();
         let mut holding: HashSet<Vec<u32>> = HashSet::new();
         for path in doc.para_paths(story) {
             let Some(p) = doc.para(story, &path) else { continue };
+            let block = path.0.first().and_then(|i| usize::try_from(*i).ok());
+            free.set(story == StoryRef::Body && block.and_then(|i| open_blocks.get(i)) == Some(&true));
             let pieces = out.len();
             // A paragraph whose nearest control is a locked one kept on its table, row or cell is
             // protected like one in a locked control's markers, up to any control opening in it.
