@@ -658,14 +658,16 @@ pub fn declared_columns(t: &Table) -> Vec<f32> {
     preferred_grid(t, t.grid.iter().sum())
 }
 
-/// The columns of a fixed table, scaled to its own width. `None` when they are a share of the page.
-pub fn fixed_columns(t: &Table) -> Option<Vec<f32>> {
-    if t.props.width_pct.is_some_and(|p| p > 0.0) {
-        return None;
-    }
+/// The columns of a fixed table, scaled to its own width. One that is a share of the page keeps
+/// the width of its grid: the share scales every column alike.
+pub fn fixed_columns(t: &Table) -> Vec<f32> {
     let mut grid = declared_columns(t);
-    scale_to_own_width(t, &mut grid);
-    Some(grid)
+    if t.props.width_pct.is_some_and(|p| p > 0.0) {
+        scale_columns(&mut grid, t.grid.iter().sum());
+    } else {
+        scale_to_own_width(t, &mut grid);
+    }
+    grid
 }
 
 fn scale_to_own_width(t: &Table, grid: &mut [f32]) {
