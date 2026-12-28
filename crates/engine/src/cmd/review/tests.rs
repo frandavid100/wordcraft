@@ -847,7 +847,9 @@ fn accepting_a_listed_insertion_keeps_doubly_marked_text_and_mark() {
         s.run("review.nextChange", &json!({})).unwrap();
         s.run("review.accept", &json!({})).unwrap();
         assert_eq!(s.doc.plain_text(StoryRef::Body), "North\nInserted then deleted\nSouth");
-        assert_eq!(s.run("review.changes", &json!({})).unwrap().as_array().unwrap().len(), remaining);
+        // Bea's deletion inside Ada's insertion is listed after it, as a change of its own.
+        let left = s.run("review.changes", &json!({})).unwrap();
+        assert_eq!(left.as_array().unwrap().iter().filter(|c| c["kind"] == "insert").count(), remaining);
     }
 
     for command in ["review.acceptAll", "review.rejectAll"] {
@@ -2571,4 +2573,48 @@ fn comment_paragraphs_take_the_comment_text_style() {
     for id in [id, reply, second] {
         assert_eq!(styles_of(&s, id), vec![None]);
     }
+}
+
+/// Accept and Reject on one listed change where the selection can't tell it from others: notes
+/// and other stories, the last paragraph of a cell, and the row's own copy of table properties.
+#[test]
+fn a_listed_change_is_resolved_alone_wherever_it_is() {
+    use wordcraft_doc::props::{PropChange, TableProps};
+    use wordcraft_doc::{Block, Path, Revision, RevisionKind, StoryRef, Table};
+
+    let mut doc = Document::from_text("Body");
+    doc.revisions = ["Ada", "Bea", "Cai", "Dee"].map(|name| Revision::new(RevisionKind::Insert, name, "")).to_vec();
+    let mut table = Table::new(1, 1, 200.0);
+    table.rows[0].cells[0].blocks = Document::from_text("Kept\n").body;
+    let ex = TableProps { fmt_change: Some(Box::new(PropChange { rev: 2, old: TableProps::default() })), indent: Some(12.0), ..Default::default() };
+    table.rows[0].props.exceptions = Some(Box::new(ex));
+    doc.body.push(std::sync::Arc::new(Block::Table(table)));
+    doc.body.push(std::sync::Arc::new(Block::Para(Default::default())));
+    // The paragraph break that ends the cell's text, and with it the empty last paragraph.
+    let empty = Path(vec![1, 0, 0, 1]);
+    doc.para_mut(StoryRef::Body, &empty).unwrap().mark.ins = Some(1);
+
+    let mut s = Session::new(doc);
+    s.run("caret.docStart", &json!({})).unwrap();
+    s.run("references.footnote", &json!({"text": "A note"})).unwrap();
+    let note = StoryRef::Part(*s.doc.parts.keys().next().unwrap());
+    let para = s.doc.para_mut(note, &Path::top(0)).unwrap();
+    let len = para.len();
+    para.format(0, len, &|c| c.ins = Some(3)).unwrap();
+
+    let by = |s: &mut Session, author: &str| {
+        let list = s.run("review.changes", &json!({})).unwrap();
+        list.as_array().unwrap().iter().position(|c| c["author"] == author)
+    };
+    for author in ["Bea", "Cai", "Dee"] {
+        let before = s.run("review.changes", &json!({})).unwrap().as_array().unwrap().len();
+        let at = by(&mut s, author).unwrap_or_else(|| panic!("{author}'s change is listed"));
+        s.run("review.reject", &json!({"change": at})).unwrap();
+        assert_eq!(by(&mut s, author), None, "{author}");
+        assert!(s.run("review.changes", &json!({})).unwrap().as_array().unwrap().len() < before, "{author}");
+    }
+    assert!(s.doc.para(StoryRef::Body, &empty).is_none(), "the empty paragraph went with its mark");
+    let table = s.doc.table(StoryRef::Body, &Path::top(1)).unwrap();
+    assert_eq!(table.rows[0].props.exceptions.as_deref(), Some(&TableProps::default()), "the row's old properties are back");
+    assert!(!s.doc.plain_text(note).contains("A note"), "the note's inserted text is gone");
 }

@@ -78,33 +78,40 @@ fn resolve_para(
         return Ok(None);
     }
     let prefix_len = para.len();
-    // An inserted paragraph mark that is rejected, or a deleted one that is accepted, goes away:
-    // the next paragraph joins this one (the split is undone). A paragraph left empty goes away
-    // whole, so the next one keeps its own style and numbering, as in Word. The end mark of a
-    // story or cell has no follower to join here; `resolve_all` removes the whole paragraph
-    // instead when one is left over (see `remove_trailing_para`). An empty paragraph whose mark
-    // carries a section break goes whole too: its section joins the following one, as when the
-    // break is deleted (#5667). Joining instead gave the next paragraph its properties.
-    if resolution.removes(ins.is_some(), del) {
-        let sectioned = story == StoryRef::Body
-            && path.0.len() == 1
-            && s.doc.para(story, path).is_some_and(|p| p.is_empty() && p.section.is_some())
-            && crate::cmd::has_next_para(s, story, path);
-        if sectioned {
-            s.doc.remove_section_break(path.last());
-        }
-        if crate::cmd::remove_empty_para(s, story, path)? {
-            return Ok(Some(0));
-        }
-        if crate::cmd::join_next_para(s, story, path)? {
-            return Ok(Some(prefix_len));
-        }
+    if resolution.removes(ins.is_some(), del)
+        && let Some(whole) = remove_mark(s, story, path)?
+    {
+        return Ok(Some(if whole { 0 } else { prefix_len }));
     }
     let para = s.doc.para_mut(story, path)?;
     para.mark.ins = None;
     para.mark.del = None;
     para.touch();
     Ok(None)
+}
+
+/// Take away the paragraph mark at `path`.
+/// An inserted paragraph mark that is rejected, or a deleted one that is accepted, goes away:
+/// the next paragraph joins this one (the split is undone). A paragraph left empty goes away
+/// whole, so the next one keeps its own style and numbering, as in Word. The end mark of a
+/// story or cell has no follower to join here; `resolve_all` removes the whole paragraph
+/// instead when one is left over (see `remove_trailing_para`). An empty paragraph whose mark
+/// carries a section break goes whole too: its section joins the following one, as when the
+/// break is deleted (#5667). Joining instead gave the next paragraph its properties.
+/// Returns whether the paragraph went whole (`true`) or was joined; `None`, changing nothing,
+/// when nothing follows it.
+fn remove_mark(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path) -> Result<Option<bool>, CmdError> {
+    let sectioned = story == StoryRef::Body
+        && path.0.len() == 1
+        && s.doc.para(story, path).is_some_and(|p| p.is_empty() && p.section.is_some())
+        && crate::cmd::has_next_para(s, story, path);
+    if sectioned {
+        s.doc.remove_section_break(path.last());
+    }
+    if crate::cmd::remove_empty_para(s, story, path)? {
+        return Ok(Some(true));
+    }
+    Ok(crate::cmd::join_next_para(s, story, path)?.then_some(false))
 }
 
 /// Remove the whole paragraph at `path` when a whole-paragraph revision on its mark resolved to
@@ -232,7 +239,7 @@ fn resolve_scope(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, s
     let cell = t.rows.get(r).and_then(|x| x.cells.get(c));
     let there = match scope {
         Scope::Table => t.props.fmt_change.is_some(),
-        Scope::Row => t.rows.get(r).is_some_and(|x| x.props.fmt_change.is_some()),
+        Scope::Row => t.rows.get(r).is_some_and(|x| fmt_revisions::row_change(&x.props).is_some()),
         Scope::Cell => cell.is_some_and(|x| x.props.fmt_change.is_some()),
         Scope::Merge => cell.is_some_and(|x| x.props.merge_change.is_some()),
     };
@@ -265,6 +272,27 @@ fn resolve_scope(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, s
     Ok(true)
 }
 
+/// What a listed change was made to, so that it can be accepted or rejected alone.
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    /// Text runs of one paragraph.
+    Runs,
+    /// The paragraph mark at the end of `a`'s paragraph.
+    Mark,
+    /// The paragraph's own formatting.
+    Para,
+    /// The paragraph's list numbering (`w:numberingChange`).
+    Num,
+    /// The section break on `a`'s paragraph.
+    Section,
+    /// The document's last section.
+    LastSection,
+    /// The table, row or cell `a` is in, or that cell's tracked merge.
+    Scope(Scope),
+    /// A style definition's change (the `style` field names the style).
+    Style,
+}
+
 /// A tracked change, for navigation and the Reviewing Pane: its range, kind (`insert`,
 /// `delete`, `format`, `cellMerge`, `cellSplit`), revision, and for a formatting change the
 /// properties it set; for a style-definition change, the style's id; whether it is a table's,
@@ -277,11 +305,12 @@ struct Change {
     props: Vec<Value>,
     style: Option<String>,
     pub(crate) scope: Option<Scope>,
+    target: Target,
 }
 
 impl Change {
-    fn format(a: Pos, b: Pos, rev: u32, props: Vec<Value>) -> Change {
-        Change { a, b, kind: "format", rev: Some(rev), props, style: None, scope: None }
+    fn format(a: Pos, b: Pos, rev: u32, props: Vec<Value>, target: Target) -> Change {
+        Change { a, b, kind: "format", rev: Some(rev), props, style: None, scope: None, target }
     }
 }
 
@@ -299,7 +328,22 @@ fn mark_change(s: &Session, story: StoryRef, path: &wordcraft_doc::Path) -> Opti
     } else {
         a.clone()
     };
-    Some(Change { a, b, kind, rev: p.mark.ins.or(p.mark.del), props: Vec::new(), style: None, scope: None })
+    Some(Change { a, b, kind, rev: p.mark.ins.or(p.mark.del), props: Vec::new(), style: None, scope: None, target: Target::Mark })
+}
+
+/// A deletion inside another author's insertion (or move destination): a change of its own, by
+/// its own author, over the same text (Word's Reviewing Pane lists both). Its revision and kind:
+/// `delete`, or `moveFrom` when that text was moved away. It is listed right after the change it
+/// sits in. Authors are compared, not revisions: a file can hold an author's deletion of their own
+/// insertion under two revisions, and that stays one change, as in Word.
+fn nested_deletion(doc: &wordcraft_doc::Document, ins: Option<u32>, del: Option<u32>) -> Option<(u32, &'static str)> {
+    let (ins, rev) = (ins?, del?);
+    let author = |r: u32| doc.revisions.get(r as usize).map(|r| r.author.as_str());
+    if ins == rev || author(ins) == author(rev) {
+        return None;
+    }
+    let kind = if doc.move_name(del).is_some() { "moveFrom" } else { "delete" };
+    Some((rev, kind))
 }
 
 /// The kind of an insertion / deletion change: `insert`, `delete`, or for one end of a move
@@ -319,7 +363,7 @@ fn run_kind(doc: &wordcraft_doc::Document, ins: Option<u32>, del: Option<u32>) -
 pub fn move_changes(s: &Session) -> Vec<(Pos, String, bool)> {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
-    for c in changes(s) {
+    for c in changes(s).into_iter().filter(|c| c.a.story == StoryRef::Body) {
         let from = match c.kind {
             "moveFrom" => true,
             "moveTo" => false,
@@ -1018,18 +1062,187 @@ fn retain_referenced_revisions(doc: &mut wordcraft_doc::Document) {
     }
 }
 
-/// Accept or Reject All; with `stopTracking`, Track Changes is turned off as well.
+/// Accept or Reject All; with `stopTracking`, Track Changes is turned off as well. With
+/// `author`, only that author's changes (Word's Accept/Reject All Changes Shown with one
+/// reviewer shown).
 pub(super) fn resolve_all_then(s: &mut Session, v: &Value, accept: bool) -> CmdResult {
-    let out = resolve_all(s, accept)?;
+    let author = match v.get("author") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(a)) => Some(a.as_str()),
+        Some(_) => return Err(CmdError::Params("`author` must be a string".into())),
+    };
+    let out = match author {
+        Some(author) => resolve_author(s, author, accept)?,
+        None => resolve_all(s, accept)?,
+    };
     if p::bool(v, "stopTracking") == Some(true) {
         s.doc.settings.track_changes = false;
     }
     Ok(out)
 }
 
-/// Accept or Reject at the selection; with `next`, the next change is selected afterwards.
+/// Accept or Reject at the selection, or with `change` that entry of `review.changes` alone;
+/// with `next`, the next change is selected afterwards.
 pub(super) fn resolve_sel_then(s: &mut Session, v: &Value, accept: bool) -> CmdResult {
-    resolve_sel(s, accept, p::bool(v, "next") == Some(true))
+    let next = p::bool(v, "next") == Some(true);
+    let change = match v.get("change") {
+        None | Some(Value::Null) => None,
+        Some(n) => Some(
+            n.as_u64()
+                .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+                .ok_or_else(|| CmdError::Params("`change` must be a non-negative whole number".into()))?,
+        ),
+    };
+    match change {
+        Some(n) => {
+            resolve_listed(s, n, accept)?;
+            if next { select_next_unresolved(s) } else { sel_result(s) }
+        }
+        None => resolve_sel(s, accept, next),
+    }
+}
+
+/// Accept or reject entry `n` of `review.changes`, and only it: where a deletion was made inside
+/// another author's insertion (or a formatting change on it), the changes share their text, and
+/// Accept or Reject on that text would resolve them all. Each change is resolved by its revision,
+/// on what it was made to; a move takes its other end with it.
+fn resolve_listed(s: &mut Session, n: usize, accept: bool) -> Result<(), CmdError> {
+    let mut list = changes(s);
+    if n >= list.len() {
+        return Err(CmdError::Params(format!("`change` {n}: review.changes lists {} changes", list.len())));
+    }
+    resolve_change(s, list.swap_remove(n), accept)
+}
+
+/// Accept or reject one change of `review.changes`, by its revision, on what it was made to.
+fn resolve_change(s: &mut Session, c: Change, accept: bool) -> Result<(), CmdError> {
+    let Change { a, b, kind, rev, target, style, .. } = c;
+    let rev = rev.ok_or_else(|| CmdError::Params(format!("the {kind} change has no revision")))?;
+    match (kind, target) {
+        ("moveFrom" | "moveTo", _) => {
+            let names = s.doc.move_name(Some(rev)).map(str::to_string).into_iter().collect();
+            crate::cmd::moves::resolve(s, &names, accept)?;
+        }
+        ("insert" | "delete", Target::Mark) => resolve_listed_mark(s, &a, kind == "delete", accept)?,
+        ("insert" | "delete", _) => resolve_revision_runs(s.doc.para_mut(a.story, &a.path)?, a.off, b.off, kind == "delete", rev, accept)?,
+        (_, Target::Runs) => {
+            let para = s.doc.para_mut(a.story, &a.path)?;
+            para.format(a.off, b.off, &|c| {
+                if c.fmt_change.as_ref().is_some_and(|ch| ch.rev == rev) {
+                    fmt_revisions::resolve_char(c, accept);
+                }
+            })?;
+            para.touch();
+        }
+        (_, Target::Mark | Target::Para | Target::Num | Target::Section) => {
+            let para = s.doc.para_mut(a.story, &a.path)?;
+            match target {
+                Target::Mark => fmt_revisions::resolve_char(&mut para.mark, accept),
+                Target::Para => {
+                    // A list numbering change by another revision is a change of its own: it stays.
+                    let other = para.props.num_change.take().filter(|n| n.rev != rev);
+                    fmt_revisions::resolve_para(&mut para.props, accept);
+                    para.props.num_change = other;
+                }
+                // Only the record goes, as with Accept and Reject All: the number it kept is
+                // text, not list formatting to go back to.
+                Target::Num => para.props.num_change = None,
+                _ => {
+                    if let Some(sec) = para.section.as_deref_mut() {
+                        fmt_revisions::resolve_section(sec, accept);
+                    }
+                }
+            }
+            para.touch();
+        }
+        (_, Target::LastSection) => fmt_revisions::resolve_section(&mut s.doc.last_section, accept),
+        (_, Target::Style) => {
+            let style = style.ok_or_else(|| CmdError::Params("the style change names no style".into()))?;
+            resolve_style_change(s, &style, rev, accept);
+        }
+        (_, Target::Scope(scope)) => {
+            resolve_scope(s, a.story, &a.path, scope, accept)?;
+        }
+    }
+    s.sel = Selection::caret(a);
+    s.clamp_selection();
+    Ok(())
+}
+
+/// Accept or reject the insertion (or with `del` the deletion) of the paragraph mark at `a`,
+/// leaving the other revision on it as it is. Accepting a deletion or rejecting an insertion
+/// removes the mark: the paragraphs join (or an empty paragraph goes away, also the last one of
+/// its story or cell, as with Accept and Reject All).
+fn resolve_listed_mark(s: &mut Session, a: &Pos, del: bool, accept: bool) -> Result<(), CmdError> {
+    if del == accept {
+        // A paragraph followed by a table is not the end (see `resolve_all`).
+        let last = s.doc.block(a.story, &a.path.with_last(a.path.last().saturating_add(1))).is_none();
+        if remove_mark(s, a.story, &a.path)?.is_some() || (last && remove_trailing_para(s, a.story, &a.path)?) {
+            return Ok(());
+        }
+    }
+    let para = s.doc.para_mut(a.story, &a.path)?;
+    if del {
+        para.mark.del = None;
+    } else {
+        para.mark.ins = None;
+    }
+    para.touch();
+    Ok(())
+}
+
+/// Accept or reject revision `rev` (an insertion, or with `del` a deletion) in `from..to` of
+/// one paragraph, leaving any other revision on the same text as it is.
+fn resolve_revision_runs(para: &mut Paragraph, from: usize, to: usize, del: bool, rev: u32, accept: bool) -> Result<(), CmdError> {
+    let ranges: Vec<(usize, usize)> = para
+        .run_ranges()
+        .filter(|(r, c)| r.end > from && r.start < to && (if del { c.del } else { c.ins }) == Some(rev))
+        .map(|(r, _)| (r.start.max(from), r.end.min(to)))
+        .collect();
+    for (a, b) in ranges.into_iter().rev() {
+        // An accepted deletion or a rejected insertion takes its text away.
+        if del == accept {
+            para.delete(a, b)?;
+        } else if del {
+            para.format(a, b, &|c| c.del = None)?;
+        } else {
+            para.format(a, b, &|c| c.ins = None)?;
+        }
+    }
+    para.touch();
+    Ok(())
+}
+
+/// Accept or reject every change by `author`, one at a time from the end so the earlier ones
+/// stay where they are.
+fn resolve_author(s: &mut Session, author: &str, accept: bool) -> CmdResult {
+    // The author's changes are resolved from the end of the list, so resolving one never moves one
+    // still to come. A move also changes its other end, which may lie earlier, so after a move the
+    // list is read again. Each reading resolves at least one change, so this ends.
+    let (mut rounds, mut most) = (0usize, None);
+    loop {
+        let list = changes(s);
+        let limit = *most.get_or_insert(list.len());
+        rounds += 1;
+        if rounds > limit {
+            break;
+        }
+        let mine: Vec<Change> =
+            list.into_iter().rev().filter(|c| c.rev.and_then(|r| s.doc.revisions.get(r as usize)).is_some_and(|r| r.author == author)).collect();
+        let mut moved = false;
+        for c in mine {
+            moved = matches!(c.kind, "moveFrom" | "moveTo");
+            resolve_change(s, c, accept)?;
+            if moved {
+                break;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    s.clamp_selection();
+    sel_result(s)
 }
 
 /// The span of the tracked change around `off` in `p`: its run, joined across the comment anchors
@@ -1146,22 +1359,39 @@ fn resolve_sel(s: &mut Session, accept: bool, next: bool) -> CmdResult {
     if next { select_next_unresolved(s) } else { sel_result(s) }
 }
 
+/// Every tracked change of the document: the style definitions', the body's, and then those of
+/// its other stories.
 fn changes(s: &Session) -> Vec<Change> {
     let mut out: Vec<Change> = Vec::new();
-    let mk = |path: &wordcraft_doc::Path, off| Pos { story: StoryRef::Body, path: path.clone(), off };
     // Style-definition changes sit at the start of the document, as Word shows them.
     let start = s.doc.start_of(StoryRef::Body);
     for st in &s.doc.styles.styles {
         for (rev, props) in fmt_revisions::style_diffs(st) {
-            out.push(Change { style: Some(st.id.clone()), ..Change::format(start.clone(), start.clone(), rev, props) });
+            out.push(Change { style: Some(st.id.clone()), ..Change::format(start.clone(), start.clone(), rev, props, Target::Style) });
         }
     }
-    for path in s.doc.para_paths(StoryRef::Body) {
-        let Some(p) = s.doc.para(StoryRef::Body, &path) else { continue };
+    story_changes(s, StoryRef::Body, &mut out);
+    if let Some(ch) = &s.doc.last_section.fmt_change {
+        let end = s.doc.end_of(StoryRef::Body);
+        out.push(Change::format(end.clone(), end, ch.rev, fmt_revisions::section_diff(&s.doc.last_section), Target::LastSection));
+    }
+    // Then the headers, footers, notes, comments and text boxes, which Accept and Reject All
+    // resolve too.
+    for id in s.doc.parts.keys() {
+        story_changes(s, StoryRef::Part(*id), &mut out);
+    }
+    out
+}
+
+/// Add the tracked changes of one story to `out`, in document order.
+fn story_changes(s: &Session, story: StoryRef, out: &mut Vec<Change>) {
+    let mk = |path: &wordcraft_doc::Path, off| Pos { story, path: path.clone(), off };
+    for path in s.doc.para_paths(story) {
+        let Some(p) = s.doc.para(story, &path) else { continue };
         // A table's, row's and cell's changes sit at the start of the cell's first paragraph.
         // At the cell's first paragraph of its own: after a nested table that starts the cell, say.
         if let Some((tp, r, c)) = path.cell()
-            && let Some(t) = s.doc.table(StoryRef::Body, &tp)
+            && let Some(t) = s.doc.table(story, &tp)
             && let Some(cell) = t.rows.get(r).and_then(|x| x.cells.get(c))
             && cell.blocks.iter().position(|b| b.as_para().is_some()) == Some(path.last())
         {
@@ -1172,12 +1402,12 @@ fn changes(s: &Session) -> Vec<Change> {
                     .then(|| t.props.fmt_change.as_ref().map(|ch| (Scope::Table, ch.rev, fmt_revisions::table_diff(&t.props))))
                     .flatten(),
                 (c == 0)
-                    .then(|| row.and_then(|x| x.props.fmt_change.as_ref().map(|ch| (Scope::Row, ch.rev, fmt_revisions::row_diff(&x.props)))))
+                    .then(|| row.and_then(|x| fmt_revisions::row_change(&x.props).map(|rev| (Scope::Row, rev, fmt_revisions::row_diff(&x.props)))))
                     .flatten(),
                 cell.and_then(|x| x.props.fmt_change.as_ref().map(|ch| (Scope::Cell, ch.rev, fmt_revisions::cell_diff(&x.props)))),
             ];
             for (scope, rev, props) in found.into_iter().flatten() {
-                out.push(Change { scope: Some(scope), ..Change::format(mk(&path, 0), mk(&path, 0), rev, props) });
+                out.push(Change { scope: Some(scope), ..Change::format(mk(&path, 0), mk(&path, 0), rev, props, Target::Scope(scope)) });
             }
             // A tracked merge or split of the cell: merged cells when the cell is in a merge after
             // it, else split cells (Word for Windows).
@@ -1191,52 +1421,80 @@ fn changes(s: &Session) -> Vec<Change> {
                     props: Vec::new(),
                     style: None,
                     scope: Some(Scope::Merge),
+                    target: Target::Scope(Scope::Merge),
                 });
             }
         }
         if let Some(ch) = &p.props.fmt_change {
-            out.push(Change::format(mk(&path, 0), mk(&path, p.len()), ch.rev, fmt_revisions::para_diff(&p.props)));
+            out.push(Change::format(mk(&path, 0), mk(&path, p.len()), ch.rev, fmt_revisions::para_diff(&p.props), Target::Para));
         }
+        // A numbering change of the same revision goes with the paragraph's.
+        if let Some(n) = p.props.num_change.as_ref().filter(|n| p.props.fmt_change.as_ref().is_none_or(|ch| ch.rev != n.rev)) {
+            let props = vec![json!({"prop": "numbering", "value": true})];
+            out.push(Change::format(mk(&path, 0), mk(&path, p.len()), n.rev, props, Target::Num));
+        }
+        let mut before = (None, None);
         for (r, c) in p.run_ranges() {
             let kind = run_kind(&s.doc, c.ins, c.del);
-            if !kind.is_empty() {
+            let rev = c.ins.or(c.del);
+            // Text of one revision is one change, however many formats it has (their changes stand
+            // between its runs in the list), up to where another author deleted some of it.
+            let same = std::mem::replace(&mut before, (c.ins, c.del)) == (c.ins, c.del) && nested_deletion(&s.doc, c.ins, c.del).is_none();
+            let start = mk(&path, r.start);
+            let runs_on = |l: &&mut Change| l.kind == kind && l.target == Target::Runs && l.rev == rev && l.b == start;
+            if let Some(last) = out.iter_mut().rev().take(4).find(runs_on).filter(|_| same && !kind.is_empty()) {
+                last.b = mk(&path, r.end);
+            } else if !kind.is_empty() {
+                out.push(Change { a: start, b: mk(&path, r.end), kind, rev, props: Vec::new(), style: None, scope: None, target: Target::Runs });
+            }
+            if let Some((rev, kind)) = nested_deletion(&s.doc, c.ins, c.del) {
                 out.push(Change {
                     a: mk(&path, r.start),
                     b: mk(&path, r.end),
                     kind,
-                    rev: c.ins.or(c.del),
+                    rev: Some(rev),
                     props: Vec::new(),
                     style: None,
                     scope: None,
+                    target: Target::Runs,
                 });
             }
             let Some(ch) = &c.fmt_change else { continue };
             let props = fmt_revisions::char_diff(c);
-            // Neighbouring runs changed the same way by the same revision are one change.
+            // Neighbouring runs changed the same way by the same revision are one change (not a
+            // table cell's change that ends where the cell's first run starts).
             if let Some(last) = out
                 .last_mut()
-                .filter(|l| l.kind == "format" && l.scope.is_none() && l.rev == Some(ch.rev) && l.b == mk(&path, r.start) && l.props == props)
+                .filter(|l| l.kind == "format" && l.target == Target::Runs && l.rev == Some(ch.rev) && l.b == mk(&path, r.start) && l.props == props)
             {
                 last.b = mk(&path, r.end);
             } else {
-                out.push(Change::format(mk(&path, r.start), mk(&path, r.end), ch.rev, props));
+                out.push(Change::format(mk(&path, r.start), mk(&path, r.end), ch.rev, props, Target::Runs));
             }
         }
         if let Some(ch) = &p.mark.fmt_change {
             let end = mk(&path, p.len());
-            out.push(Change::format(end.clone(), end, ch.rev, fmt_revisions::char_diff(&p.mark)));
+            out.push(Change::format(end.clone(), end, ch.rev, fmt_revisions::char_diff(&p.mark), Target::Mark));
         }
-        out.extend(mark_change(s, StoryRef::Body, &path));
+        if let Some(m) = mark_change(s, story, &path) {
+            let nested = nested_deletion(&s.doc, p.mark.ins, p.mark.del).map(|(rev, kind)| Change {
+                a: m.a.clone(),
+                b: m.b.clone(),
+                kind,
+                rev: Some(rev),
+                props: Vec::new(),
+                style: None,
+                scope: None,
+                target: Target::Mark,
+            });
+            out.push(m);
+            out.extend(nested);
+        }
         if let Some(ch) = p.section.as_ref().and_then(|x| x.fmt_change.as_ref().map(|ch| (ch.rev, x))) {
             let end = mk(&path, p.len());
-            out.push(Change::format(end.clone(), end, ch.0, fmt_revisions::section_diff(ch.1)));
+            out.push(Change::format(end.clone(), end, ch.0, fmt_revisions::section_diff(ch.1), Target::Section));
         }
     }
-    if let Some(ch) = &s.doc.last_section.fmt_change {
-        let end = s.doc.end_of(StoryRef::Body);
-        out.push(Change::format(end.clone(), end, ch.rev, fmt_revisions::section_diff(&s.doc.last_section)));
-    }
-    out
 }
 
 /// The formatting changes in the body, for balloons: (position, author, properties set, style id).
@@ -1244,7 +1502,7 @@ fn changes(s: &Session) -> Vec<Change> {
 pub fn format_changes(s: &Session) -> Vec<(Pos, String, Vec<Value>, Option<String>)> {
     changes(s)
         .into_iter()
-        .filter(|c| c.kind == "format")
+        .filter(|c| c.kind == "format" && c.a.story == StoryRef::Body)
         .map(|c| {
             let author = c.rev.and_then(|r| s.doc.revisions.get(r as usize)).map(|r| r.author.clone()).unwrap_or_default();
             (c.a, author, c.props, c.style)
@@ -1268,7 +1526,9 @@ pub fn has_format_changes(doc: &wordcraft_doc::Document) -> bool {
                 || p.section.as_ref().is_some_and(|x| x.fmt_change.is_some())
                 || path.cell().and_then(|(tp, r, c)| doc.table(StoryRef::Body, &tp).map(|t| (t, r, c))).is_some_and(|(t, r, c)| {
                     t.props.fmt_change.is_some()
-                        || t.rows.get(r).is_some_and(|x| x.props.fmt_change.is_some() || x.cells.get(c).is_some_and(|x| x.props.fmt_change.is_some()))
+                        || t.rows.get(r).is_some_and(|x| {
+                            fmt_revisions::row_change(&x.props).is_some() || x.cells.get(c).is_some_and(|x| x.props.fmt_change.is_some())
+                        })
                 })
         })
     })
@@ -1359,8 +1619,18 @@ pub fn has_deletions(doc: &wordcraft_doc::Document) -> bool {
     })
 }
 
+/// The changes Next and Previous Change go through: those of the caret's story, or the body's
+/// when it has none.
+fn reachable_changes(s: &Session) -> Vec<Change> {
+    let mut list = changes(s);
+    let here = s.sel.focus.story;
+    let story = if list.iter().any(|c| c.a.story == here) { here } else { StoryRef::Body };
+    list.retain(|c| c.a.story == story);
+    list
+}
+
 pub(super) fn nav_change(s: &mut Session, dir: i32) -> CmdResult {
-    let list = changes(s);
+    let list = reachable_changes(s);
     let caret = s.sel.ordered();
     // From a navigated style change, the one next to it in the list (they share their anchor).
     let at = navigated_target(s).and_then(|t| list.iter().position(|c| is_target(c, &t)));
@@ -1380,7 +1650,7 @@ pub(super) fn nav_change(s: &mut Session, dir: i32) -> CmdResult {
 /// one that starts and ends there (an empty paragraph's, a paragraph mark's or a table's
 /// formatting), else the first change in the document.
 fn select_next_unresolved(s: &mut Session) -> CmdResult {
-    let list = changes(s);
+    let list = reachable_changes(s);
     let caret = s.sel.ordered().0;
     if let Some(c) = list.iter().find(|c| c.a >= caret).or(list.first()) {
         select_change(s, c);
@@ -1403,6 +1673,23 @@ pub(super) fn list_changes(s: &mut Session, _: &Value) -> CmdResult {
                 if c.kind == "format" {
                     v["description"] = json!(fmt_revisions::describe(&c.props));
                     v["props"] = json!(c.props);
+                }
+                // What a formatting change was made to, when it isn't text: changes of a table, its
+                // row and its cell otherwise read alike, as they start at the same place.
+                let of = match c.target {
+                    Target::Runs | Target::Mark => None,
+                    Target::Para | Target::Num => Some("paragraph"),
+                    Target::Section | Target::LastSection => Some("section"),
+                    Target::Scope(Scope::Table) => Some("table"),
+                    Target::Scope(Scope::Row) => Some("row"),
+                    Target::Scope(Scope::Cell | Scope::Merge) => Some("cell"),
+                    Target::Style => Some("style"),
+                };
+                if let Some(of) = of {
+                    v["of"] = json!(of);
+                }
+                if let Some(id) = &c.style {
+                    v["style"] = json!(id);
                 }
                 match c.kind {
                     "cellMerge" => v["description"] = json!("Merged cells"),

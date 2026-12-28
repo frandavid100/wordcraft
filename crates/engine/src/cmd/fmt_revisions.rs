@@ -523,11 +523,26 @@ pub fn resolve_table(t: &mut Table, accept: bool) {
     }
 }
 
-/// Accept or reject a row's change.
+/// Accept or reject a row's changes: its own, and that of the table properties it overrides
+/// (`w:tblPrExChange`), which its own old properties don't hold.
 pub fn resolve_row(r: &mut Row, accept: bool) {
+    let mut exceptions = r.props.exceptions.take();
     if let Some(ch) = r.props.fmt_change.take().filter(|_| !accept) {
         r.props = RowProps { fmt_change: None, ..ch.old };
     }
+    if let Some(ex) = exceptions.as_deref_mut()
+        && let Some(ch) = ex.fmt_change.take().filter(|_| !accept)
+    {
+        *ex = TableProps { fmt_change: None, ..ch.old };
+    }
+    r.props.exceptions = exceptions;
+}
+
+/// The revision of a row's formatting change: its own, else that of the table properties it
+/// overrides.
+pub fn row_change(r: &RowProps) -> Option<u32> {
+    let own = r.fmt_change.as_ref().map(|ch| ch.rev);
+    own.or_else(|| r.exceptions.as_ref().and_then(|ex| ex.fmt_change.as_ref()).map(|ch| ch.rev))
 }
 
 /// Accept or reject a cell's changes. Merges are the table's structure, not formatting: they stay.
@@ -578,10 +593,16 @@ pub fn table_diff(t: &TableProps) -> Vec<Value> {
         .unwrap_or_default()
 }
 pub fn row_diff(r: &RowProps) -> Vec<Value> {
-    r.fmt_change
+    // The overridden table properties have a change record of their own.
+    let mut props = r
+        .fmt_change
         .as_ref()
-        .map(|ch| diff(&RowProps { fmt_change: None, ..ch.old.clone() }, &RowProps { fmt_change: None, ..r.clone() }))
-        .unwrap_or_default()
+        .map(|ch| {
+            diff(&RowProps { fmt_change: None, exceptions: None, ..ch.old.clone() }, &RowProps { fmt_change: None, exceptions: None, ..r.clone() })
+        })
+        .unwrap_or_default();
+    props.extend(r.exceptions.as_deref().map(table_diff).unwrap_or_default());
+    props
 }
 pub fn cell_diff(c: &CellProps) -> Vec<Value> {
     c.fmt_change
