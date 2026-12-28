@@ -1494,7 +1494,7 @@ fn line_end_kern(pl: &ParaLayout, j: usize) -> f32 {
 
 /// Narrowest span text flows into beside a floating table, points. Word puts an empty
 /// paragraph beside a floating table in a 21.3pt gap but not in an 18.6pt one.
-const MIN_SPAN: f32 = 20.0;
+pub(crate) const MIN_SPAN: f32 = 20.0;
 
 /// Narrowest span text flows into beside a floating picture or shape, points: Word puts a line
 /// in an 18pt gap to its wrap area but not in a 17.95pt one, for square, tight and through
