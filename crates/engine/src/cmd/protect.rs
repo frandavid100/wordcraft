@@ -465,7 +465,8 @@ fn open_blocks(doc: &Document) -> Vec<bool> {
     out
 }
 
-fn has_open_section(doc: &Document) -> bool {
+/// Is any section left out of the protection of its forms?
+pub fn has_open_section(doc: &Document) -> bool {
     open_blocks(doc).contains(&true)
 }
 
