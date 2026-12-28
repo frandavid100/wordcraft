@@ -125,7 +125,7 @@ fn average_advance(face: &FontFace) -> Option<f64> {
     let metrics = face.unscaled_metrics();
     let (mut sum, mut weights) = (0.0, 0.0);
     let complete = TEXT.iter().all(|&(c, weight)| {
-        sum += f64::from(weight) * f64::from(metrics.advance(face.glyph_for(c)));
+        sum += f64::from(weight) * metrics.advance(face.glyph_for(c));
         weights += f64::from(weight);
         face.covers(c)
     });
