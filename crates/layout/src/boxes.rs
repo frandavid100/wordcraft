@@ -190,6 +190,82 @@ fn layout_table_block(input: TableBlockContext<'_, '_, '_>) -> bool {
     true
 }
 
+/// Whether an object anchored in a table cell is set down from the cell's own top, whichever of its
+/// paragraphs holds the anchor: Word lays an object out in its cell (`layoutInCell`) with the cell
+/// for the page its offsets count from.
+fn from_cell_top(float: &Float) -> bool {
+    !float.outside_cell
+        && matches!(float.v_rel, Anchor::Page | Anchor::Margin | Anchor::TopMargin)
+        && matches!(float.v_align, None | Some(FloatAlign::Start))
+}
+
+/// The floating objects whose place doesn't depend on their paragraph's: their wrap areas go into
+/// `excl` before any text is laid out, and their paragraph and object indexes are returned. Word
+/// wraps the text around such an object wherever its anchor is: the paragraphs before the anchor's
+/// go round it or below it too (the body does it with `EarlyFloats`).
+///
+/// In a header (storytold/wordcraft#6489): those set down from the page or from its top or bottom
+/// margin's area, and across from anything but a character. Not from the margin
+/// (`Anchor::Margin`): the header is measured from the section's top margin and drawn from where
+/// the body starts below it, so its place is not the same in both. Nor one in a text frame's
+/// paragraph, which is laid out apart and draws no objects. A footer is measured without its place
+/// on the page. In a table cell (`cell`, its edges): those set down from the cell's top.
+fn early_floats(
+    ctx: &mut Ctx,
+    story: StoryRef,
+    blocks: &Blocks,
+    (frame, width): (Option<PageFrame>, f32),
+    cell: Option<(&para::CellText, (f32, f32))>,
+    excl: &mut Vec<WrapArea>,
+) -> std::collections::HashSet<(usize, usize)> {
+    let mut early = std::collections::HashSet::new();
+    let frame = match cell {
+        Some(_) => None,
+        None => {
+            let header = matches!(story, StoryRef::Part(id) if ctx.doc.parts.get(&id).is_some_and(|p| p.kind == wordcraft_doc::PartKind::Header));
+            let Some(frame) = frame.filter(|_| header) else { return early };
+            Some(frame)
+        }
+    };
+    let legacy = cell.is_none() && is_legacy_header(ctx, story);
+    let contours = legacy && ctx.doc.settings.effective_compat_mode() == 14;
+    for (i, b) in blocks.iter().enumerate() {
+        let Block::Para(p) = &**b else { continue };
+        if p.objects.is_empty() || ctx.doc.styles.resolve_para(&p.props).frame.is_some() {
+            continue;
+        }
+        let left_out = left_out_objects(ctx.doc, p, cell.map(|(text, _)| &text.chr), ctx.opts.show_hidden, ctx.hide_deleted);
+        for (oi, o) in p.objects.iter().enumerate() {
+            let Some((w, h, float)) = floating(o) else { continue };
+            let apart = match cell {
+                Some(_) => from_cell_top(float),
+                None => matches!(float.v_rel, Anchor::Page | Anchor::TopMargin | Anchor::BottomMargin | Anchor::InsideMargin | Anchor::OutsideMargin),
+            };
+            if !apart || float.h_rel == Anchor::Character || keeps_legacy_text(legacy, contours, float.wrap) || left_out(oi) {
+                continue;
+            }
+            let (w, h) = drawn_size(ctx, frame.as_ref(), o, w, h, float);
+            let mut r = float_rect(frame, (0.0, width), 0.0, w, h, float);
+            if let Some((_, (left, right))) = cell {
+                r.x = in_its_cell(r, float, left, right);
+            }
+            let outline = ctx.wrap_outline(o, (r.w, r.h));
+            if let Some(area) = wrap_area(r, &drawing_wrap(ctx.doc, float), outline.as_deref().map(Vec::as_slice)) {
+                excl.push(area);
+                early.insert((i, oi));
+            }
+        }
+    }
+    early
+}
+
+/// Where across an object in a table cell goes: only one placed by an offset is moved, when its
+/// box crosses the outer cell edge. Cell text margins and wrap distances do not move the object.
+fn in_its_cell(r: Rect, float: &Float, left: f32, right: f32) -> f32 {
+    let moves = !float.outside_cell && float.h_align.is_none() && float.wrap != Wrap::InFrontOfText;
+    if moves { keep_in_cell(r.x, r.w, left, right) } else { r.x }
+}
+
 /// Whether `story` is a header in a document of Word 2010's layout or older (compatibility mode
 /// below 15), whose text keeps its place beside the header's own floating objects (#6805).
 fn is_legacy_header(ctx: &Ctx, story: StoryRef) -> bool {
@@ -313,6 +389,11 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
     // Where the last paragraph, whose mark is hidden, ended: the next one goes on from there.
     let mut joint: Option<Joint> = None;
     let outer_joined = ctx.joined;
+    let early = match (table, cell_edges) {
+        (Some(text), Some(edges)) => early_floats(ctx, story, blocks, (frame, width), Some((text, edges)), &mut excl),
+        (None, _) => early_floats(ctx, story, blocks, (frame, width), None, &mut excl),
+        _ => Default::default(),
+    };
     for (i, b) in blocks.iter().enumerate() {
         last_top = y;
         mark_top = None;
@@ -392,16 +473,15 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     let (w, h) = drawn_size(ctx, frame.as_ref(), o, w, h, float);
                     // Only paragraph-relative placement excludes space-before. Line anchors
                     // and frameless page/margin fallbacks retain the text-top origin.
-                    let float_y = if float.v_rel == Anchor::Paragraph { para_top } else { y };
+                    // One set down from its cell's top starts there.
+                    let float_y = match float.v_rel {
+                        _ if cell_edges.is_some() && from_cell_top(float) => 0.0,
+                        Anchor::Paragraph => para_top,
+                        _ => y,
+                    };
                     let mut r = float_rect(frame, (0.0, width), float_y, w, h, float);
-                    // Only move an offset-positioned float when its box crosses the outer
-                    // cell edge. Cell text margins and wrap distances do not move the object.
-                    if let Some((left, right)) = cell_edges
-                        && !float.outside_cell
-                        && float.h_align.is_none()
-                        && float.wrap != Wrap::InFrontOfText
-                    {
-                        r.x = keep_in_cell(r.x, r.w, left, right);
+                    if let Some((left, right)) = cell_edges {
+                        r.x = in_its_cell(r, float, left, right);
                     }
                     if keeps_legacy_text(legacy_header, legacy_header_contours, float.wrap) {
                         // These objects do not reflow the legacy header's own text in Word.
@@ -409,7 +489,8 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     } else if keeps_legacy_text(legacy_footer, legacy_footer_contours, float.wrap) {
                         // Nor the legacy footer's.
                         reach_above = reach_above.max(place_legacy_footer_object(frame, float, &mut r));
-                    } else {
+                    } else if !early.contains(&(i, oi)) {
+                        // One placed before the text (`early_floats`) is in the wrap areas already.
                         let outline = ctx.wrap_outline(o, (r.w, r.h));
                         excl.extend(wrap_area(r, &drawing_wrap(ctx.doc, float), outline.as_deref().map(Vec::as_slice)));
                     }

@@ -273,7 +273,9 @@ fn continuation_rebreaks_the_remaining_text_at_the_destination_width() {
     }
 }
 
-fn assert_body_clear_of_box(l: &DocLayout, id: u32) {
+fn assert_body_clear_of_box(d: &Document, id: u32) {
+    let l = lay(d);
+    let columns = d.last_section.column_boxes();
     let mut beside = 0;
     let objects = l.pages.iter().flat_map(|p| &p.items).filter(|item| matches!(item, Placed::Object { text_box: Some(t), .. } if *t == id)).count();
     for (page, pg) in l.pages.iter().enumerate() {
@@ -282,11 +284,12 @@ fn assert_body_clear_of_box(l: &DocLayout, id: u32) {
         for item in &pg.items {
             let Placed::Lines { story: StoryRef::Body, para, l0, l1, x, y, .. } = item else { continue };
             let first = &para.lines[*l0];
+            let col_w = columns.iter().find(|(left, _)| (pg.body.x + left - x).abs() < 0.5).expect("the lines are in a column").1;
             for line in &para.lines[*l0..*l1] {
                 let top = y + line.top - first.top;
                 let left = x + line.xs.first().copied().unwrap_or(line.left);
                 let right = x + ink_end(para, line);
-                if top + line.height > r.y + 0.01 && top < r.bottom() - 0.01 && *x < r.right() && *x + 280.0 > r.x {
+                if top + line.height > r.y + 0.01 && top < r.bottom() - 0.01 && *x < r.right() && *x + col_w > r.x {
                     beside += 1;
                     assert!(left >= r.right() - 0.01 || right <= r.x + 0.01, "body text {left}..{right} at {top} overlaps floating box {r:?}");
                 }
@@ -311,7 +314,7 @@ fn a_continuation_uses_the_available_edges_beside_a_destination_float() {
                 16.0,
                 Float { wrap: Wrap::Square, h_rel: Anchor::Page, v_rel: Anchor::Page, x: 228.0, y: 72.0, dist: 0.0, ..Default::default() },
             );
-            assert_body_clear_of_box(&lay(&d), id);
+            assert_body_clear_of_box(&d, id);
         }
     }
 }
@@ -328,7 +331,7 @@ fn a_wider_continuation_wraps_around_a_newly_due_float() {
         16.0,
         Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 0.0, y: 0.0, dist: 0.0, ..Default::default() },
     );
-    assert_body_clear_of_box(&lay(&d), id);
+    assert_body_clear_of_box(&d, id);
 }
 
 #[test]
@@ -399,4 +402,87 @@ fn a_full_width_destination_float_keeps_its_vertical_clearance() {
     let next = line_boxes(&l, 1, 0, 72.0);
     assert!(!next.is_empty());
     assert!((next[0].1 - 72.0).abs() < 0.01, "the next page does not retain the old float's clearance");
+}
+
+/// The body lines in the second column on page 1 as (x, ink end, top), one entry per line.
+fn second_column(d: &Document) -> Vec<(f32, f32, f32)> {
+    let l = lay(d);
+    let col2 = l.pages[0].body.x + d.last_section.column_boxes()[1].0;
+    let mut out = Vec::new();
+    for item in &l.pages[0].items {
+        if let Placed::Lines { story: StoryRef::Body, para, l0, l1, x, y, .. } = item
+            && (*x - col2).abs() < 0.5
+        {
+            let top = para.lines[*l0].top;
+            out.extend(para.lines[*l0..*l1].iter().map(|line| (*x, x + ink_end(para, line), y + line.top - top)));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_tab_that_wrapped_into_an_unequal_column_keeps_its_text_in_it() {
+    // The stop is past the right edge of both columns: the tab takes no room where it wraps to.
+    let mut d = unequal_column_doc(|_| {});
+    let section = d.last_section.clone();
+    d = Document::from_text("");
+    d.last_section = section;
+    d.insert_text(&Pos::body(0, 0), "first\nsecond\tafter", &Default::default()).unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+        p.tabs = Some(vec![wordcraft_doc::props::TabStop { pos: 400.0, align: wordcraft_doc::props::TabAlign::Left, leader: Default::default() }]);
+    })
+    .unwrap();
+    let lines = second_column(&d);
+    assert!(!lines.is_empty(), "the tab goes on in the second column");
+    for (x, right, _) in lines {
+        assert!(right <= x + 280.0, "the text after the tab stays in the column: {right} past {}", x + 280.0);
+    }
+}
+
+#[test]
+fn an_empty_last_line_alone_in_an_unequal_column_starts_at_its_top() {
+    // The first column holds the text and its closing line break. The second is narrower: the
+    // same text would take more lines there, which must not push the empty line down.
+    let mut d = unequal_column_doc(|_| {});
+    let mut section = d.last_section.clone();
+    section.columns.widths = vec![(280.0, 36.0), (120.0, 0.0)];
+    d = Document::from_text("");
+    d.last_section = section;
+    d.insert_text(&Pos::body(0, 0), "Cras vitae aliquam leo integer quam ex\nfringilla\n", &Default::default()).unwrap();
+    let lines = second_column(&d);
+    assert_eq!(lines.len(), 1, "only the empty line goes on: {lines:?}");
+    let top = lay(&d).pages[0].body.y;
+    assert!((lines[0].2 - top).abs() < 0.5, "it starts at the column's top {top}: {lines:?}");
+}
+
+#[test]
+fn balanced_unequal_columns_are_as_low_as_the_wide_one_allows() {
+    // A letterhead: a picture alone in the narrow column, the text in the wide one, then a
+    // continuous break. All of the text fits beside the picture there.
+    use wordcraft_doc::section::{Columns, SectionStart};
+    let mut d = Document::from_text(
+        "\nHate crime and incidents awareness\nThe impact of prejudice and discrimination\nKey messages for the group\nThe impact on individuals and groups of people\n\nAfter",
+    );
+    d.insert_object(&Pos::body(0, 0), rect_shape(80.0, 100.0, wordcraft_doc::para::Float::default()), &Default::default()).unwrap();
+    let mut first = d.last_section.clone();
+    first.columns = Columns { count: 2, space: 36.0, separator: false, widths: vec![(90.0, 36.0), (340.0, 0.0)] };
+    if let Some(wordcraft_doc::Block::Para(p)) = d.body.get_mut(5).map(std::sync::Arc::make_mut) {
+        p.section = Some(Box::new(first));
+    }
+    d.last_section.start = SectionStart::Continuous;
+    let l = lay(&d);
+    let at = |block: u32| {
+        l.pages[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Placed::Lines { path, x, y, .. } if path.0 == [block] => Some((*x, *y)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (picture, title, after) = (at(0), at(1), at(6));
+    assert!(title.0 > picture.0 + 90.0, "the title goes in the wide column: {title:?}");
+    assert!((title.1 - picture.1).abs() < 20.0, "at its top: {title:?}");
+    assert!(after.1 < picture.1 + 140.0, "the columns end with the picture: {after:?}");
 }

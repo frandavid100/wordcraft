@@ -12,6 +12,7 @@ mod cell_floats;
 mod cell_para_shading;
 mod combining_marks;
 mod complex;
+mod early_floats;
 mod float_space_before;
 mod float_top;
 mod floating_tables;
@@ -12572,7 +12573,8 @@ fn keep_in_cell_bounds() {
     assert_eq!(keep_in_cell(10.0, 80.0, f32::NAN, 234.0), 10.0);
 }
 
-/// Paragraph anchors exclude space-before; line and frameless page/margin anchors retain it.
+/// Paragraph anchors exclude space-before; line and frameless page/margin anchors retain it. In a
+/// table cell, page and margin offsets count from the cell's top, which no paragraph spacing moves.
 #[test]
 fn box_float_origins_respect_vertical_anchor_with_space_before() {
     use wordcraft_doc::{
@@ -12639,7 +12641,8 @@ fn box_float_origins_respect_vertical_anchor_with_space_before() {
                 let r = shapes(items).into_iter().find(|r| (r.w - 37.0).abs() < 0.01).unwrap();
                 r.y - y
             };
-            let expected = if anchor == Anchor::Paragraph { -24.0 } else { 0.0 };
+            let from_cell = context == "cell" && matches!(anchor, Anchor::Page | Anchor::Margin | Anchor::TopMargin);
+            let expected = if anchor == Anchor::Paragraph || from_cell { -24.0 } else { 0.0 };
             assert!((gap(24.0) - gap(0.0) - expected).abs() < 0.01, "{context} {anchor:?}: float/text gap must change by {expected}");
         }
     }
