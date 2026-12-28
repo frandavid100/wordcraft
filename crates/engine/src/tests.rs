@@ -18123,7 +18123,7 @@ fn an_odt_charts_paragraph_is_written_as_read_after_drawing_it() {
     let _z_bytes = wordcraft_formats::odt::export(&doc).unwrap();
     let mut z = craft_zip::Archive::open(&_z_bytes, craft_zip::Limits { max_entries: 10_000, max_total_bytes: 64 << 20 }).unwrap();
     let content = String::from_utf8(z.read("content.xml", 16 << 20).unwrap().unwrap()).unwrap();
-    assert!(content.contains(r#"draw:name="Chart1""#) && !content.contains("wcChart"), "{content}");
+    assert!(content.contains(r#"draw:name="wcChart1""#) && !content.contains(r#"draw:name="Chart1""#), "{content}");
 }
 
 /// A scatter chart saved as ODT (or flat ODT) and opened again is still drawn as markers without
@@ -18160,7 +18160,7 @@ fn an_odt_scatter_chart_reopens_without_lines() {
     let again = wordcraft_formats::odt::export(&doc).unwrap();
     let mut z = craft_zip::Archive::open(&again, craft_zip::Limits { max_entries: 10_000, max_total_bytes: 64 << 20 }).unwrap();
     let content = String::from_utf8(z.read("content.xml", 16 << 20).unwrap().unwrap()).unwrap();
-    assert!(content.contains(r#"draw:name="Chart1""#) && !content.contains("wcChart"), "{content}");
+    assert!(content.contains(r#"draw:name="wcChart1""#) && !content.contains(r#"draw:name="Chart1""#), "{content}");
 }
 
 /// An undrawn scatter series with its markers turned off is not left with neither a line nor
@@ -18233,7 +18233,7 @@ fn an_odts_picture_wider_than_the_text_keeps_its_size() {
     let _z_bytes = wordcraft_formats::odt::export(&doc).unwrap();
     let mut z = craft_zip::Archive::open(&_z_bytes, craft_zip::Limits { max_entries: 10_000, max_total_bytes: 64 << 20 }).unwrap();
     let saved = String::from_utf8(z.read("content.xml", 16 << 20).unwrap().unwrap()).unwrap();
-    assert!(saved.contains(r#"svg:width="510.24pt""#), "written as read: {saved}");
+    assert!(saved.contains(r#"svg:width="18cm""#), "written as read: {saved}");
 }
 
 /// Numbering or a new style makes the styles be written from the model on save: a document in

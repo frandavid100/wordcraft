@@ -1596,3 +1596,23 @@ fn odt_export_gives_header_positional_tabs_a_stop() {
     let tabs = first_tabs(&header.blocks);
     assert!(tabs.iter().any(|t| (t.pos - width).abs() < 1.0 && t.align == wordcraft_doc::props::TabAlign::Right), "{tabs:?}");
 }
+
+/// What the model has no place for (a section, an unknown attribute) used to be lost at the first
+/// save, edited or not: what the reader kept didn't cross into WordCraft's model.
+#[test]
+fn odt_markup_the_model_lacks_survives_a_save() {
+    let fodt = r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:x="urn:example:x" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text"><office:body><office:text><text:p>Twin</text:p><text:section text:name="A"><text:p>Twin</text:p></text:section><text:p x:mark="1">End</text:p></office:text></office:body></office:document>"#;
+    let content = |doc: &Document| String::from_utf8(crate::odt::export_flat(doc).unwrap()).unwrap();
+    let doc = crate::odt::import_flat(fodt.as_bytes()).unwrap();
+    let saved = content(&doc);
+    // The section is around the second of the two equal paragraphs.
+    let (before, inside) = saved.split_once(r#"<text:section text:name="A">"#).unwrap_or_else(|| panic!("{saved}"));
+    assert!(before.contains("Twin") && inside.contains("Twin"), "{saved}");
+    assert!(saved.contains(r#"x:mark="1""#), "{saved}");
+    // An edited paragraph is written from the model, the rest still as read.
+    let mut edited = doc.clone();
+    edited.insert_text(&wordcraft_doc::Pos::body(2, 3), "ing", &Default::default()).unwrap();
+    let saved = content(&edited);
+    assert!(saved.contains("Ending") && saved.contains(r#"<text:section text:name="A">"#), "{saved}");
+    assert!(!saved.contains("x:mark"), "{saved}");
+}

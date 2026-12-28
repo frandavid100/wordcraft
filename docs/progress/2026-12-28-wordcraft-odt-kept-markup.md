@@ -1,0 +1,1 @@
+- 2026-12-28 · Saving an ODT as ODT keeps what WordCraft has no place for (sections, styles and attributes it does not know) wherever the document was not edited, instead of writing the whole file anew.

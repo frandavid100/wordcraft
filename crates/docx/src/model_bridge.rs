@@ -248,6 +248,8 @@ pub fn from_shared_model(mut source: craft_wordmodel::Document) -> Result<wordcr
         source.passthrough.remove(&key);
     }
 
+    let kept = std::mem::take(&mut source.kept);
+    let revs = if kept.get().is_some_and(|k| !k.twin_wraps.is_empty()) { crate::kept_bridge::shared_revs(&source) } else { Vec::new() };
     let craft_wordmodel::Document {
         body,
         last_section,
@@ -292,6 +294,7 @@ pub fn from_shared_model(mut source: craft_wordmodel::Document) -> Result<wordcr
     document.glossary = glossary.into_iter().map(|g| glossary_value_from_shared(g, &mut graphics)).collect::<Result<_, _>>()?;
     document.missing_pictures = missing_pictures_from_shared(missing_pictures)?;
     document.fit_state = fit_state;
+    document.kept = crate::kept_bridge::from_shared(&kept, || (revs, crate::kept_bridge::app_revs(&document)));
     Ok(document)
 }
 
@@ -466,6 +469,8 @@ pub fn to_shared_model(source: &wordcraft_doc::Document) -> Result<craft_wordmod
     document.passthrough = source.passthrough.clone();
     document.glossary = source.glossary.iter().map(glossary_value_to_shared).collect::<Result<_, _>>()?;
     document.missing_pictures = missing_pictures_to_shared(&source.missing_pictures)?;
+    document.kept =
+        crate::kept_bridge::to_shared(&source.kept, || (crate::kept_bridge::app_revs(source), crate::kept_bridge::shared_revs(&document)));
 
     // Handle fit_state preservation through custom XML passthrough
     if let Some(fit) = &source.fit_state {
