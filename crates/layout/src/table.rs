@@ -131,6 +131,15 @@ fn valign_offset(valign: VAlign, span: f32, align_h: f32) -> f32 {
     }
 }
 
+/// Whether `cell`'s end-of-cell mark is hidden (`w:hideMark`) and its last paragraph, an empty
+/// one, takes no room. One below a paragraph with text keeps its line: in four real documents with
+/// such cells Word broke the pages where that line counts, and where it doesn't below an empty
+/// paragraph. (Turned cells have no such evidence: [`turned_across`] hides both.)
+fn hides_empty_mark(cell: &wordcraft_doc::table::Cell) -> bool {
+    let mut paras = cell.blocks.iter().rev().map(|b| b.as_para());
+    cell.props.hide_mark && paras.next().flatten().is_some_and(|p| p.text.is_empty()) && paras.next().flatten().is_none_or(|p| p.text.is_empty())
+}
+
 /// The across-cell reach of a turned cell's laid-out box, cutting at the hidden end-of-cell mark
 /// when `w:hideMark` is set (matching the horizontal cell path).
 fn turned_across(cell: &wordcraft_doc::table::Cell, layout: &BoxLayout) -> f32 {
@@ -1222,7 +1231,7 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
                 );
                 // A hidden end-of-cell mark: an empty last paragraph takes no room (Word for
                 // Windows: a row of empty such cells is only its borders).
-                if cell.props.hide_mark && cell.blocks.last().and_then(|b| b.as_para()).is_some_and(|p| p.text.is_empty()) {
+                if hides_empty_mark(cell) {
                     height = last_top;
                 } else {
                     collapsed = false;

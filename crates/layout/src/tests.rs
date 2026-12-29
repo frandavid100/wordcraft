@@ -18324,8 +18324,12 @@ fn a_hidden_cell_mark_takes_no_room() {
     let mixed = row2([true, false], None);
     let plain = row2([false, false], None);
     assert!(plain > 5.0 && (mixed - plain).abs() < 0.01, "an ordinary empty cell keeps the row: {mixed} vs {plain}");
+    // Real documents' page breaks in Word count the empty mark's line below a paragraph with text.
     let text = row2([true, true], Some("Tx"));
-    assert!((text - line).abs() < 0.5, "text stays, the empty mark after it goes: {text} vs {line}");
+    let shown = row2([false, false], Some("Tx"));
+    assert!(text > line + 5.0 && (text - shown).abs() < 0.01, "an empty mark below text stays: {text} vs {shown}");
+    let empties = row2([true, true], Some(""));
+    assert!(empties < shown - 5.0, "one below an empty paragraph goes: {empties} vs {shown}");
 }
 
 /// A hidden end-of-cell mark left alone on the line after a closing line break takes no room,
