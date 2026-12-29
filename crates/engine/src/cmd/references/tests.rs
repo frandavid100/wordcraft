@@ -1737,3 +1737,20 @@ fn a_field_refused_in_a_header_leaves_no_layout_with_it() {
     let page = format!("{:?}", s.layout().pages[0]);
     assert!(page.contains("Head") && !page.contains("Refused"), "{page}");
 }
+
+/// A break inside a heading isn't part of its name: neither in its entry, where it would break the
+/// column again, nor in a reference to it.
+#[test]
+fn a_break_in_a_heading_stays_out_of_its_entry_and_references() {
+    use wordcraft_doc::para::{COLUMN_BREAK, PAGE_BREAK};
+    for mark in [COLUMN_BREAK, PAGE_BREAK] {
+        let mut s = Session::new(wordcraft_doc::Document::from_text(&format!("\nx{mark}Kilns{mark}and clay")));
+        s.run("caret.set", &json!({"pos": Pos::body(1, 0), "extend": false})).unwrap();
+        s.run("para.heading1", &json!({})).unwrap();
+        s.run("caret.set", &json!({"pos": Pos::body(0, 0), "extend": false})).unwrap();
+        s.run("references.toc", &json!({})).unwrap();
+        let entry = s.doc.body.iter().filter_map(|b| b.as_para()).find(|p| p.props.style.as_deref() == Some("TOC1")).expect("an entry");
+        assert!(entry.plain_text().starts_with("x Kilns and clay"), "{mark:?}: {:?}", entry.plain_text());
+        assert_eq!(crate::cmd::citations::ref_targets(&s, "heading")[0].0, "x Kilns and clay", "{mark:?}");
+    }
+}

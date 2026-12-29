@@ -164,7 +164,7 @@ pub(super) fn toc_entries(s: &Session, f: &FieldCode) -> Vec<TocEntry> {
         });
         if let Some(l) = by_style.or(by_outline).or(if hidden { None } else { by_heading }) {
             // A tab typed after a number stays one: Word sets such an entry like a numbered one.
-            let t = p.plain_text().replace(['\u{000C}', '\n'], " ").trim().to_string();
+            let t = wordcraft_doc::para::one_line(&p.plain_text());
             if !t.is_empty() {
                 let text = number.map_or_else(|| t.clone(), |n| format!("{n}{t}"));
                 v.push(TocEntry { path: path.clone(), level: l - 1, text, lead });

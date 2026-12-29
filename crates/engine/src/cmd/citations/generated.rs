@@ -171,7 +171,7 @@ pub(crate) fn caption_entries(s: &Session, f: &FieldCode) -> Vec<(Path, String)>
         .filter_map(|path| {
             let p = s.doc.para(StoryRef::Body, &path).filter(|p| numbered(p) || (!has_field(p) && captioned_as(&s.doc, p, &ident)))?;
             let text = if f.has('a') { caption_body(p, &ident.replace('_', " ")) } else { p.plain_text() };
-            let text = text.replace(['\u{000C}', '\n'], " ").trim().to_string();
+            let text = wordcraft_doc::para::one_line(&text);
             (!text.is_empty()).then_some((path, text))
         })
         .collect()
