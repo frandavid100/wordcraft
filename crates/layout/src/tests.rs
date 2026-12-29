@@ -4692,6 +4692,52 @@ fn a_vertical_merge_aligns_its_text_with_the_first_page() {
     assert!(label.is_some_and(|(y, _)| y >= l.pages[0].body.y && y <= l.pages[0].body.bottom()), "{label:?}, body {:?}", l.pages[0].body);
 }
 
+/// The text of a merged cell too tall for the page goes on beside the rows of the merge on the next
+/// ones, however many rows it runs over, instead of running off the paper.
+#[test]
+fn a_vertical_merge_s_text_goes_on_on_the_next_pages() {
+    crate::test_fonts();
+    use wordcraft_doc::props::{VAlign, VMerge};
+    let text = |s: String| wordcraft_doc::para_block(Paragraph::with_text(&s, Default::default()));
+    for (rows, valign) in [(2, VAlign::Top), (30, VAlign::Top), (30, VAlign::Center)] {
+        let mut d = Document::from_text("before\nafter");
+        let mut t = Table::new(rows, 3, 468.0);
+        for (i, row) in t.rows.iter_mut().enumerate() {
+            for cell in &mut row.cells[..2] {
+                cell.props.vmerge = if i == 0 { VMerge::Restart } else { VMerge::Continue };
+            }
+            row.cells[2].blocks = vec![text(format!("row {i}"))];
+        }
+        t.rows[0].cells[0].blocks = (0..150).map(|i| text(format!("line {i}"))).collect();
+        t.rows[0].cells[0].props.valign = Some(valign);
+        t.rows[0].cells[1].blocks = (0..3).map(|i| text(format!("short {i}"))).collect();
+        d.insert_block(StoryRef::Body, &Path::top(1), wordcraft_doc::Block::Table(t)).unwrap();
+        let l = lay(&d);
+        // Each line of the merged cells once, in order, inside the body of its page.
+        let mut seen = [Vec::new(), Vec::new()];
+        let mut pages = std::collections::BTreeSet::new();
+        for (pi, page) in l.pages.iter().enumerate() {
+            let mut last = [f32::MIN; 2];
+            for it in &page.items {
+                let Placed::Lines { path, para, l0, l1, y, .. } = it else { continue };
+                let [1, 0, c @ (0 | 1), i] = path.0[..] else { continue };
+                let bottom = y + para.lines[*l0..*l1].iter().map(|l| l.height).sum::<f32>();
+                assert!(*y >= page.body.y - 0.01 && bottom <= page.body.bottom() + 0.01, "{rows} rows, page {pi}, line {i}: {y}..{bottom}");
+                assert!(*y > last[c as usize], "{rows} rows, page {pi}: line {i} is out of order");
+                last[c as usize] = *y;
+                seen[c as usize].push(i);
+                pages.insert(pi);
+            }
+        }
+        assert_eq!(seen[0], (0..150).collect::<Vec<_>>(), "{rows} rows");
+        assert_eq!(seen[1], [0, 1, 2], "{rows} rows");
+        assert!(pages.len() > 2, "the text runs over several pages");
+        // What follows the table comes after its text, without a page of nothing in between.
+        let after = l.caret(&Pos::body(2, 0)).unwrap();
+        assert!(after.page == *pages.last().unwrap(), "{rows} rows: after on page {}, text on {pages:?}", after.page);
+    }
+}
+
 #[test]
 fn a_vertical_merge_that_starts_on_a_later_page_is_aligned_within_its_rows() {
     crate::test_fonts();

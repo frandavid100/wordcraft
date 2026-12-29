@@ -61,6 +61,7 @@ mod ctx;
 mod floats;
 mod flow;
 mod headers;
+mod merge_flow;
 mod metafile;
 mod missing;
 mod notes;

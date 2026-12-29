@@ -87,6 +87,8 @@ pub struct TableLayout {
     merges: Vec<(usize, Vec<MergeRestart>)>,
     /// Table-style cell text formatting referenced by [`MergedTurned::region`].
     cell_text: Vec<(Region, CellText)>,
+    /// How much taller each row is for the text of the vertical merges that end in it.
+    pub(crate) grown: Vec<f32>,
 }
 
 /// A vertically merged restart cell in a laid-out row whose placement depends on the height of
@@ -1010,6 +1012,12 @@ fn row_continues_vmerge(row: &Row, g: usize) -> bool {
     })
 }
 
+/// How many rows after row `ri` the merged cell `ci` starting in it runs on.
+pub(crate) fn merge_rows_of(t: &Table, ri: usize, ci: usize) -> usize {
+    let g = t.grid_col(ri, ci);
+    t.rows.iter().skip(ri + 1).take_while(|r| row_continues_vmerge(r, g)).count()
+}
+
 /// How many rows after row `ri` the merged cells starting in it run on (0 without any).
 pub(crate) fn merge_rows_after(t: &Table, ri: usize) -> usize {
     let Some(row) = t.rows.get(ri) else { return 0 };
@@ -1398,9 +1406,11 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
         );
         rows.push(cells);
     }
+    let own = heights.clone();
     grow_vertical_merges(t, &rows, &mut heights);
+    let grown = heights.iter().zip(own).map(|(h, own)| h - own).collect();
     let frame = if rtl { Borders { left: tborders.right, right: tborders.left, ..tborders } } else { tborders };
-    finish_table_rows(ctx, TableRows { story, table: t, path, depth, cell_text, rows, heights, bottoms, edges, spaced, frame, x, total })
+    finish_table_rows(ctx, TableRows { story, table: t, path, depth, cell_text, rows, heights, bottoms, edges, spaced, frame, x, total, grown })
 }
 
 /// Where a cell's end mark stands: its path depth, its top and the areas of the cell's
@@ -1534,6 +1544,7 @@ struct TableRows<'a> {
     frame: Borders,
     x: f32,
     total: f32,
+    grown: Vec<f32>,
 }
 
 /// Total height of a vertical merge from row `ri` (starting at `rh`) through its continuing rows.
@@ -1592,7 +1603,7 @@ fn push_table_frame(items: &mut Vec<Placed>, frame: &Borders, (w, h): (f32, f32)
 /// rectangles, clipped where the row's exact height or a fixed table's column is too small for
 /// the cell's text.
 fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
-    let TableRows { story, table: t, path, depth, cell_text, rows, heights, bottoms, edges, spaced, frame, x, total } = input;
+    let TableRows { story, table: t, path, depth, cell_text, rows, heights, bottoms, edges, spaced, frame, x, total, grown } = input;
     // Only top-level body tables paginate across pages and re-align crossing vertical merges.
     let record_merges = story == StoryRef::Body && depth == 1;
     // Grid columns holding a vertical-merge continuation, per row.
@@ -1812,7 +1823,7 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
     }
     let has_turned_merge = merges.iter().any(|(_, ms)| ms.iter().any(|m| m.turned.is_some()));
     let cell_text = if has_turned_merge { cell_text } else { Vec::new() };
-    TableLayout { x, width: total, border_bounds, rows: out, merges, cell_text }
+    TableLayout { x, width: total, border_bounds, rows: out, merges, cell_text, grown }
 }
 
 /// Split a row at `cut` (points below the row's top) so the part above fits on this page.

@@ -3,6 +3,7 @@ use super::ctx::{Ctx, with_pct_base};
 use super::floats::{AreaKind, WrapArea, align_in, body_wraps, rel_exclusions};
 use super::flow::again;
 use super::headers::{begins_section, header_items_cap, header_table_areas, placed_cost};
+use super::merge_flow::{self, MergeFlow};
 use super::notes::{NoteBox, keep_table_notes, measure_table_notes, table_notes};
 use super::page::{PageBuilder, PageFrame, page_frame};
 use super::para::{MIN_SPAN, block_spans};
@@ -574,10 +575,15 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
         pb.content_bottom = pb.content_bottom.max(pb.y);
     };
     // The fragment ends here: close the merges that run on.
-    let close_merges = |pb: &mut PageBuilder| {
-        let end = std::mem::take(&mut *pending_end.borrow_mut());
+    // Their text can end below the last row, at `bottom`: they close there.
+    let close_merges = |pb: &mut PageBuilder, bottom: f32| {
+        let mut end = std::mem::take(&mut *pending_end.borrow_mut());
         let spans = std::mem::take(&mut *pending_spans.borrow_mut());
-        let bottom = pb.y;
+        let rows_end = pb.y;
+        if bottom > rows_end {
+            end.iter_mut().for_each(|it| it.translate(0.0, bottom - rows_end));
+            pb.content_bottom = pb.content_bottom.max(bottom);
+        }
         if let Some(pg) = pb.page() {
             // Only merged cell areas end with the last row of this fragment (#9191).
             for it in pg.items.iter_mut().skip(page_from.get().unwrap_or(usize::MAX)) {
@@ -587,6 +593,15 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
                     && rect.bottom() > bottom
                 {
                     rect.h = bottom - rect.y;
+                }
+                // The sides of a merge that closes below the rows reach its end.
+                if bottom > rows_end
+                    && let Placed::Rule { x0, x1, y1, .. } = it
+                    && (*x0 - *x1).abs() < 0.01
+                    && (*y1 - rows_end).abs() < 0.01
+                    && spans.iter().any(|&(sx, sw)| (*x0 - sx).abs() < 1.0 || (*x0 - sx - sw).abs() < 1.0)
+                {
+                    *y1 = bottom;
                 }
             }
             pg.items.extend(end);
@@ -666,6 +681,8 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
         }
         room
     };
+    // The text of merged cells still to place, beside the rows they run on over.
+    let mut flows: Vec<MergeFlow> = Vec::new();
     for (ri, row) in tl.rows.iter().enumerate() {
         // Word never splits a row of an exact height: it moves on whole.
         let splittable = ri >= header_rows.len() && t.rows.get(ri).is_some_and(can_split_body_row);
@@ -677,6 +694,9 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
         // The row adjusted for where it lands, when a merge starting in it runs past the
         // end of that page (its text is drawn with this row, so it can't be aligned below it).
         let mut aligned: Option<table::RowLayout> = None;
+        // The row with what is left of the text of the merges that end in it.
+        let mut held: Option<table::RowLayout> = None;
+        let grown = tl.grown.get(ri).copied().unwrap_or(0.0);
         let has_merge = tl.has_adjustable_merge(ri);
         // On a new page holding only the repeated header rows.
         let mut fresh = false;
@@ -690,7 +710,10 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
                 let room = merge_room(ctx.doc, ri, (bottom - pb.y).max(0.0), pb.bottom - body_top - repeated_height, (pb.web, obstructed));
                 aligned = align_merge(ctx, ri, room);
             }
-            let cur = rest.as_ref().or(aligned.as_ref()).unwrap_or(row);
+            if rest.is_none() {
+                held = merge_flow::hold(aligned.as_ref().unwrap_or(row), &flows, ri, pb.y, grown);
+            }
+            let cur = rest.as_ref().or(held.as_ref()).or(aligned.as_ref()).unwrap_or(row);
             // Move the restart row with its content if only the row box fits above the drawing.
             // The merge's background can be split, but the restart paints its whole content.
             let defer_merge = obstructed && pb.y + merged_content_bottom(cur, false) > bottom + 0.01;
@@ -725,6 +748,7 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
                     place(pb, &a, (x, fragment_bottom), true);
                     keep_table_notes(pb, notes);
                     rest = Some(b);
+                    flows.retain(|f| f.end != ri);
                 }
                 // An indivisible reference line may keep the first piece of a long note;
                 // flush_notes carries the remainder, just as it does for body paragraphs.
@@ -739,17 +763,21 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
             let height = bound(remaining - f64::from(row.height) + f64::from(next.height));
             // Keep the table's x in this column. Close and reopen merges around the gap without
             // repeating the header unless the table actually moves to another region.
+            let foot = pb.bottom.min(fragment_bottom);
             if let Some(start) = resume_here(ctx, pb, (fragment_bottom, x), (ri, next), height, 0.0)
                 && (rest.is_some()
                     || !kept_next_cannot_start(ri, pb.bottom.min(start.bottom) - start.top, pb.bottom - body_top - repeated_height, true))
             {
-                close_merges(pb);
+                let end = merge_flow::cut(ctx, pb, &mut flows, x, foot);
+                close_merges(pb, end);
                 pb.y = start.top;
+                flows.iter_mut().for_each(|f| f.top = pb.y);
                 fragment_bottom = start.bottom;
                 fresh = false;
                 continue;
             }
-            close_merges(pb);
+            let end = merge_flow::cut(ctx, pb, &mut flows, x, foot);
+            close_merges(pb, end);
             // Size and position the next fragment with its repeated headers, before drawing them.
             let repeat = ri >= header_rows.len() && ctx.header_repeats.saturating_add(header_cost) <= header_cap;
             let headers = if repeat { repeated_height } else { 0.0 };
@@ -760,12 +788,22 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
                     place(pb, h, (x, fragment_bottom), false);
                 }
             }
+            flows.iter_mut().for_each(|f| f.top = pb.y);
             fresh = true;
         }
-        let last = rest.as_ref().or(aligned.as_ref()).unwrap_or(row);
+        let last = rest.as_ref().or(held.as_ref()).or(aligned.as_ref()).unwrap_or(row);
+        flows.retain(|f| f.end != ri);
+        // Its merged cells whose text ends below the foot of the page go on on the next one.
+        let bottom = pb.bottom.min(fragment_bottom);
+        let flowing = if ri < header_rows.len() || bottom < pb.bottom { None } else { merge_flow::take(t, last, ri, pb.y, bottom - pb.y) };
+        let last = match &flowing {
+            Some((row, _)) => row,
+            None => last,
+        };
         let notes = table_notes(ctx, pb, &last.items);
         place(pb, last, (x, fragment_bottom), true);
         keep_table_notes(pb, notes);
+        flows.extend(flowing.into_iter().flat_map(|(_, f)| f));
         remaining -= f64::from(row.height);
     }
     // Its own space below (ODT).
