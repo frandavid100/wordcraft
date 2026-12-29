@@ -279,6 +279,13 @@ impl Session {
         {
             result = Err(CmdError::Disabled(format!("{id}: only the editable regions of this protected document can change")));
         }
+        if !elsewhere
+            && result.is_ok()
+            && !matches!(id, "edit.undo" | "edit.undoTo" | "edit.redo")
+            && let Some((before, ..)) = &before_doc
+        {
+            super::laid::unmark_changed(before, &mut self.doc);
+        }
         // The undo baseline includes enforced tracking for a successful command.
         // When the command fails, restore the document's original tracking setting.
         if forced_tracking

@@ -17,6 +17,7 @@ use documents::{document_id_mark, next_document_id, untitled_name};
 pub use views::WindowView;
 mod history;
 mod ime;
+mod laid;
 mod layout;
 mod lifecycle;
 mod query;

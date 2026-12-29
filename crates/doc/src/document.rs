@@ -260,9 +260,7 @@ impl Document {
             let [b, r, c] = ch else { return Err(bad()) };
             let blk = bl.get_mut(*b as usize).ok_or_else(bad)?;
             let Block::Table(t) = Arc::make_mut(blk) else { return Err(bad()) };
-            let cell = t.rows.get_mut(*r as usize).ok_or_else(bad)?.cells.get_mut(*c as usize).ok_or_else(bad)?;
-            cell.props.laid = None;
-            bl = &mut cell.blocks;
+            bl = &mut t.rows.get_mut(*r as usize).ok_or_else(bad)?.cells.get_mut(*c as usize).ok_or_else(bad)?.blocks;
         }
         Ok(bl)
     }

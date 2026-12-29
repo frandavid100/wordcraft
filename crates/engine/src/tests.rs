@@ -19780,3 +19780,31 @@ fn docx_radio_export_refuses_before_writing_and_warns_only_on_flattened_copy() {
     assert!(checkbox_only.is_file());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Only the cell a command changes stops being as Word laid it out; undo gives it back, and what
+/// leaves its text alone doesn't count.
+#[test]
+fn editing_a_cell_word_laid_out_unmarks_that_cell_only() {
+    use wordcraft_doc::{Block, Path};
+    let mut d = wordcraft_doc::Document::from_text("Above\nBelow");
+    let mut t = wordcraft_doc::Table::new(2, 2, 200.0);
+    t.rows.iter_mut().flat_map(|r| &mut r.cells).for_each(|c| c.props.laid = Some(100.0));
+    d.insert_block(StoryRef::Body, &Path::top(1), Block::Table(t)).unwrap();
+    let mut s = Session::new(d);
+    let laid = |s: &Session| -> Vec<bool> {
+        let rows = &s.doc.body.iter().find_map(|b| b.as_table()).unwrap().rows;
+        rows.iter().flat_map(|r| &r.cells).map(|c| c.props.laid.is_some()).collect()
+    };
+    let at = |path: &[u32]| json!({"pos": Pos { story: StoryRef::Body, path: Path(path.to_vec()), off: 0 }, "extend": false});
+    s.run("caret.set", &at(&[0])).unwrap();
+    s.run("text.insert", &json!({"text": "Z"})).unwrap();
+    assert_eq!(laid(&s), [true; 4], "text outside the table");
+    s.run("caret.set", &at(&[1, 0, 1, 0])).unwrap();
+    s.run("text.insert", &json!({"text": "Z"})).unwrap();
+    assert_eq!(laid(&s), [true, false, true, true]);
+    s.run("table.insertRowAbove", &json!({})).unwrap();
+    assert_eq!(laid(&s)[2..], [true, false, true, true], "the rows moved");
+    s.run("edit.undo", &json!({})).unwrap();
+    s.run("edit.undo", &json!({})).unwrap();
+    assert_eq!(laid(&s), [true; 4], "undone");
+}
