@@ -121,6 +121,9 @@ fn paragraph_props(p: &Paragraph, env: &ParaEnv) -> ResolvedPara {
     if rp.space_lines.iter().any(|l| *l != 0.0) {
         rp.set_line_unit(env.grid.line.unwrap_or(wordcraft_doc::resolve::LINE_UNIT));
     }
+    if doc.settings.sum_paragraph_spacing {
+        rp.fix_auto_spacing();
+    }
     list_indents(&mut rp, p, env);
     // An empty paragraph that ends a section shows no shading and no borders, whether the next
     // section is continuous or starts a new page; one with text shows both, as does any other

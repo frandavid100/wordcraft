@@ -696,7 +696,7 @@ impl<'a> Flow<'a> {
         let rp = &self.pl.rp;
         let keep_next = rp.keep_next && (pb.web || !holds_break(&self.pl));
         // A terminal page-break mark stays with the break and draws no bottom border there.
-        let break_mark = !pb.web && ends_in_break_mark(self.p, &self.pl);
+        let break_mark = !pb.web && !pb.split_break_mark && ends_in_break_mark(self.p, &self.pl);
         let height = self.pl.height + rooms.top + if break_mark { 0.0 } else { rooms.bottom };
         // It fits by itself where its last line does, that line's leading past its text in the bottom
         // margin (Word moves a kept double-spaced caption whose text ends above the margin).
@@ -917,8 +917,9 @@ impl<'a> Flow<'a> {
     /// text doesn't fit it goes to the next page, blank page and all.
     fn stays_at_bottom(&self, pb: &PageBuilder, l: &para::Line) -> bool {
         let p = self.p;
-        let mark_only_after =
-            l.end == LineEnd::PageBreak && self.pl.lines.get(self.l0 + 1..).is_some_and(|rest| rest.iter().all(|m| only_markers(p, m.start..m.stop)));
+        let mark_only_after = l.end == LineEnd::PageBreak
+            && !pb.split_break_mark
+            && self.pl.lines.get(self.l0 + 1..).is_some_and(|rest| rest.iter().all(|m| only_markers(p, m.start..m.stop)));
         let only_break = matches!(l.end, LineEnd::PageBreak | LineEnd::ColumnBreak)
             && !mark_only_after
             && p.text
@@ -933,7 +934,7 @@ impl<'a> Flow<'a> {
             return false;
         }
         fit.forced = Some(l.end);
-        let mark_follows = self.pl.lines.get(fit.l1).is_some_and(|m| only_markers(self.p, m.start..m.stop));
+        let mark_follows = !pb.split_break_mark && self.pl.lines.get(fit.l1).is_some_and(|m| only_markers(self.p, m.start..m.stop));
         if l.end == LineEnd::PageBreak && fit.l1 + 1 == self.n() && mark_follows {
             fit.l1 += 1;
             fit.mark_with_break = true;
@@ -1777,7 +1778,7 @@ fn chain_room(
                 let keeps = pl.rp.keep_next && !(new_page && p.section.is_some());
                 // One ending in a page break and its mark: nothing after it is on this page, and
                 // it has no bottom border or space after here (`Flow::keep_together`).
-                if keeps && !web_view(ctx) && ends_in_break_mark(p, &pl) {
+                if keeps && !web_view(ctx) && !ctx.doc.settings.split_page_break_mark && ends_in_break_mark(p, &pl) {
                     return Some(total + gap + top + pl.height);
                 }
                 // One holding a page or column break isn't kept with the next (#6919).

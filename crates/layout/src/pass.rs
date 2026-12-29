@@ -245,6 +245,7 @@ fn new_page_builder<'p>(
         orig_bottom: 0.0,
         prev: None,
         after_break_mark: false,
+        split_break_mark: false,
         prev_at_top: false,
         joint: None,
         next_starts_page: false,
@@ -674,6 +675,7 @@ pub(crate) fn layout_pass(
     let web_sect = mode.reflow.then(|| reflow_sect(first_sect, opts));
     let sect_ref = web_sect.as_ref().unwrap_or(first_sect);
     let mut pb = new_page_builder(sect_ref, first_sect.page_num_format, early, mode.web, !may_rewrap && !mode.reflow);
+    pb.split_break_mark = ctx.doc.settings.split_page_break_mark;
     let mut endnotes = endnote_queue(&ctx);
     // Text boxes laid out in balancing attempts that were thrown away.
     let mut boxes_discarded = 0usize;

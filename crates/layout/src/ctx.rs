@@ -242,6 +242,9 @@ impl Ctx<'_> {
         if rp.space_lines.iter().any(|l| *l != 0.0) {
             rp.set_line_unit(self.grid.line.unwrap_or(wordcraft_doc::resolve::LINE_UNIT));
         }
+        if self.doc.settings.sum_paragraph_spacing {
+            rp.fix_auto_spacing();
+        }
         rp
     }
 

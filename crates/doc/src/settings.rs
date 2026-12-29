@@ -148,6 +148,10 @@ pub struct Settings {
     /// natural spacing; by default Word stretches it to the margin like a wrapped line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub do_not_expand_shift_return: bool,
+    /// `w:splitPgBreakAndParaMark`: a paragraph mark right after a page break goes to the new page
+    /// as an empty line, as in Word 2003 and earlier; later ones keep it with the break.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub split_page_break_mark: bool,
     /// Keep contextual paragraph spacing inside legacy table cells (`allowSpaceOfSameStyleInTable`).
     /// Word ignores the layout override in compatibility mode 15, but the flag still round-trips.
     pub allow_space_of_same_style_in_table: bool,
@@ -356,6 +360,7 @@ impl Default for Settings {
             font_alt_names: Vec::new(),
             sum_paragraph_spacing: false,
             do_not_expand_shift_return: false,
+            split_page_break_mark: false,
             allow_space_of_same_style_in_table: false,
             do_not_suppress_indentation: false,
             grid_h: DEFAULT_GRID,

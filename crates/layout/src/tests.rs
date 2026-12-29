@@ -6445,6 +6445,24 @@ fn space_between_paragraphs_is_the_larger_of_after_and_before() {
     assert!(gap(6.0, 12.0, true).abs() < 0.01);
 }
 
+/// With `w:doNotUseHTMLParagraphAutoSpacing` automatic spacing is a fixed 5 pt, also between two
+/// paragraphs that have it.
+#[test]
+fn automatic_spacing_is_smaller_when_html_auto_spacing_is_off() {
+    crate::test_fonts();
+    let second = |sum: bool| {
+        let mut d = Document::from_text("One\nTwo");
+        d.settings.sum_paragraph_spacing = sum;
+        for i in 0..2 {
+            let p = d.para_mut(StoryRef::Body, &Path::top(i)).unwrap();
+            (p.props.space_after_auto, p.props.space_before_auto) = (Some(true), Some(true));
+        }
+        let l = lay(&d);
+        l.caret(&Pos::body(1, 0)).unwrap().top - l.caret(&Pos::body(0, 0)).unwrap().top
+    };
+    assert!(second(true) < second(false), "{} {}", second(true), second(false));
+}
+
 #[test]
 fn space_between_paragraphs_is_their_sum_when_html_auto_spacing_is_off() {
     crate::test_fonts();
@@ -13877,6 +13895,14 @@ fn a_paragraph_of_only_a_page_break_moves_when_it_does_not_fit() {
     // Exactly 24 pt lines, 10 pt left: the break's own paragraph moves, a blank page follows.
     assert_eq!(pages(&doc(LineSpacing::Exactly(24.0), 10.0, &only)), 3, "exact, break only");
     assert_eq!(pages(&doc(LineSpacing::Exactly(24.0), 10.0, &start)), 2, "exact, break before text");
+    // Word 2003's way (`w:splitPgBreakAndParaMark`): the break stays, as before text, and its mark
+    // goes over as an empty line.
+    let mut split = doc(LineSpacing::Exactly(24.0), 10.0, &only);
+    split.settings.split_page_break_mark = true;
+    let l = lay(&split);
+    assert_eq!(l.pages.len(), 2, "exact, break only, its mark apart");
+    let after = l.caret(&Pos::body(21, 0)).unwrap();
+    assert!(after.top > split.last_section.margin_top + 23.0, "the mark is a line above: {}", after.top);
     // Double spacing: the paragraph moves when its text cannot fit. Its leading can hang into
     // the bottom margin once the paragraph mark fits.
     assert_eq!(pages(&doc(LineSpacing::Multiple(2.0), single - 0.2, &only)), 3, "double, text doesn't fit");

@@ -11,6 +11,8 @@ use crate::styles::{StyleKind, StyleSheet};
 /// Automatic (HTML-style) paragraph spacing, points: what Word for Windows gives `w:beforeAutospacing`
 /// and `w:afterAutospacing` at any font size (measured).
 pub const AUTO_SPACING: f32 = 14.0;
+/// The same in a document that asks for no HTML-style spacing (`w:doNotUseHTMLParagraphAutoSpacing`).
+const FIXED_AUTO_SPACING: f32 = 5.0;
 /// The largest drop cap distance from the text, in points (22", as Word's dialog allows).
 pub const MAX_DROP_CAP_DISTANCE: f32 = 1584.0;
 
@@ -279,6 +281,16 @@ impl ResolvedPara {
         for (lines, pts, auto) in [(b, &mut self.space_before, self.before_auto), (a, &mut self.space_after, self.after_auto)] {
             if lines != 0.0 && !auto {
                 *pts = (lines * line).clamp(0.0, MAX_SPACE);
+            }
+        }
+    }
+
+    /// Give automatic (HTML-style) spacing the fixed size it has with
+    /// `w:doNotUseHTMLParagraphAutoSpacing`: 5 pt that count like any other (ECMA-376 17.15.3).
+    pub fn fix_auto_spacing(&mut self) {
+        for (pts, auto) in [(&mut self.space_before, &mut self.before_auto), (&mut self.space_after, &mut self.after_auto)] {
+            if std::mem::take(auto) {
+                *pts = FIXED_AUTO_SPACING;
             }
         }
     }
