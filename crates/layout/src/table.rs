@@ -594,9 +594,9 @@ impl<'a> CellBorders<'a> {
 /// The space `w:tblCellSpacing` leaves around a row's cells: the file's value, in points, on each
 /// side of a cell, so twice that between two cells, and once more along the table's edges.
 ///
-/// Measured where Word broke the pages of real documents (six gained breaks in Word's places, none
-/// lost any), and on storytold/wordcraft#6764's figures: a table of one row grows by three times
-/// the value, and rows with an exact height step once the value more.
+/// Measured where Word broke the pages of real documents. In storytold/wordcraft#6764 rows with an
+/// exact height step once the value more; its table of one row grows by three times the value,
+/// where this gives four, but with three the real documents lose breaks.
 #[derive(Clone, Copy)]
 struct Spacing(f32);
 
@@ -736,6 +736,9 @@ pub fn fixed_columns(t: &Table) -> Vec<f32> {
 }
 
 fn scale_to_own_width(t: &Table, grid: &mut [f32]) {
+    if laid_grid(t).is_some() {
+        return;
+    }
     if let Some(tw) = t.props.width.filter(|w| w.is_finite() && *w > 0.0) {
         scale_columns(grid, tw);
     }
@@ -807,10 +810,30 @@ pub fn table_start_offset(doc: &wordcraft_doc::Document, t: &Table, in_cell: boo
     start_offset(doc, t, style.as_ref(), in_cell)
 }
 
+/// The columns Word laid `t` out with and wrote in its grid ([`CellProps::laid`]): its autofit is
+/// already in them, so they are kept as they are, whatever the cells prefer and even where a word
+/// measures wider here. Compared with the pages Word broke in real documents. `None` for a grid
+/// that isn't whole or comes short of the table's own width, which is stale.
+///
+/// [`CellProps::laid`]: wordcraft_doc::props::CellProps::laid
+fn laid_grid(t: &Table) -> Option<&[f32]> {
+    // First, as most tables have none and the grid's width takes a walk over every row.
+    if !t.any_laid() {
+        return None;
+    }
+    let whole = t.grid.len() == grid_cols(t) && t.grid.iter().all(|w| w.is_finite() && *w > 0.0);
+    let own: f32 = t.grid.iter().sum();
+    let stale = t.props.width_pct.is_none() && t.props.width.is_some_and(|w| own < w - 1.0);
+    (whole && !stale).then_some(&t.grid)
+}
+
 /// The table's column widths before autofit: its grid, or equal shares of `avail` without one,
 /// then the cells' absolute and percentage widths. Nested measurement needs the same preferred
 /// weights as layout before sharing span minima.
 fn preferred_grid(t: &Table, avail: f32) -> Vec<f32> {
+    if let Some(grid) = laid_grid(t) {
+        return grid.to_vec();
+    }
     let ncols = grid_cols(t).max(1);
     let mut grid: Vec<f32> = if t.grid.len() == ncols {
         // Grid units can be narrower than a text box, including omitted row-end columns.
@@ -866,28 +889,30 @@ fn table_frame(ctx: &mut Ctx, t: &Table, avail: f32, depth: usize, in_cell: bool
     // section's width (`Ctx::pct_base`).
     let pct_base = if depth <= 1 { ctx.pct_base.unwrap_or(avail) } else { avail };
     let margins_def = default_margins(t, style);
+    let own_margins = (first_cell_left_margin_in(t, margins_def) + last_cell_right_margin_in(t, margins_def)).max(0.0);
     // Before Word 2013 (compatibility mode 14 and earlier) a table's edges stand outside the text
     // by its outer cells' margins, and a percentage is a share of the text width with those
     // margins added: 100% with 3.75pt margins is the text width plus 7.5pt (measured in Word for
     // Windows). From mode 15 it is a share of the text width alone, as it is in a cell in every
     // mode, where the table's edges don't stand out.
-    let pct_base = if ctx.doc.settings.effective_compat_mode() >= 15 || in_cell {
-        pct_base
-    } else {
-        pct_base + (first_cell_left_margin_in(t, margins_def) + last_cell_right_margin_in(t, margins_def)).max(0.0)
-    };
+    let pct_base = if ctx.doc.settings.effective_compat_mode() >= 15 || in_cell { pct_base } else { pct_base + own_margins };
     let target = match (t.props.width_pct, t.props.width) {
         // Word keeps a percentage past 100%; the cap only bounds hostile input.
         (Some(p), _) if p > 0.0 => Some(pct_base * (p / 100.0).min(MAX_WIDTH_SHARE)),
         (_, Some(w)) if w > 0.0 => Some(w),
         _ => None,
     };
-    if let Some(tw) = target {
+    let laid = laid_grid(t).is_some();
+    // Word's columns stand as they are. A percentage follows the page when that changes, but not
+    // by the cells' margins, which depend on the mode the file had when Word laid the table out.
+    if let Some(tw) = target
+        && !(laid && (t.props.width_pct.is_none() || (tw - total).abs() <= own_margins + 1.0))
+    {
         scale_columns(&mut grid, tw);
         total = tw;
     }
     // A table with its own width keeps it, however far it runs past the margins (as in Word).
-    if target.is_none() && total > avail * MAX_OVERHANG && !t.props.fixed {
+    if target.is_none() && total > avail * MAX_OVERHANG && !t.props.fixed && !laid {
         let k = avail / total.max(1.0);
         grid.iter_mut().for_each(|w| *w *= k);
         total = avail;
@@ -907,7 +932,7 @@ fn table_frame(ctx: &mut Ctx, t: &Table, avail: f32, depth: usize, in_cell: bool
             autofit(&mut grid, &content, t, avail);
             // Never wider than the room it had, however long an unbreakable word.
             let fitted: f32 = grid.iter().sum();
-            let cap = avail.max(total);
+            let cap = avail.max(if laid { total * MEASURE_SLACK } else { total });
             if fitted > cap {
                 grid.iter_mut().for_each(|w| *w *= cap / fitted);
             }
@@ -2402,6 +2427,10 @@ fn region_text(st: &TableStyleProps, region: Region) -> CellText {
     CellText { para, chr }
 }
 
+/// How much wider than in Word a line may measure here and still be the one Word sized its column
+/// for: Word rounds widths to twips, and fonts differ a little between versions.
+const MEASURE_SLACK: f32 = 1.02;
+
 /// Each column's narrowest and widest content, cell margins included: its longest word and its
 /// longest line. A cell spanning columns shares what they lack between them; nested tables count
 /// with their own. `None` when every cell is empty.
@@ -2409,6 +2438,10 @@ fn column_content(ctx: &mut Ctx, t: &Table, style: Option<&TableStyleProps>, dep
     let margins_def = default_margins(t, style);
     // The grid's width once: counting it walks every row.
     let ncols = grid_cols(t);
+    // Word already made room for the words of the cells it laid out: only those edited since count,
+    // and the lines Word sized an automatic column for, when they measure a little wider here.
+    let laid = laid_grid(t);
+    let automatic = is_automatic(t);
     let mut cols = vec![(0.0f32, 0.0f32); ncols.max(1)];
     let mut spanning = Vec::new();
     let mut any = false;
@@ -2416,13 +2449,23 @@ fn column_content(ctx: &mut Ctx, t: &Table, style: Option<&TableStyleProps>, dep
         let mut g = row.first_grid();
         for cell in &row.cells {
             let span = cell.span();
-            if cell.props.vmerge != VMerge::Continue {
+            let kept = laid.filter(|_| t.is_laid(cell, g));
+            if cell.props.vmerge != VMerge::Continue && (kept.is_none() || automatic && span == 1) {
                 let text = style.map(|st| region_text(st, region_of(t, style, ri, g, cell.span(), cols.len())));
-                let (lo, hi) = blocks_content(ctx, &cell.blocks, text.as_ref(), depth);
+                let (lo, hi) = if cell.props.text_direction.is_turned() {
+                    turned_content(ctx, &cell.blocks, text.as_ref())
+                } else {
+                    blocks_content(ctx, &cell.blocks, text.as_ref(), depth)
+                };
                 any |= hi > 0.0;
                 let m = cell.props.resolved_margins(margins_def);
                 let gaps: f32 = Spacing::of(t, style, ri).map_or(0.0, |sp| sp.around(g == 0, g + span >= ncols).iter().sum());
-                let need = (lo + m[1] + m[3] + gaps, hi + m[1] + m[3] + gaps);
+                let mut need = (lo + m[1] + m[3] + gaps, hi + m[1] + m[3] + gaps);
+                if let Some(w) = kept.and_then(|grid| grid.get(g)) {
+                    // A column with whole lines gives up only what they leave.
+                    let min = if need.1 <= w * MEASURE_SLACK { need.1 } else { need.0.min(*w) };
+                    need = (min, min);
+                }
                 match cols.get_mut(g) {
                     Some(col) if span == 1 => *col = (col.0.max(need.0), col.1.max(need.1)),
                     _ => spanning.push((g, span, need)),
@@ -2474,6 +2517,25 @@ fn row_gaps(row: &Row, end: usize) -> impl Iterator<Item = (usize, usize, f32)> 
         .into_iter()
         .filter(|&(_, n, _)| n > 0)
         .filter_map(|(g, n, w)| w.filter(|w| w.is_finite() && *w > 0.0).map(|w| (g, n, w.min(1584.0))))
+}
+
+/// The narrowest and widest a turned cell's text can be laid out: its lines stand across the
+/// column, so it needs the height of one, or of all when only its own breaks end them. Its tables
+/// take no part.
+fn turned_content(ctx: &mut Ctx, blocks: &Blocks, text: Option<&CellText>) -> (f32, f32) {
+    let (mut lo, mut hi) = (0.0f32, 0.0f32);
+    for p in blocks.iter().filter_map(|b| b.as_para()) {
+        if !empty_unnumbered(p, ctx.doc) {
+            let label = list_level(ctx, p).map(|l| (String::new(), l));
+            // Half the width of the upright measure, which is cached by its width.
+            let (line, all) = ctx.para_measured(p, UNBOUNDED / 2.0, text, label, |pl| {
+                (pl.lines.iter().map(|l| l.height).fold(0.0, f32::max), pl.lines.iter().map(|l| l.height).sum())
+            });
+            lo = lo.max(line);
+            hi += all;
+        }
+    }
+    (lo, hi)
 }
 
 /// The narrowest and widest a block list can be laid out.
@@ -2794,7 +2856,7 @@ fn autofit(grid: &mut [f32], content: &[(f32, f32)], t: &Table, avail: f32) {
     if grid.len() != content.len() || !avail.is_finite() {
         return;
     }
-    if is_automatic(t) {
+    if is_automatic(t) && laid_grid(t).is_none() {
         let (lo, hi) = content.iter().fold((0.0f32, 0.0f32), |(l, h), c| (l + c.0, h + c.1.max(c.0)));
         let k = if hi <= avail {
             1.0

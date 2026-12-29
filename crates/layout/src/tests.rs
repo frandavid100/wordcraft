@@ -27611,3 +27611,75 @@ fn a_page_anchored_floating_table_rewraps_earlier_text_inside_its_clearance() {
         .unwrap();
     assert!(earlier_y >= cell.bottom() - 0.01, "earlier text at {earlier_y}, table ends at {}", cell.bottom());
 }
+
+/// Where the text of a table's first-row cells starts and how many lines it takes, for columns
+/// `grid`; those of `laid` are as Word laid them out.
+fn laid_columns(grid: &[f32], texts: &[&str], laid: &[usize], change: impl Fn(&mut Table)) -> Vec<(f32, usize)> {
+    let mut t = Table::new(1, grid.len(), grid.iter().sum());
+    t.grid = grid.to_vec();
+    for (i, (cell, text)) in t.rows[0].cells.iter_mut().zip(texts).enumerate() {
+        cell.blocks = vec![wordcraft_doc::para_block(Paragraph::with_text(text, Default::default()))];
+        cell.props.width = Some(grid[i]);
+        cell.props.laid = laid.contains(&i).then_some(grid[i]);
+    }
+    change(&mut t);
+    let mut d = Document::from_text("After");
+    d.insert_block(StoryRef::Body, &Path::top(0), Block::Table(t)).unwrap();
+    let l = lay(&d);
+    (0..grid.len() as u32).map(|i| para_at(&l, &[0, 0, i, 0])[0]).map(|(x, _, n)| (x, n)).collect()
+}
+
+#[test]
+fn columns_word_laid_out_are_kept_until_their_cell_changes() {
+    crate::test_fonts();
+    let (grid, texts) = ([200.0, 30.0, 100.0], ["a", "Unbreakable", "b"]);
+    let columns = |laid: &[usize]| laid_columns(&grid, &texts, laid, |_| {});
+    let plain = columns(&[]);
+    let kept = columns(&[0, 1, 2]);
+    assert_eq!(plain[1].1, 1, "the word fits by itself");
+    assert!(kept[1].1 > 1, "the word breaks as it did in Word");
+    assert!((kept[2].0 - kept[0].0 - 230.0).abs() < 0.1, "{kept:?}");
+    // Typing in the cell makes room for its words again.
+    assert_eq!(columns(&[0, 2])[1].1, 1);
+    // So does a narrower column.
+    let narrowed = laid_columns(&[200.0, 60.0, 100.0], &texts, &[0, 1, 2], |t| t.grid[1] = 30.0);
+    assert_eq!(narrowed[1].1, 1);
+}
+
+/// The width of an automatic column is its longest line's, which Word rounds.
+#[test]
+fn a_line_word_sized_its_column_for_stays_whole() {
+    crate::test_fonts();
+    let texts = ["Two words", "b"];
+    let automatic = |t: &mut Table| t.rows[0].cells.iter_mut().for_each(|c| c.props.width = None);
+    let own = laid_columns(&[100.0, 50.0], &texts, &[], |t| {
+        t.props.width = None;
+        automatic(t);
+    });
+    let width = own[1].0 - own[0].0;
+    let lines = |w: f32| {
+        laid_columns(&[w, 50.0], &texts, &[0, 1], |t| {
+            t.props.width = None;
+            automatic(t);
+        })[0]
+            .1
+    };
+    assert_eq!(lines(width - 0.2), 1);
+    assert_eq!(lines(width - 8.0), 2);
+}
+
+#[test]
+fn turned_text_asks_a_column_for_its_lines_height() {
+    crate::test_fonts();
+    let grid = [200.0, 30.0, 100.0];
+    let columns = |turned: bool| {
+        laid_columns(&grid, &["a", "Unbreakable", "b"], &[], |t| {
+            if turned {
+                t.rows[0].cells[1].props.text_direction = wordcraft_doc::props::TextDirection::Up;
+            }
+        })
+    };
+    let (upright, turned) = (columns(false), columns(true));
+    assert!(turned[2].0 - turned[0].0 < upright[2].0 - upright[0].0 + 0.1);
+    assert!((turned[1].0 - upright[1].0) > 1.0, "the other columns give nothing up: {turned:?} {upright:?}");
+}

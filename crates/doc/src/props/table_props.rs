@@ -371,6 +371,13 @@ pub struct CellProps {
     /// Fit text in the cell by condensing it (`w:tcFitText`); unset inherits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fit_text: Option<bool>,
+    /// Word laid the cell out in the grid's columns as they are, this wide in all: they are kept,
+    /// even where a word measures wider here, until the cell is edited, its columns are narrowed or
+    /// other widths are asked for ([`Table::is_laid`]).
+    ///
+    /// [`Table::is_laid`]: crate::Table::is_laid
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub laid: Option<f32>,
 }
 
 /// A tracked vertical merge or split of a table cell (ECMA-376 §17.13.5.3, `w:cellMerge`): the

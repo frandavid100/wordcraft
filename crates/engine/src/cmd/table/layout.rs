@@ -229,6 +229,10 @@ pub(super) fn properties(s: &mut Session, v: &Value) -> CmdResult {
         if let Some(cw) = column_width {
             set_column_widths(t, &cells, cw);
         }
+        // The widths asked for now take the place of those Word laid the table out with.
+        if width.is_some() || width_pct.is_some() || cell_width.is_some() {
+            t.rows.iter_mut().flat_map(|r| &mut r.cells).for_each(|c| c.props.laid = None);
+        }
         if let Some(w) = width {
             t.props.width = w;
             t.props.width_pct = None;
