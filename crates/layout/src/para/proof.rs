@@ -47,11 +47,82 @@ pub fn paragraph_issues(
     let text = proof_text(p);
     let spans: Vec<(std::ops::Range<usize>, wordcraft_proof::ProofLang)> = runs.iter().map(|r| (r.range.clone(), r.lang)).collect();
     let skipped = skipped_ranges(runs);
-    let issues = wordcraft_proof::check_text_with(&text, &spans, spelling, grammar, list_item);
+    let mut issues = wordcraft_proof::check_text_with(&text, &spans, spelling, grammar, list_item);
+    issues.retain(|i| i.kind != wordcraft_proof::IssueKind::Spelling || !text.get(i.start..i.end).is_some_and(|w| british_too(w, i.lang)));
     if skipped.is_empty() {
         return issues;
     }
     issues.into_iter().filter(|i| !overlaps(&skipped, i.start, i.end)).collect()
+}
+
+/// How words start that are right in British and Australian English, and whose dictionaries, with
+/// one spelling a word, only have the other one (`amongst`, `enquiry`, `yoghurt`).
+const BRITISH_TOO: &[&str] = &[
+    "abettor",
+    "abridgment",
+    "acknowledgment",
+    "advisor",
+    "aging",
+    "ambiance",
+    "among",
+    "bandana",
+    "burqa",
+    "chaperon",
+    "clarinetist",
+    "collectible",
+    "colorant",
+    "colorectal",
+    "dreamt",
+    "eon",
+    "estradiol",
+    "gibe",
+    "glycerin",
+    "guerilla",
+    "hankie",
+    "hippie",
+    "honoree",
+    "imposter",
+    "inflection",
+    "inquir",
+    "lambaste",
+    "lasagna",
+    "lissome",
+    "livable",
+    "manila",
+    "meow",
+    "misjudgment",
+    "myna",
+    "naught",
+    "nitroglycerin",
+    "onward",
+    "oversize",
+    "penne",
+    "percent",
+    "performative",
+    "prejudgment",
+    "sheik",
+    "sizable",
+    "spoiled",
+    "sulfate",
+    "sulfide",
+    "sulfur",
+    "sweepstakes",
+    "unshakable",
+    "verandah",
+    "whiskey",
+    "whiz",
+    "yogurt",
+];
+
+/// Whether `word`, which the dictionary of `lang` doesn't have, is right there all the same
+/// ([`BRITISH_TOO`]): one of those words, or a form of it that American English has.
+fn british_too(word: &str, lang: wordcraft_proof::ProofLang) -> bool {
+    use wordcraft_proof::ProofLang;
+    if !matches!(lang, ProofLang::EnGb | ProofLang::EnAu) {
+        return false;
+    }
+    let lower = word.to_lowercase();
+    BRITISH_TOO.iter().any(|w| lower == *w || (lower.starts_with(w) && wordcraft_proof::is_correct_in(&lower, ProofLang::En)))
 }
 
 /// The byte ranges of the runs left unchecked, in order, those that overlap merged: their
@@ -134,6 +205,18 @@ pub fn proof_text(p: &wordcraft_doc::Paragraph) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn british_english_takes_the_words_its_dictionary_leaves_out() {
+        let lang = wordcraft_proof::ProofLang::EnGb;
+        for right in ["among", "Among", "inquiries", "yogurts", "advisor", "dreamt"] {
+            assert!(british_too(right, lang), "{right}");
+        }
+        for wrong in ["amongg", "color", "inquirry", "center"] {
+            assert!(!british_too(wrong, lang), "{wrong}");
+        }
+        assert!(!british_too("dreamt", wordcraft_proof::ProofLang::En));
+    }
 
     fn run(range: std::ops::Range<usize>, skip: bool) -> ProofRun {
         ProofRun { range, lang: Default::default(), skip }
