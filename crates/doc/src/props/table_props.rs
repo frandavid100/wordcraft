@@ -28,6 +28,53 @@ pub enum TextDirection {
     Up,
 }
 
+/// Width and measurement type of table cell spacing (`w:tblCellSpacing`).
+///
+/// The width is in twips for `dxa`, and in fiftieths of a percent for `pct` — the file's own unit; the
+/// reader normalises a `pct` width to 0 because Word ignores percentage spacing, so a `pct` value set
+/// through this API does not survive a save and a reload (the type does).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CellSpacing {
+    /// The OOXML width value (twips for `dxa`, fiftieths of a percent for `pct`).
+    pub width: u32,
+    /// The OOXML width measurement.
+    pub kind: CellSpacingKind,
+}
+
+/// Supported `w:tblCellSpacing/@w:type` values (`ST_TblWidth`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CellSpacingKind {
+    Dxa,
+    Pct,
+    Auto,
+    Nil,
+}
+
+impl CellSpacingKind {
+    /// Parse the OOXML spelling of a supported cell-spacing measurement.
+    pub fn from_ooxml(value: &str) -> Option<Self> {
+        match value {
+            "dxa" => Some(Self::Dxa),
+            "pct" => Some(Self::Pct),
+            "auto" => Some(Self::Auto),
+            "nil" => Some(Self::Nil),
+            _ => None,
+        }
+    }
+
+    /// Return the OOXML spelling used when writing this measurement.
+    pub fn ooxml(self) -> &'static str {
+        match self {
+            Self::Dxa => "dxa",
+            Self::Pct => "pct",
+            Self::Auto => "auto",
+            Self::Nil => "nil",
+        }
+    }
+}
+
 impl TextDirection {
     /// The direction an OOXML `ST_TextDirection` value names (transitional and strict names).
     /// The East Asian vertical layouts turn like `Down`; unknown values are horizontal.
@@ -170,6 +217,10 @@ pub struct TableProps {
     pub space_before: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_after: Option<f32>,
+    /// Space between the table's cells; a present element, even at a zero
+    /// width, gives every cell its own borders (`w:tblCellSpacing`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cell_spacing: Option<CellSpacing>,
 }
 
 /// Where a floating table sits; the text after it wraps around it.
@@ -254,6 +305,10 @@ pub struct RowProps {
     /// Tracked formatting change (`w:trPrChange`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fmt_change: Option<Box<PropChange<RowProps>>>,
+    /// Space between the cells of this row (`w:trPr/w:tblCellSpacing`), which Word writes in
+    /// every row beside the table's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cell_spacing: Option<CellSpacing>,
 }
 
 fn is_zero(v: &u32) -> bool {
@@ -313,6 +368,9 @@ pub struct CellProps {
     /// none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<Box<CellPicture>>,
+    /// Fit text in the cell by condensing it (`w:tcFitText`); unset inherits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit_text: Option<bool>,
 }
 
 /// A tracked vertical merge or split of a table cell (ECMA-376 §17.13.5.3, `w:cellMerge`): the

@@ -3,7 +3,7 @@
 //! moves whole rows or splits them between lines (`split_row`).
 
 use wordcraft_doc::numbering::Counters;
-use wordcraft_doc::props::{Align, Border, BorderStyle, Borders, HeightRule, Rgb, TextDirection, VAlign, VMerge};
+use wordcraft_doc::props::{Align, Border, BorderStyle, Borders, CellSpacingKind, HeightRule, Rgb, TextDirection, VAlign, VMerge};
 use wordcraft_doc::styles::{PartSet, TablePart, TableStyleProps};
 use wordcraft_doc::{Block, Blocks, Paragraph, Row, StoryRef, Table};
 use wordcraft_geom::Rect;
@@ -349,7 +349,8 @@ pub fn measure_table_columns(doc: &wordcraft_doc::Document, t: &Table) -> Vec<(f
         for cell in &row.cells {
             let span = cell.span();
             let margins = cell.props.resolved_margins(margins_def);
-            let side = margins[1].max(0.0) + margins[3].max(0.0);
+            let gaps: f32 = Spacing::of(t, style.as_ref(), ri).map_or(0.0, |sp| sp.around(g == 0, g + span >= ncols).iter().sum());
+            let side = margins[1].max(0.0) + margins[3].max(0.0) + gaps;
             let text = style.as_ref().map(|st| region_text(st, region_of(t, style.as_ref(), ri, g, span, ncols)));
             let env = crate::para::ParaEnv {
                 doc,
@@ -582,7 +583,59 @@ impl<'a> CellBorders<'a> {
         let Some(cell) = t.rows.get(ri).and_then(|row| row.cells.get(ci)) else { return Borders::default() };
         let (g, span) = (t.grid_col(ri, ci), cell.span());
         let look = self.style.as_ref().map(|st| region_look(st, region_of(t, Some(st), ri, g, span, self.ncols)));
-        resolved_cell_borders(t, ri, ci, (g, span, self.ncols), look.as_ref().map(|l| l.borders.as_slice()), self.tborders)
+        let parts = look.as_ref().map(|l| l.borders.as_slice());
+        if Spacing::of(t, self.style.as_ref(), ri).is_some() {
+            return spaced_cell_borders(t, ri, ci, parts, self.tborders);
+        }
+        resolved_cell_borders(t, ri, ci, (g, span, self.ncols), parts, self.tborders)
+    }
+}
+
+/// The space `w:tblCellSpacing` leaves around a row's cells: the file's value, in points, on each
+/// side of a cell, so twice that between two cells, and once more along the table's edges.
+///
+/// Measured where Word broke the pages of real documents (six gained breaks in Word's places, none
+/// lost any), and on storytold/wordcraft#6764's figures: a table of one row grows by three times
+/// the value, and rows with an exact height step once the value more.
+#[derive(Clone, Copy)]
+struct Spacing(f32);
+
+impl Spacing {
+    /// The row's own spacing, which Word writes in every row, else the table's, else its style's.
+    fn of(t: &Table, style: Option<&TableStyleProps>, ri: usize) -> Option<Spacing> {
+        let row = t.rows.get(ri).map(|r| &r.props);
+        let own = row.and_then(|r| r.cell_spacing.or(r.exceptions.as_ref().and_then(|x| x.cell_spacing)));
+        let s = own.or(t.props.cell_spacing).or(style.and_then(|s| s.parts.cell_spacing))?;
+        (s.kind == CellSpacingKind::Dxa && s.width > 0).then(|| Spacing((s.width as f32 / 20.0).min(1584.0)))
+    }
+
+    /// The gaps before and after a cell, `first` and `last` of its row (or of its column).
+    fn around(self, first: bool, last: bool) -> [f32; 2] {
+        [first, last].map(|edge| if edge { 2.0 * self.0 } else { self.0 })
+    }
+
+    /// The cell's sides between its columns' edges.
+    fn inset(self, (x0, x1): (f32, f32), first: bool, last: bool) -> (f32, f32) {
+        let [before, after] = self.around(first, last);
+        let (a, b) = (x0 + before, x1 - after);
+        if b > a { (a, b) } else { ((x0 + x1) / 2.0, (x0 + x1) / 2.0) }
+    }
+}
+
+/// The borders of a cell in a table with space between its cells: each cell draws its own four,
+/// from the table's inside borders, while the table's outer ones frame the whole table.
+fn spaced_cell_borders(t: &Table, ri: usize, ci: usize, parts: Option<&[(TablePart, Borders)]>, tb: Borders) -> Borders {
+    let Some(row) = t.rows.get(ri) else { return Borders::default() };
+    let cb = row.cells.get(ci).and_then(|c| c.props.borders).unwrap_or_default();
+    let x = row.props.exceptions.as_ref().and_then(|e| e.borders).unwrap_or_default();
+    let rb = parts.map(|p| region_borders(p, (ri, t.rows.len()), (false, false))).unwrap_or_default();
+    Borders {
+        top: cb.top.or(x.between).or(rb.top).or(tb.between),
+        bottom: cb.bottom.or(x.between).or(rb.bottom).or(tb.between),
+        left: cb.left.or(x.inside_v).or(rb.left).or(tb.inside_v),
+        right: cb.right.or(x.inside_v).or(rb.right).or(tb.inside_v),
+        between: None,
+        inside_v: None,
     }
 }
 
@@ -648,6 +701,8 @@ struct CellBox {
     turned: Option<Turned>,
     /// Where the content ends below the cell's top (before vertical alignment).
     end: f32,
+    /// The gaps above and below the cell inside its row ([`Spacing`]).
+    gap: [f32; 2],
 }
 
 struct TableFrame {
@@ -1100,6 +1155,7 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
     let mut heights: Vec<f32> = Vec::with_capacity(layout_count);
     let mut bottoms: Vec<f32> = Vec::with_capacity(layout_count);
     let mut edges: Vec<f32> = Vec::with_capacity(layout_count);
+    let mut spaced: Vec<bool> = Vec::with_capacity(layout_count);
     for (ri, row) in t.rows.iter().take(layout_count).enumerate() {
         crate::work::steps(1);
         let mut g = row.first_grid();
@@ -1108,11 +1164,14 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
         // The tallest cell margins plus border bands in the row.
         let mut row_insets = 0.0f32;
         let mut row_below = 0.0f32;
+        // What space between the cells adds to an exact height.
+        let mut row_gap = 0.0f32;
         let mut row_edge = 0.0f32;
         // Every cell an empty one with a hidden end-of-cell mark: the row is only its borders.
         let mut collapsed = true;
         // Word gives every cell in a row the row's largest top and bottom margins: a cell without
         // its own lines up with a neighbour that has 5.65pt ones.
+        let sp = Spacing::of(t, style.as_ref(), ri);
         let (row_top, row_bottom) = row
             .cells
             .iter()
@@ -1127,6 +1186,7 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
             // left in a right-to-left table, the cell's and the table's alike, though it draws the
             // cell's `w:left` border on its right.
             let (x0, x1) = if rtl { ((acc - x1).max(0.0), (acc - x0).max(0.0)) } else { (x0, x1) };
+            let (x0, x1) = sp.map_or((x0, x1), |sp| sp.inset((x0, x1), x0 <= 0.01, x1 >= acc - 0.01));
             let m = cell.props.resolved_margins(margins_def);
             let margins = [row_top, m[1], row_bottom, m[3]];
             let cw = (x1 - x0 - margins[1] - margins[3]).max(4.0);
@@ -1146,7 +1206,11 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
             cpath.push(ri as u32);
             cpath.push(ci as u32);
             let parts = look.map(|l| l.borders.as_slice());
-            let mut borders = resolved_cell_borders(t, ri, ci, (g, span, ncols), parts, tborders);
+            let mut borders = if sp.is_some() {
+                spaced_cell_borders(t, ri, ci, parts, tborders)
+            } else {
+                resolved_cell_borders(t, ri, ci, (g, span, ncols), parts, tborders)
+            };
             // The logical start (left) and end (right) borders, drawn mirrored in an RTL table.
             if rtl {
                 std::mem::swap(&mut borders.left, &mut borders.right);
@@ -1154,9 +1218,9 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
             // Word keeps the cell's text clear of its top border (and the last row's of its bottom
             // border): the border's width sits on top of the cell margin.
             let band = |b: Option<Border>| b.filter(Border::is_visible).map_or(0.0, |b| b.width.clamp(0.0, 12.0));
-            let (band_t, band_b) = (band(borders.top), if ri + 1 == nrows { band(borders.bottom) } else { 0.0 });
+            let (band_t, band_b) = (band(borders.top), if ri + 1 == nrows || sp.is_some() { band(borders.bottom) } else { 0.0 });
             // A shared edge painted by the row above still clears this cell's text and minimum.
-            let band_t = if band_t > 0.0 || cell.props.vmerge == VMerge::Continue {
+            let band_t = if sp.is_some() || band_t > 0.0 || cell.props.vmerge == VMerge::Continue {
                 band_t
             } else {
                 rows.last()
@@ -1172,7 +1236,13 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
                     .map(|above| band(above.borders.bottom))
                     .fold(0.0, f32::max)
             };
-            let insets = margins[0] + margins[2] + band_t + band_b;
+            // The table's own borders frame the whole table, outside the gaps.
+            let gap = sp.map_or([0.0; 2], |sp| {
+                let (first, last) = (ri == 0, ri + 1 == nrows);
+                let [above, below] = sp.around(first, last);
+                [above + if first { band(tborders.top) } else { 0.0 }, below + if last { band(tborders.bottom) } else { 0.0 }]
+            });
+            let insets = margins[0] + margins[2] + band_t + band_b + gap[0] + gap[1];
             let turn = cell.props.text_direction;
             let mut turned = None;
             let (items, h) = if cell.props.vmerge == VMerge::Continue {
@@ -1219,7 +1289,7 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
                 let across = turned_across(cell, &layout);
                 let items = layout.items;
                 let snap = (snap.0.subset(&ctx.numbering, &nums), snap.1);
-                turned = Some(Turned { turn, len, across, snap, region, ci, top: margins[0] + band_t });
+                turned = Some(Turned { turn, len, across, snap, region, ci, top: gap[0] + margins[0] + band_t });
                 (items, len)
             } else {
                 let BoxLayout { mut items, mut height, floats_bottom, last_top, mark_top, table_areas, .. } = layout_box(
@@ -1244,19 +1314,20 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
                     }
                 }
                 for it in &mut items {
-                    it.translate(x0 + margins[1], margins[0] + band_t);
+                    it.translate(x0 + margins[1], gap[0] + margins[0] + band_t);
                 }
                 // The cell grows to hold its floating tables.
                 (items, height.max(floats_bottom))
             };
             let h = h + insets;
-            let end = h - margins[2] - band_b;
+            let end = h - margins[2] - band_b - gap[1];
             if cell.props.vmerge != VMerge::Restart {
                 rh = rh.max(h);
             }
             row_insets = row_insets.max(insets);
-            row_below = row_below.max(margins[2] + band_b);
-            if ri + 1 < nrows {
+            row_below = row_below.max(margins[2] + band_b + gap[1]);
+            row_gap = row_gap.max(gap[0] + gap[1] - sp.map_or(0.0, |sp| sp.0));
+            if ri + 1 < nrows && sp.is_none() {
                 row_edge = row_edge.max(band(borders.bottom));
             }
             cells.push(CellBox {
@@ -1275,6 +1346,7 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
                 span,
                 turned,
                 end,
+                gap,
             });
             g += span;
         }
@@ -1283,12 +1355,13 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
         // An exact height gains only the bottom margin: it runs from the top border to the bottom
         // of the text area (a 35pt row with 4pt margins steps 39pt).
         let rh = match (row.props.height, row.props.height_rule) {
-            (Some(h), HeightRule::Exact) if h > 0.0 => h + row_bottom,
+            (Some(h), HeightRule::Exact) if h > 0.0 => h + row_bottom + row_gap,
             (Some(h), _) if h > 0.0 => rh.max(h + row_insets),
             _ => rh,
         };
         bottoms.push(row_below);
         edges.push(row_edge);
+        spaced.push(sp.is_some());
         heights.push(
             if (collapsed && !cells.is_empty()) || matches!((row.props.height, row.props.height_rule), (Some(h), HeightRule::Exact) if h > 0.0) {
                 rh.max(0.0)
@@ -1299,7 +1372,8 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
         rows.push(cells);
     }
     grow_vertical_merges(t, &rows, &mut heights);
-    finish_table_rows(ctx, TableRows { story, table: t, path, depth, cell_text, rows, heights, bottoms, edges, x, total })
+    let frame = if rtl { Borders { left: tborders.right, right: tborders.left, ..tborders } } else { tborders };
+    finish_table_rows(ctx, TableRows { story, table: t, path, depth, cell_text, rows, heights, bottoms, edges, spaced, frame, x, total })
 }
 
 /// Where a cell's end mark stands: its path depth, its top and the areas of the cell's
@@ -1397,6 +1471,9 @@ struct TableRows<'a> {
     heights: Vec<f32>,
     bottoms: Vec<f32>,
     edges: Vec<f32>,
+    /// The rows with space between their cells, and the table's borders that frame them.
+    spaced: Vec<bool>,
+    frame: Borders,
     x: f32,
     total: f32,
 }
@@ -1435,11 +1512,29 @@ fn border_cap_radius(border: &Border) -> f32 {
     if border.style == BorderStyle::Wave { 0.4 * crate::display::rule_width(border) } else { 0.0 }
 }
 
+/// Draw a row's share of the table's own borders around a table with space between its cells: the
+/// sides, the top one on the first row and the bottom one on the last.
+fn push_table_frame(items: &mut Vec<Placed>, frame: &Borders, (w, h): (f32, f32), (first, last): (bool, bool)) {
+    let mut rule = |b: Option<Border>, (x0, y0, x1, y1)| {
+        if let Some(border) = b.filter(Border::is_visible) {
+            items.push(Placed::Rule { x0, y0, x1, y1, border });
+        }
+    };
+    if first {
+        rule(frame.top, (0.0, 0.0, w, 0.0));
+    }
+    if last {
+        rule(frame.bottom, (0.0, h, w, h));
+    }
+    rule(frame.left, (0.0, 0.0, 0.0, h));
+    rule(frame.right, (w, 0.0, w, h));
+}
+
 /// Place the laid-out cells of every row: vertical alignment, turned text, borders and the cell
 /// rectangles, clipped where the row's exact height or a fixed table's column is too small for
 /// the cell's text.
 fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
-    let TableRows { story, table: t, path, depth, cell_text, rows, heights, bottoms, edges, x, total } = input;
+    let TableRows { story, table: t, path, depth, cell_text, rows, heights, bottoms, edges, spaced, frame, x, total } = input;
     // Only top-level body tables paginate across pages and re-align crossing vertical merges.
     let record_merges = story == StoryRef::Body && depth == 1;
     // Grid columns holding a vertical-merge continuation, per row.
@@ -1462,6 +1557,9 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
     // Second pass: place cells with their row height, fills and borders.
     let mut out = Vec::with_capacity(rows.len());
     let mut border_bounds = (0.0f32, total);
+    if spaced.contains(&true) {
+        border_bounds = (-border_outset(frame.left), total + border_outset(frame.right));
+    }
     let mut merge_fill: std::collections::HashMap<usize, Rgb> = std::collections::HashMap::new();
     let mut merge_picture: std::collections::HashMap<usize, &wordcraft_doc::props::CellPicture> = std::collections::HashMap::new();
     let mut merges: Vec<(usize, Vec<MergeRestart>)> = Vec::new();
@@ -1470,7 +1568,8 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
         let exact = t.rows.get(ri).is_some_and(|r| r.props.height_rule == HeightRule::Exact && r.props.height.is_some_and(|h| h > 0.0));
         let mut items = Vec::new();
         let mut merge = MergeEdges::default();
-        let mut parts = Vec::with_capacity(cells.len());
+        let ncells = cells.len();
+        let mut parts = Vec::with_capacity(ncells);
         let mut row_has_merge = false;
         let mut row_merges: Vec<MergeRestart> = Vec::new();
         for (ci, c) in cells.into_iter().enumerate() {
@@ -1484,7 +1583,7 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
             } else {
                 rh
             };
-            let rect = Rect::new(c.x, 0.0, c.w, span_h);
+            let rect = Rect::new(c.x, c.gap[0], c.w, (span_h - c.gap[0] - c.gap[1]).max(0.0));
             if c.vmerge != VMerge::Continue
                 && let Some(f) = c.fill
             {
@@ -1567,7 +1666,7 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
             let align = (dy > 0.0).then_some(CellAlign { valign: c.valign, dy, height: align_h });
             let content = content_range.clone();
             let b = c.borders;
-            let (x0, x1, y0, y1) = (c.x, c.x + c.w, 0.0, rh);
+            let (x0, x1, y0, y1) = (c.x, c.x + c.w, c.gap[0], (rh - c.gap[1]).max(c.gap[0]));
             // Horizontal edges run on over half of each visible vertical edge, so the corners
             // close the way Word draws them instead of leaving a notch at thick borders.
             let half = |o: Option<Border>| o.filter(Border::is_visible).map_or(0.0, |e| crate::display::rule_width(&e) / 2.0);
@@ -1608,7 +1707,7 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
             }
             if c.vmerge == VMerge::Continue {
                 let left = cont_height(&cont, &heights, ri, c.g, rh);
-                let cont_rect = Rect::new(c.x, 0.0, c.w, left);
+                let cont_rect = Rect::new(c.x, 0.0, c.w, (left - c.gap[1]).max(0.0));
                 if let Some(color) = merge_fill.get(&c.g) {
                     merge.top.push(Placed::Fill { rect: cont_rect, color: *color, story });
                 }
@@ -1624,7 +1723,7 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
                 items.push(Placed::Rule { x0: x1, y0, x1, y1, border: e });
             }
             items.push(Placed::Cell {
-                rect: Rect::new(c.x, 0.0, c.w, if c.vmerge == VMerge::Continue { rh } else { span_h }),
+                rect: if c.vmerge == VMerge::Continue { Rect::new(c.x, 0.0, c.w, (rh - c.gap[1]).max(0.0)) } else { rect },
                 covered: c.vmerge == VMerge::Continue,
                 table: wordcraft_doc::Path(path.to_vec()),
                 row: ri,
@@ -1634,7 +1733,11 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
                 // clips them, as Word does, rather than letting them run past its edges.
                 clip: (exact && c.h > span_h + 0.01) || (t.props.fixed && c.w - c.margins[1] - c.margins[3] < 4.0),
             });
-            let top = c.margins[0] + top.map_or(0.0, |b| b.width.clamp(0.0, 12.0));
+            let top = c.gap[0] + c.margins[0] + top.map_or(0.0, |b| b.width.clamp(0.0, 12.0));
+            // Every item of a row is in one of its cells: the table's own borders go in the last.
+            if ci + 1 == ncells && spaced.get(ri).copied().unwrap_or(false) {
+                push_table_frame(&mut items, &frame, (total, rh), (ri == 0, ri + 1 == t.rows.len()));
+            }
             parts.push(CellPart { top, items: first..items.len(), content, end, align });
         }
         if row_has_merge && !row_merges.is_empty() {
@@ -2318,7 +2421,8 @@ fn column_content(ctx: &mut Ctx, t: &Table, style: Option<&TableStyleProps>, dep
                 let (lo, hi) = blocks_content(ctx, &cell.blocks, text.as_ref(), depth);
                 any |= hi > 0.0;
                 let m = cell.props.resolved_margins(margins_def);
-                let need = (lo + m[1] + m[3], hi + m[1] + m[3]);
+                let gaps: f32 = Spacing::of(t, style, ri).map_or(0.0, |sp| sp.around(g == 0, g + span >= ncols).iter().sum());
+                let need = (lo + m[1] + m[3] + gaps, hi + m[1] + m[3] + gaps);
                 match cols.get_mut(g) {
                     Some(col) if span == 1 => *col = (col.0.max(need.0), col.1.max(need.1)),
                     _ => spanning.push((g, span, need)),

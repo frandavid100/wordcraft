@@ -18332,6 +18332,58 @@ fn a_hidden_cell_mark_takes_no_room() {
     assert!(empties < shown - 5.0, "one below an empty paragraph goes: {empties} vs {shown}");
 }
 
+/// Space between a table's cells (`w:tblCellSpacing`): the file's value on each side of a cell and
+/// once more along the table's edges, a cell's own borders around it and the table's outside. A
+/// one-row table grows by more than a later row does, and a style's or a row's spacing counts too.
+#[test]
+fn cell_spacing_separates_the_cells() {
+    use wordcraft_doc::props::{Border, Borders, CellSpacing, CellSpacingKind, HeightRule, Rgb};
+    crate::test_fonts();
+    let some = |width| Some(CellSpacing { width, kind: CellSpacingKind::Dxa });
+    let table = |table: Option<CellSpacing>, row: Option<CellSpacing>, exact: bool| {
+        let mut t = Table::new(3, 2, 300.0);
+        let line = Some(Border::single(0.5));
+        t.props.borders = Some(Borders { top: line, bottom: line, left: line, right: line, between: line, inside_v: line });
+        t.props.cell_spacing = table;
+        for r in &mut t.rows {
+            r.props.cell_spacing = row;
+            if exact {
+                (r.props.height, r.props.height_rule) = (Some(20.0), HeightRule::Exact);
+            }
+            for c in &mut r.cells {
+                c.props.shading = Some(Rgb(1, 2, 3));
+                c.blocks = vec![wordcraft_doc::para_block(wordcraft_doc::Paragraph::with_text("Tx", Default::default()))];
+            }
+        }
+        t
+    };
+    let laid = |t: Table| {
+        let mut d = Document::from_text("Above");
+        d.insert_block(StoryRef::Body, &Path::top(1), wordcraft_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(2), wordcraft_doc::Block::Para(wordcraft_doc::Paragraph::with_text("Below", Default::default())))
+            .unwrap();
+        let l = lay(&d);
+        let fills: Vec<wordcraft_geom::Rect> =
+            l.pages[0].items.iter().filter_map(|it| if let Placed::Fill { rect, .. } = it { Some(*rect) } else { None }).collect();
+        let rules = l.pages[0].items.iter().filter(|it| matches!(it, Placed::Rule { .. })).count();
+        let below = l.caret(&Pos { story: StoryRef::Body, path: Path::top(2), off: 0 }).unwrap().top;
+        (fills, rules, below)
+    };
+    let (plain, plain_rules, plain_below) = laid(table(None, None, false));
+    let (spaced, rules, below) = laid(table(some(60), None, false));
+    assert!((plain[0].right() - plain[1].x).abs() < 0.01 && (plain[0].bottom() - plain[2].y).abs() < 0.01, "touching without it");
+    let (across, down) = (spaced[1].x - spaced[0].right(), spaced[2].y - spaced[0].bottom());
+    assert!((across - 6.0).abs() < 0.01 && (down - 6.0).abs() < 0.01, "twice the value between cells: {across} {down}");
+    assert!((spaced[0].x - plain[0].x - 6.0).abs() < 0.01 && (plain[1].right() - spaced[1].right() - 6.0).abs() < 0.01, "and at the edges");
+    assert!(rules > plain_rules, "each cell has its own borders and the table its frame: {rules} vs {plain_rules}");
+    assert!(below > plain_below + 4.0 * 5.9, "every row and both edges are taller: {below} vs {plain_below}");
+    assert_eq!(laid(table(None, some(60), false)).0, spaced, "a row's own spacing counts as the table's");
+    let (grown, exact) = (laid(table(some(60), None, true)).2, laid(table(None, None, true)).2);
+    assert!(grown > exact && grown - exact < below - plain_below, "exact rows take in part of it: {} vs {}", grown - exact, below - plain_below);
+    let zero = laid(table(some(0), None, false));
+    assert_eq!(zero.0, plain, "a zero width leaves no gap");
+}
+
 /// A hidden end-of-cell mark left alone on the line after a closing line break takes no room,
 /// with its space after: maine_criminal_history_record's "…this Bureau.<w:br/>" rows set
 /// `w:after="240"` themselves (Normal has no automatic spacing) and step 16.75pt in Word, one 13.8pt

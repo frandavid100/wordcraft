@@ -519,6 +519,10 @@ pub struct ParaProps {
     /// item. Set only directly, never by a style.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list_item: Option<u8>,
+    /// `w:suppressOverlap`: the text frame doesn't overlap other floating objects. Kept for the
+    /// file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suppress_overlap: Option<bool>,
 }
 
 impl ParaProps {
@@ -535,7 +539,7 @@ impl ParaProps {
     }
 
     fn overlay_pagination(&mut self, patch: &ParaProps) {
-        overlay_fields!(self, patch; keep_next, keep_lines, page_break_before, widow_control, outline_level, numbering, suppress_hyphens, suppress_line_numbers,
+        overlay_fields!(self, patch; keep_next, keep_lines, page_break_before, widow_control, outline_level, numbering, suppress_hyphens, suppress_line_numbers, suppress_overlap,
             drop_cap, drop_cap_margin, drop_cap_distance, drop_cap_font, frame, snap_to_grid);
     }
 
