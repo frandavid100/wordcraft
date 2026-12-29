@@ -92,6 +92,18 @@ fn every_lookup_by_name_finds_installed_fonts_in_a_fresh_database() {
 }
 
 #[test]
+fn the_scan_leaves_out_the_font_that_draws_missing_characters() {
+    // As long as the original name, which the file's tables need; punctuation doesn't count.
+    let last_resort = ". Last Resort";
+    let dir = font_dir("last-resort");
+    std::fs::write(dir.join("LastResort.ttf"), renamed_to("SourceSans3-Regular.ttf", last_resort)).unwrap();
+    let db = FontDb::with_font_dirs(vec![dir]);
+    assert_eq!(db.load_system_fonts(), 2);
+    assert!(!db.has_family(last_resort));
+    assert!(db.has_family(FAMILY));
+}
+
+#[test]
 fn the_scan_reads_collections_and_loads_fonts_only_when_used() {
     let dir = font_dir("collection");
     std::fs::remove_file(dir.join("Sysfont-Regular.ttf")).unwrap();

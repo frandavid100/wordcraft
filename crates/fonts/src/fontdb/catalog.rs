@@ -244,6 +244,11 @@ impl FontDb {
                     continue;
                 }
                 for f in file_face_names(&p) {
+                    // macOS's LastResort maps every character to a box that names its block. It
+                    // would stand in for characters no font has, and hide that they are missing.
+                    if super::names::norm(&f.family) == "lastresort" {
+                        continue;
+                    }
                     found.push(CatalogEntry {
                         family: f.family,
                         style: f.style,
