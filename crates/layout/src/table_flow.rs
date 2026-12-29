@@ -407,7 +407,8 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
             tl.x = x - pb.col_x();
         } else {
             // Too tall for a page: Word lets it run across pages like a table in the text, from
-            // its own left edge.
+            // its own left edge and top.
+            start_tall_float(ctx, pb, (t, &tl), &f, block, body_top);
             tl.x = float_table_x(pb, tl.width, &f, legacy, ctx.mirror) - pb.col_x();
         }
     }
@@ -806,6 +807,52 @@ fn remember_floating_table(ctx: &mut Ctx, pb: &mut PageBuilder, block: usize, ar
     pb.float_tables.push(area.0);
 }
 
+/// Where a floating table's top is measured from: a start and a height on the page. One anchored
+/// to the text is measured from where the next paragraph starts.
+fn float_table_v_area(pb: &PageBuilder, f: &TableFloat) -> (f32, f32) {
+    match f.v_rel {
+        Anchor::Page => (0.0, pb.sect.page_h),
+        Anchor::Margin => (pb.sect.margin_top.abs(), pb.sect.text_height()),
+        _ => (pb.y, 0.0),
+    }
+}
+
+/// Move `pb.y` to the top of floating table `tl`, too tall for a page, which runs across pages in
+/// the text: its vertical offset holds on the page it starts on, as in Word, but never takes it
+/// above the text before it. Where its first row can't start there, it starts on the next page,
+/// at its offset again.
+fn start_tall_float(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder,
+    (t, tl): (&wordcraft_doc::Table, &table::TableLayout),
+    f: &TableFloat,
+    block: usize,
+    body_top: f32,
+) {
+    if f.v_align.is_some() {
+        return;
+    }
+    for attempt in 0..2 {
+        let top = float_table_v_area(pb, f).0 + f.y;
+        // Nothing stands above one at the top of a page, which can start in the top margin.
+        let top = if pb.at_top() && f.v_rel != Anchor::Paragraph { top.max(0.0) } else { top.max(pb.y) };
+        let starts = || {
+            t.rows
+                .first()
+                .zip(tl.rows.first())
+                .is_some_and(|(row, laid)| row_can_start(ctx.doc, row, laid, pb.bottom - top, pb.bottom - body_top, false))
+        };
+        if starts() {
+            pb.y = top;
+            return;
+        }
+        if attempt > 0 || pb.at_top() {
+            return;
+        }
+        pb.advance(block, body_top);
+    }
+}
+
 /// Place floating table `tl` (`w:tblpPr`): at its own position, which takes no room in the text
 /// flow; the text it meets before and after it wraps around it. `None` once placed; for a table
 /// placed relative to the paragraph that would run off the page and leaves no usable width beside
@@ -824,14 +871,9 @@ fn place_floating_table(
     let w = tl.width.clamp(1.0, 100_000.0);
     let [dl, dt, dr, db] = f.dist_from_text();
     for attempt in 0..2 {
-        let s = pb.sect;
         let h_area = float_table_h_area(pb, f, ctx.mirror);
         // The text a table anchored to it stands in: where the next paragraph starts.
-        let v_area = match f.v_rel {
-            Anchor::Page => (0.0, s.page_h),
-            Anchor::Margin => (s.margin_top.abs(), s.text_height()),
-            _ => (pb.y, 0.0),
-        };
+        let v_area = float_table_v_area(pb, f);
         let x = float_table_x(pb, w, f, legacy, ctx.mirror);
         let mut obstacles = if f.overlap { Vec::new() } else { header_table_areas(ctx, pb) };
         obstacles.extend_from_slice(&pb.float_tables);
