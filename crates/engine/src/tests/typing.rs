@@ -67,6 +67,21 @@ fn typed(keys: &str) -> Session {
     s
 }
 
+/// Text and another break typed after a line break that clears floats don't clear them too.
+#[test]
+fn typing_after_a_clearing_line_break_leaves_its_clearing_behind() {
+    use wordcraft_doc::props::BreakClear;
+    let mut d = wordcraft_doc::Document::new();
+    d.body[0] = wordcraft_doc::para_block(wordcraft_doc::Paragraph::with_text(&format!("a{}", wordcraft_doc::para::LINE_BREAK), Default::default()));
+    d.format_range(&Pos::body(0, 1), &Pos::body(0, 2), &|c| c.break_clear = Some(BreakClear::All)).unwrap();
+    let mut s = Session::new(d);
+    s.sel = crate::Selection::caret(Pos::body(0, 2));
+    typ(&mut s, "bc");
+    let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
+    assert_eq!(p.props_of_char(1).break_clear, Some(BreakClear::All));
+    assert_eq!((p.props_of_char(2).break_clear, p.props_of_char(3).break_clear), (None, None), "{}", p.text);
+}
+
 /// #11536: selecting a font and size before inserting a table applies to every new cell,
 /// including cells visited after pending caret formatting has been discarded and after reopening.
 #[test]

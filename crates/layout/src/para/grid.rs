@@ -179,6 +179,9 @@ pub struct Exclusion {
     /// A paragraph continuing after a hidden paragraph mark (`Joint::fit`): keeps the 20pt minimum
     /// span rather than the 18pt floating-object minimum (#9160).
     pub joint: bool,
+    /// An object of a later paragraph that reaches up into this one: a line break here that clears
+    /// floats doesn't clear it.
+    pub later: bool,
 }
 
 impl Exclusion {

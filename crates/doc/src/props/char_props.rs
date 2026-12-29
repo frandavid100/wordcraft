@@ -228,6 +228,17 @@ impl Highlight {
 /// The text size, in points, of a run whose size no style or default sets.
 pub const DEFAULT_FONT_SIZE: f32 = 11.0;
 
+/// The floating objects a text-wrapping line break clears (`w:br/@w:clear`, ECMA-376
+/// §17.18.3 ST_BrClear): the line after the break starts below those on this side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BreakClear {
+    None,
+    Left,
+    Right,
+    All,
+}
+
 /// Character formatting (direct or in a style). `None` = inherit.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -369,6 +380,10 @@ pub struct CharProps {
     /// [`Underline::Words`] skips them. Last, so that positional arguments keep their places.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub underline_words: Option<bool>,
+    /// The floats a text-wrapping line break in this run clears ([`BreakClear`]); read on line
+    /// breaks only, and not formatting: Clear Formatting keeps it, styles never set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub break_clear: Option<BreakClear>,
 }
 
 /// East Asian typography settings of a run (ISO/IEC 29500-1 §17.3.2.10, `w:eastAsianLayout`):
@@ -593,7 +608,7 @@ impl CharProps {
     }
 
     fn minus_document_marks(&mut self, base: &CharProps) {
-        drop_same_fields!(self, base; link, ins, del, ligatures);
+        drop_same_fields!(self, base; link, ins, del, ligatures, break_clear);
     }
 
     /// Apply every `Some` field of `patch` on top of `self`.
@@ -629,7 +644,7 @@ impl CharProps {
     }
 
     fn overlay_document_marks(&mut self, patch: &CharProps) {
-        overlay_fields!(self, patch; link, ins, del, fmt_change, ligatures);
+        overlay_fields!(self, patch; link, ins, del, fmt_change, ligatures, break_clear);
     }
     pub fn overlaid(mut self, patch: &CharProps) -> CharProps {
         self.overlay(patch);
@@ -659,11 +674,13 @@ impl CharProps {
             fmt_change: self.fmt_change.clone(),
             // A symbol stays the symbol it is.
             sym_font: self.sym_font.clone(),
+            break_clear: self.break_clear,
             ..Default::default()
         }
     }
-    /// Just the formatting: without the link, revision marks and tracked formatting change.
+    /// Just the formatting: without the link, revision marks, tracked formatting change and what
+    /// a line break clears.
     pub fn formatting(&self) -> CharProps {
-        CharProps { link: None, ins: None, del: None, fmt_change: None, ..self.clone() }
+        CharProps { link: None, ins: None, del: None, fmt_change: None, break_clear: None, ..self.clone() }
     }
 }

@@ -21,6 +21,8 @@ struct Breaker<'e> {
     space_before: f32,
     mark_style: u32,
     exclusions: &'e [Exclusion],
+    /// The floats the line break before the next line clears.
+    clearing: Option<wordcraft_doc::props::BreakClear>,
     n: usize,
     width: f32,
     base_right: f32,
@@ -298,6 +300,7 @@ impl<'e> Breaker<'e> {
             level,
             mark_style,
             exclusions,
+            clearing: None,
             n: pl.clusters.len(),
             width,
             base_right: (width - rp.indent_right).max(1.0),
@@ -354,6 +357,31 @@ impl<'e> Breaker<'e> {
         if self.joined && self.top > 0.0 { self.rp.indent_left } else { self.first_left }
     }
 
+    /// After a line break that clears floats, the next line starts below those on that side its
+    /// row meets, as in Word's PDFs (`w:br/@w:clear`). A float's side is that of its centre in the
+    /// column.
+    fn clear_floats(&mut self) {
+        use wordcraft_doc::props::BreakClear;
+        let Some(clear) = self.clearing.filter(|c| *c != BreakClear::None) else { return };
+        for _ in 0..=self.exclusions.len() {
+            let below = self
+                .exclusions
+                .iter()
+                .filter(|e| !e.later && e.intersects_row(self.top, self.est_h, self.table_h, 0.0, self.width))
+                .filter(|e| {
+                    // Laid out as if mirrored in a right-to-left paragraph.
+                    let on_left = ((e.left + e.right) / 2.0 < self.width / 2.0) != self.rtl_para;
+                    clear == BreakClear::All || on_left == (clear == BreakClear::Left)
+                })
+                .map(|e| e.bottom)
+                .reduce(f32::max);
+            match below {
+                Some(below) if below > self.top => self.top = below,
+                _ => break,
+            }
+        }
+    }
+
     /// The left edge of the row's first span: the indent, behind a drop cap on its lines.
     fn row_left(&self, pl: &ParaLayout) -> f32 {
         let lo = if self.first { self.first_indent() } else { self.rp.indent_left };
@@ -398,6 +426,7 @@ impl<'e> Breaker<'e> {
                     continue;
                 }
             }
+            self.clear_floats();
             let row = (self.top, self.est_h, self.table_h);
             // The column provides the wrap-gap minimum. A drop cap or the preceding text
             // on a joined line takes real room, unlike a paragraph's left indent.
@@ -886,8 +915,13 @@ impl<'e> Breaker<'e> {
         if self.row_rest.is_empty() {
             self.top += even_row(self.lines.get_mut(self.row_first..).unwrap_or_default());
         }
+        self.clearing = match end {
+            LineEnd::LineBreak => self.i.checked_sub(1).and_then(|k| pl.break_clears.iter().find(|(at, _)| *at == k)).map(|(_, clear)| *clear),
+            _ => None,
+        };
         if self.i >= self.n {
             // A paragraph ending with a line break gets an empty last line.
+            self.clear_floats();
             if matches!(end, LineEnd::LineBreak | LineEnd::PageBreak | LineEnd::ColumnBreak) {
                 self.empty_last_line(pl);
             }
@@ -1704,6 +1738,7 @@ mod tests {
             table,
             tight,
             joint: false,
+            later: false,
         }
     }
 

@@ -79,6 +79,7 @@ struct Shaped<'a> {
     drop_cap_w: f32,
     maths: Vec<(usize, Arc<crate::math::MathLayout>)>,
     check_boxes: Vec<usize>,
+    break_clears: Vec<(usize, wordcraft_doc::props::BreakClear)>,
     text_objects: Vec<usize>,
     enclosures: Vec<(usize, Enclosed)>,
     rubies: Vec<RubyLayout>,
@@ -209,6 +210,7 @@ impl<'a> Shaped<'a> {
             drop_cap_w: 0.0,
             maths: Vec::new(),
             check_boxes: Vec::new(),
+            break_clears: Vec::new(),
             text_objects: Vec::new(),
             enclosures: Vec::new(),
             rubies: Vec::new(),
@@ -345,7 +347,12 @@ impl<'a> Shaped<'a> {
     fn special(&mut self, cx: &Cx, c: char, slot: Slot, (rc, props): (&Arc<ResolvedChar>, &CharProps)) {
         match c {
             '\t' => self.push(slot, ClKind::Tab, 0.0, 0.0),
-            LINE_BREAK | '\r' => self.push(slot, ClKind::LineBreak, 0.0, 0.0),
+            LINE_BREAK | '\r' => {
+                if let Some(clear) = props.break_clear.filter(|_| c == LINE_BREAK) {
+                    self.break_clears.push((self.b.clusters.len(), clear));
+                }
+                self.push(slot, ClKind::LineBreak, 0.0, 0.0);
+            }
             // Word ignores explicit page breaks in cells, preserving their source offsets.
             PAGE_BREAK if cx.env.table.is_some() => self.push(slot, ClKind::Marker, 0.0, 0.0),
             PAGE_BREAK => self.push(slot, ClKind::PageBreak, 0.0, 0.0),
@@ -816,6 +823,7 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
         drop_cap_w,
         maths,
         check_boxes,
+        break_clears,
         text_objects,
         enclosures,
         rubies,
@@ -847,6 +855,7 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
         drop_cap_w,
         maths,
         check_boxes,
+        break_clears,
         text_objects,
         rubies,
         displays,

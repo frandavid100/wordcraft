@@ -4714,6 +4714,36 @@ fn text_after_a_picture_taller_than_the_page_in_a_cell_goes_on_on_the_next_page(
     assert!(one == picture + 1 && three == one, "{picture} {one} {three}");
 }
 
+/// A line break that clears floats starts the next line below those on its side, also when it ends
+/// the paragraph; the text before it stays beside them.
+#[test]
+fn a_clearing_line_break_starts_the_next_line_below_the_float() {
+    use wordcraft_doc::para::{Anchor, Float, LINE_BREAK, Wrap};
+    use wordcraft_doc::props::BreakClear;
+    let tops = |clear: Option<BreakClear>, x: f32, after: &str| {
+        let mut d = Document::new();
+        d.body[0] = wordcraft_doc::para_block(Paragraph::with_text(&format!("Before{LINE_BREAK}{after}"), Default::default()));
+        let f = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x, ..Default::default() };
+        d.insert_object(&Pos::body(0, 0), rect_shape(100.0, 200.0, f), &Default::default()).unwrap();
+        let end = d.para_at(&Pos::body(0, 0)).unwrap().text.find(LINE_BREAK).unwrap();
+        d.format_range(&Pos::body(0, end), &Pos::body(0, end + 1), &|c| c.break_clear = clear).unwrap();
+        lines_on(&lay(&d), 0).iter().map(|l| l.0).collect::<Vec<_>>()
+    };
+    for after in ["After", ""] {
+        for x in [0.0, 368.0] {
+            let plain = tops(None, x, after);
+            let (near, far) = if x == 0.0 { (BreakClear::Left, BreakClear::Right) } else { (BreakClear::Right, BreakClear::Left) };
+            for clear in [BreakClear::All, near] {
+                let moved = tops(Some(clear), x, after);
+                assert!(moved[0] == plain[0] && moved[1] >= plain[0] + 200.0, "{clear:?} {x} {after:?}: {moved:?}");
+            }
+            for clear in [BreakClear::None, far] {
+                assert_eq!(tops(Some(clear), x, after), plain, "{clear:?} {x} {after:?}");
+            }
+        }
+    }
+}
+
 /// The text of a merged cell too tall for the page goes on beside the rows of the merge on the next
 /// ones, however many rows it runs over, instead of running off the paper.
 #[test]

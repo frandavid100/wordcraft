@@ -362,6 +362,8 @@ impl Session {
             None => self.caret_props(),
         };
         c.rtl = None;
+        // Which floats a line break clears belongs to that break, not to what replaces it.
+        c.break_clear = None;
         c
     }
 
@@ -437,6 +439,8 @@ impl Session {
         if matches!(out.style.as_deref(), Some("FootnoteReference" | "EndnoteReference")) {
             out.style = None;
         }
+        // Text (or another break) typed after a line break doesn't take the floats it clears.
+        out.break_clear = None;
         out
     }
 

@@ -327,6 +327,7 @@ pub(crate) fn rel_exclusions(excl: &[WrapArea], x0: f32, y0: f32, space_before: 
             table: *kind == AreaKind::Table,
             tight: *kind == AreaKind::Tight,
             joint: *kind == AreaKind::Joint,
+            later: false,
         })
         // Top-and-Bottom areas ending within the paragraph's applied space before can still take
         // room, with that space laid out again below them (#7143). Any ending at or above it
@@ -662,7 +663,13 @@ fn anchor_floats_but(
             areas.insert(oi, slot);
         }
     }
-    let rel = rel_exclusions(&body_wraps(ctx, pb), col_x, y0, before);
+    let mut rel = rel_exclusions(&body_wraps(ctx, pb), col_x, y0, before);
+    if let Some(early) = pb.early.get(&pb.pages.len().saturating_sub(1)).filter(|_| !pb.web) {
+        for (_, _, (r, ..)) in early.iter().take(pb.seeded).filter(|(b, ..)| *b > block) {
+            let same = |e: &&mut para::Exclusion| (e.left - (r.x - col_x)).abs() < 0.01 && (e.top - (r.y - y0)).abs() < 0.01;
+            rel.iter_mut().filter(same).for_each(|e| e.later = true);
+        }
+    }
     let pl = ctx.para_labelled(p, width, None, &rel, before, label.clone());
     let lead = pl.lines.first().map_or(0.0, |l| l.top.max(0.0));
     if !pb.web && place && lead > 0.0 {
