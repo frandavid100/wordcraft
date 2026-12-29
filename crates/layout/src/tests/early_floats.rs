@@ -76,3 +76,19 @@ fn an_object_set_from_its_cells_top_has_every_line_beside_it() {
     let (outside, _) = cell(Some(Float { outside_cell: true, ..on_page(Wrap::Square, 0.0) }), 1);
     assert_eq!(outside[0], plain[0], "the line before the anchor stays");
 }
+
+/// The object takes the whole page its line goes on to: the line doesn't leave with it for the
+/// next page, and the next, for as long as the object is in the way there too.
+#[test]
+fn an_object_as_high_as_the_page_does_not_push_its_line_from_page_to_page() {
+    crate::test_fonts();
+    let mut d = Document::from_text("Before\u{c} \nAfter");
+    let page = d.last_section.clone();
+    let float = Float { x: 10.0, ..on_page(Wrap::Tight, 10.0) };
+    let object = rect_shape(page.page_w - 20.0, page.page_h - 20.0, float);
+    let mut p = d.body[0].as_para().unwrap().clone();
+    p.insert_object(p.text.len(), object, &Default::default()).unwrap();
+    d.body[0] = wordcraft_doc::para_block(p);
+    let pages = lay(&d).pages.len();
+    assert!(pages <= 4, "{pages} pages");
+}

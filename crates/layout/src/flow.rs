@@ -825,8 +825,13 @@ impl<'a> Flow<'a> {
         };
         if let Some(k) = relaid.lines.iter().position(|l| l.start == resume)
             && (resized || kept(k))
-            && let Some(top) = relaid.lines.get(k).map(|l| l.top).filter(|top| *top >= t - 0.01)
+            && let Some((top, height)) = relaid.lines.get(k).map(|l| (l.top, l.height)).filter(|(top, _)| *top >= t - 0.01)
         {
+            // An object as high as the page, anchored in this line, leaves it no room on any page:
+            // it would go with the line from page to page. The line stays, as before the object.
+            if !resized && pb.y <= pb.top + 0.01 && pb.y + (top - t) + height > pb.bottom + 0.01 {
+                return;
+            }
             if !resized {
                 pb.y += (top - t).max(0.0);
             }
