@@ -740,7 +740,10 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
             let too_tall_to_keep = splits_when_too_tall && !first_part && cur.height > room + 0.01;
             let split = match ((splittable || too_tall_to_keep) && !(moves_on || defer_kept || defer_merge), first_part) {
                 (false, _) => None,
-                (true, first) => split_noted_row(ctx, pb, bottom, cur, &notes, first),
+                (true, first) => split_noted_row(ctx, pb, bottom, cur, &notes, first).or_else(|| {
+                    let whole_page = !first && !obstructed && (pb.at_top() || fresh);
+                    if whole_page { table::split_after_tall_line(cur, room) } else { None }
+                }),
             };
             match split {
                 Some((a, b)) => {
