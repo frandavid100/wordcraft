@@ -3052,6 +3052,31 @@ fn left_tab_past_the_right_indent_does_not_add_a_line() {
     assert!((page.x - 72.0).abs() < 0.5, "the text after the tab starts at the indent: {}", page.x);
 }
 
+/// Before Word 2013 mode a left tab goes to a stop set past the right indent, and its text stays on
+/// the line; a default stop there still wraps.
+#[test]
+fn a_left_tab_goes_past_the_right_indent_before_word_2013() {
+    use wordcraft_doc::props::{TabAlign, TabLeader, TabStop};
+    let lines = |mode: u32, tabs: Vec<TabStop>| {
+        let mut d = Document::from_text("Work at heights\tNO");
+        d.settings.compat_mode = Some(mode);
+        d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+            p.indent_right = Some(360.0);
+            p.tabs = Some(tabs.clone());
+        })
+        .unwrap();
+        let l = lay(&d);
+        let n = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { para, .. } = i { Some(para.lines.len()) } else { None });
+        (n, l.caret(&Pos::body(0, 16)).unwrap().x)
+    };
+    let own = vec![TabStop { pos: 200.0, align: TabAlign::Left, leader: TabLeader::None }];
+    let (n, x) = lines(11, own.clone());
+    assert_eq!(n, Some(1), "Word 2003");
+    assert!((x - 272.0).abs() < 0.5, "at its stop: {x}");
+    assert_eq!(lines(15, own).0, Some(2), "Word 2013");
+    assert_eq!(lines(11, Vec::new()).0, Some(2), "a default stop");
+}
+
 /// A left tab whose stop lies behind a square-wrapped float, on a row that goes on past it: before
 /// Word 2013 mode the tabs keep counting their stops behind the float and the text after them goes
 /// on beside it, on the same row (a header with a centred logo between two names); in Word 2013
@@ -8602,6 +8627,36 @@ fn a_nested_cell_cut_by_the_page_bottom_keeps_its_rest() {
         _ => None,
     });
     assert_eq!(Some(lines), total);
+}
+
+/// The empty paragraph a cell must have after a table inside it takes no line, as in Word, unless
+/// it has text or shows something.
+#[test]
+fn an_empty_paragraph_ending_a_cell_after_a_table_takes_no_line() {
+    crate::test_fonts();
+    let height = |text: &str, shaded: bool| {
+        let mut p = wordcraft_doc::Paragraph::with_text(text, Default::default());
+        p.props.shading = shaded.then_some(wordcraft_doc::props::Rgb(200, 200, 200));
+        let mut t = Table::new(1, 1, 400.0);
+        t.rows[0].cells[0].blocks = vec![std::sync::Arc::new(Block::Table(Table::new(2, 1, 200.0))), wordcraft_doc::para_block(p)];
+        let mut d = Document::from_text("Above");
+        d.insert_block(StoryRef::Body, &Path::top(1), Block::Table(t)).unwrap();
+        let l = lay(&d);
+        let cell = |depth: usize| {
+            let rects = l.pages[0].items.iter().filter_map(move |it| match it {
+                Placed::Cell { rect, table, .. } if table.0.len() == depth => Some(*rect),
+                _ => None,
+            });
+            rects.last().unwrap()
+        };
+        let mark = l.caret(&Pos { story: StoryRef::Body, path: Path(vec![1, 0, 0, 1]), off: 0 }).unwrap();
+        assert!(mark.top + mark.height <= cell(1).bottom() + 1.0, "the caret stays in the cell");
+        cell(1).bottom() - cell(4).bottom()
+    };
+    let empty = height("", false);
+    assert!(empty < 3.0, "the cell ends with the table: {empty}");
+    assert!(height("After", false) > empty + 8.0, "text keeps its line");
+    assert!(height("", true) > empty + 8.0, "shading keeps the line");
 }
 
 /// A row of a minimum ("at least") height taller than its text that splits across pages keeps

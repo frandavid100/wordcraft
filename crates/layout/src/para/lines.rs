@@ -88,11 +88,17 @@ struct Breaker<'e> {
     carry: Option<f32>,
 }
 
+/// The room for text after a left tab stop past the right indent, before Word 2013 mode: the usual
+/// page margin, so it doesn't run off the paper. Word's own limit isn't known.
+const FAR_TEXT: f32 = 72.0;
+
 /// One line being broken: where it is, and what has been put on it.
 struct Scan {
     /// The span's left and right edges, and the row's left edge.
     left: f32,
     right_edge: f32,
+    /// How far text goes on after a left tab past the right indent (see `Scan::tab`).
+    far_edge: f32,
     row_lo: f32,
     /// The span is narrowed by a floating object.
     narrowed: bool,
@@ -447,6 +453,7 @@ impl<'e> Breaker<'e> {
         Scan {
             left,
             right_edge,
+            far_edge: right_edge,
             row_lo,
             narrowed,
             beside,
@@ -1164,7 +1171,14 @@ impl Scan {
             return true;
         }
         self.xs.push(self.x);
-        if ptab.is_none() && stop.pos > self.right_edge + 0.01 && stop.align == TabAlign::Left {
+        let past = ptab.is_none() && stop.pos > self.right_edge + 0.01 && stop.align == TabAlign::Left;
+        // Not beside a floating object, nor once the tab has moved on from there.
+        let clear = !self.narrowed && self.left <= self.row_lo + 0.01 && bk.wrapped_tab != Some(j);
+        if past && !bk.layout_2013 && clear && rp.tabs.iter().any(|t| t.pos == stop.pos) {
+            // Before Word 2013 mode a stop of the paragraph's own past the right indent is kept
+            // (answers in a column set in the margin), and the text after it goes on from there.
+            self.far_edge = stop.pos + FAR_TEXT;
+        } else if past {
             if bk.tabs_behind_floats
                 && bk.row_rest.back().is_some_and(|s| stop.pos < s.1 - 0.01)
                 // Something that takes room comes before it (not just a float's anchor).
@@ -1288,7 +1302,7 @@ impl Scan {
             0.0
         };
         let fits = absorbs
-            || self.x + advance - pl.auto_space_after(j) - line_end_kern(pl, j) <= self.right_edge + shrink + 0.01
+            || self.x + advance - pl.auto_space_after(j) - line_end_kern(pl, j) <= self.far_edge + shrink + 0.01
             || c.kind == ClKind::Space
             || c.kind == ClKind::Marker
             // Takes no room, nor does a letter joined to it: a floating object anchored after a

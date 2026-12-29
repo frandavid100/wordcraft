@@ -1334,6 +1334,8 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
                     // after (Word: "text<w:br/>¶" rows are as tall as their text, 0 or 12pt after).
                     if let Some(top) = mark_top.filter(|_| cell.props.hide_mark) {
                         height = top;
+                    } else if hide_end_mark_after_table(&cell.blocks, &mut items, cpath.len(), last_top) {
+                        height = last_top;
                     } else if hide_end_mark_below_float(&cell.blocks, &mut items, EndMark { depth: cpath.len(), last_top, areas: &table_areas }) {
                         height = last_top;
                     }
@@ -1448,6 +1450,37 @@ fn hide_end_mark_below_float(blocks: &Blocks, items: &mut [Placed], at: EndMark<
         return false;
     };
     *y = last_top;
+    true
+}
+
+/// A cell ending with an empty paragraph right after a table inside it: Word needs the paragraph
+/// there but gives it no line, so the cell ends with the table (page breaks Word saved in files
+/// with several such cells). Moves the mark's line up beside the table's end, inside the cell, and
+/// says whether the cell drops it. A mark that shows something keeps its line.
+fn hide_end_mark_after_table(blocks: &Blocks, items: &mut [Placed], depth: usize, last_top: f32) -> bool {
+    let n = blocks.len();
+    let empty = blocks.last().and_then(|b| b.as_para()).is_some_and(|p| crate::flow::only_markers(p, 0..p.text.len()));
+    let after_table = n.checked_sub(2).and_then(|i| blocks.get(i)).and_then(|b| b.as_table()).is_some_and(|t| t.props.float.is_none());
+    if !after_table || !empty {
+        return false;
+    }
+    let last = u32::try_from(n.saturating_sub(1)).unwrap_or(u32::MAX);
+    let Some((y, height)) = items.iter_mut().rev().find_map(|it| match it {
+        Placed::Lines { path, para, y, .. }
+            if path.0.len() == depth + 1
+                && path.0.last() == Some(&last)
+                && para.label.is_none()
+                && para.rp.shading.is_none()
+                && !para.rp.borders.is_some_and(|b| b.any_visible()) =>
+        {
+            let height = para.lines.iter().map(|l| l.height).sum::<f32>();
+            Some((y, height))
+        }
+        _ => None,
+    }) else {
+        return false;
+    };
+    *y = (last_top - height).max(0.0);
     true
 }
 
