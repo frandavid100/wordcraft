@@ -18,6 +18,7 @@ mod float_space_before;
 mod float_top;
 mod floating_tables;
 mod footer_legacy_float;
+mod frames;
 mod grid;
 mod header_legacy_float;
 mod inline_table_wrap;

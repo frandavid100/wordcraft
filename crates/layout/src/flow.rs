@@ -1,4 +1,4 @@
-use super::boxes::{BoxInput, BoxLayout, Edges, Joint, frame_float, joined, layout_box, natural_width, push_para};
+use super::boxes::{BoxInput, BoxLayout, Edges, FrameText, Joint, frame_float, frame_run, joined, layout_box, natural_width, push_para};
 use super::cache::has_page_number_fields;
 use super::ctx::{Ctx, Joining};
 use super::floats::{
@@ -21,7 +21,7 @@ use wordcraft_doc::props::TextFrame;
 /// A body paragraph. One after a paragraph whose mark is hidden goes on from that one's last line,
 /// as Word shows them, on one line (#3986): see [`Joint`].
 pub(crate) fn place_para(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block: usize, body_top: f32) {
-    if place_page_text_frame(ctx, pb, p, block, body_top) {
+    if place_shared_text_frame(ctx, pb, block, body_top) || place_page_text_frame(ctx, pb, p, block, body_top) {
         return;
     }
     let joint = pb.joint.take().filter(|j| !pb.web && j.next == block && j.page == pb.pages.len() && j.col == pb.col);
@@ -106,6 +106,81 @@ fn unjoin(ctx: &mut Ctx, p: &Paragraph) {
     if let Some(j) = ctx.joined.as_mut().filter(|j| j.rev == p.rev) {
         j.shares = false;
     }
+}
+
+/// Narrowest room beside a text frame that text goes into, in points: Word leaves 72 empty and
+/// fills 90 (storytold/wordcraft#5630).
+const MIN_FRAME_SPAN: f32 = 81.0;
+
+/// Room above a text frame that no line fits in, in points.
+const MIN_LINE_ABOVE: f32 = 6.0;
+
+/// A body frame several paragraphs share, or one anchored to the text, placed where it says with
+/// the text after it going around it. The first paragraph places them all. Not in the views with
+/// no pages, nor for a frame on the page with no vertical position ([`place_page_text_frame`]) or
+/// one taller than a page: those stay in the text flow.
+fn place_shared_text_frame(ctx: &mut Ctx, pb: &mut PageBuilder, block: usize, body_top: f32) -> bool {
+    if pb.web || ctx.opts.view == ViewMode::Read {
+        return false;
+    }
+    if block > pb.in_frame.start && pb.in_frame.contains(&block) {
+        return true;
+    }
+    let doc = ctx.doc;
+    let Some((fr, run)) = frame_run(doc, &doc.body, block, None) else { return false };
+    let float = frame_float(&fr);
+    let on_text = fr.v_anchor == "text";
+    if !on_text && (run.len() < 2 || (fr.y.abs() < 0.01 && float.v_align.is_none())) {
+        return false;
+    }
+    let breaks_before = |k: usize| doc.body.get(k).and_then(|b| b.as_para()).is_some_and(|p| doc.styles.resolve_para(&p.props).page_break_before);
+    if run.clone().any(breaks_before) {
+        return false;
+    }
+    let (labels, equations) = (ctx.counters.clone(), ctx.eq_count);
+    let framed = FrameText::layout(ctx, (StoryRef::Body, &doc.body, &[]), run.clone(), &fr, (pb.col_w(), None), 0);
+    if on_text && framed.height > pb.bottom - body_top {
+        (ctx.counters, ctx.eq_count) = (labels, equations);
+        return false;
+    }
+    let place = |pb: &PageBuilder, mirror: bool| {
+        let page = PageFrame { sect: pb.sect, margin_area: None, origin: (0.0, 0.0), number: pb.number, mirror };
+        float_rect(Some(page), (pb.col_x(), pb.col_w()), pb.y, framed.width, framed.height, &float)
+    };
+    let mut rect = place(pb, ctx.mirror);
+    if on_text && rect.bottom() > pb.bottom + 0.01 && !pb.at_top() {
+        pb.advance(block, body_top);
+        rect = place(pb, ctx.mirror);
+    }
+    for (k, pl) in &framed.paras {
+        let Some(p) = doc.body.get(*k).and_then(|b| b.as_para()) else { continue };
+        let notes = para_notes(doc, p, pl);
+        let mut new_notes = Vec::new();
+        for line in &pl.lines {
+            new_notes.extend(notes_on_line(ctx, pb, line, &notes, &new_notes));
+        }
+        add_notes(pb, new_notes, &notes, pl.lines.last().map_or(0, |line| line.c1));
+    }
+    add_items(pb, Vec::new(), framed.items_at(rect.x, rect.y), 0..0);
+    if let Some(mut area) = wrap_area(rect, &float, None) {
+        // Word leaves the room beside a frame empty when it is narrow, or when the frame holds
+        // several paragraphs and gives no width.
+        let (left, right) = (area.0.x, area.0.right());
+        let (col_left, col_right) = (pb.col_x(), pb.col_x() + pb.col_w());
+        let whole = on_text && fr.w.is_none() && run.len() > 1;
+        let to_left = if whole || left - col_left < MIN_FRAME_SPAN { left.min(col_left) } else { left };
+        let to_right = if whole || col_right - right < MIN_FRAME_SPAN { right.max(col_right) } else { right };
+        (area.0.x, area.0.w) = (to_left, to_right - to_left);
+        // With no room beside it nor for a line above it, the text goes on below it, with the
+        // space before its first paragraph.
+        if on_text && to_left <= col_left && to_right >= col_right && (0.0..MIN_LINE_ABOVE).contains(&(area.0.y - pb.y)) {
+            pb.y = area.0.bottom();
+        }
+        pb.framed.push(area.0);
+        pb.excl.push(area);
+    }
+    pb.in_frame = run;
+    true
 }
 
 /// A body frame anchored to the page, placed at its page position. One with no vertical offset or

@@ -118,6 +118,8 @@ pub(crate) struct PageBuilder<'a> {
     /// The wrap areas of the page-anchored body text frames on the current page. Text at the top
     /// of a column that one of them reaches into gains room by moving on.
     pub(crate) framed: Vec<Rect>,
+    /// The paragraphs of the text frame placed last: they went in it together.
+    pub(crate) in_frame: std::ops::Range<usize>,
     /// No layout pass follows for floats found above their anchors: each is kept clear of the
     /// text laid out before it ([`settle_early`]).
     pub(crate) settle: bool,

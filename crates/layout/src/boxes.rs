@@ -11,6 +11,8 @@ use super::{
     Anchor, Arc, Block, Blocks, Border, Document, Float, FloatAlign, HashMap, ParaLayout, Paragraph, Path, Rect, StoryRef, TableFloat, TextDirection,
     Wrap, WrapText, display, para, table,
 };
+use std::ops::Range;
+use wordcraft_doc::props::TextFrame;
 
 /// Cell identity is independent of optional table-style formatting.
 pub(crate) enum BoxContext<'a> {
@@ -33,15 +35,26 @@ pub(crate) struct BoxInput<'a> {
     pub(crate) context: BoxContext<'a>,
     pub(crate) depth: usize,
     pub(crate) frame: Option<PageFrame<'a>>,
+    /// Only these blocks: the paragraphs of a text frame, which run in the box.
+    pub(crate) run: Option<Range<usize>>,
 }
 
 impl<'a> BoxInput<'a> {
     pub(crate) fn other(story: StoryRef, blocks: &'a Blocks, width: f32, depth: usize, frame: Option<PageFrame<'a>>) -> Self {
-        Self { story, blocks, prefix: &[], width, context: BoxContext::Other, depth, frame }
+        Self { story, blocks, prefix: &[], width, context: BoxContext::Other, depth, frame, run: None }
     }
 
     pub(crate) fn cell(story: StoryRef, blocks: &'a Blocks, prefix: &'a [u32], width: f32, cell: Option<&'a para::CellText>, depth: usize) -> Self {
-        Self { story, blocks, prefix, width, context: BoxContext::Cell { text: cell, left: 0.0, right: width, clamp: false }, depth, frame: None }
+        Self {
+            story,
+            blocks,
+            prefix,
+            width,
+            context: BoxContext::Cell { text: cell, left: 0.0, right: width, clamp: false },
+            depth,
+            frame: None,
+            run: None,
+        }
     }
 }
 
@@ -331,12 +344,81 @@ fn legacy_header_reach(text_bottom: f32, reach: &[(f32, f32)]) -> f32 {
     reach.iter().filter(|(top, _)| *top < text_bottom).map(|(_, bottom)| *bottom).fold(0.0, f32::max)
 }
 
+/// Whether every paragraph of a cell is in the same text frame: the frame is then the one its
+/// table was put in before tables could float (Word 97 and its frames), and the cell's text runs
+/// in the cell instead of each paragraph being placed on top of the others.
+fn frames_whole_cell(doc: &Document, blocks: &[Arc<Block>], table: Option<&para::CellText>) -> bool {
+    let mut frames = blocks.iter().filter_map(|b| b.as_para()).map(|p| doc.styles.resolve_para_in(&p.props, table.map(|t| &t.para)).frame);
+    let Some(Some(first)) = frames.next() else { return false };
+    frames.all(|f| f.as_ref() == Some(&first))
+}
+
+/// The text frame block `i` is in and the paragraphs that share it: those in a row with the same
+/// frame properties (ECMA-376 Part 1 §17.3.1.11), up to one that ends a section. Page breaks do
+/// nothing in a frame, as in a table cell (by the page numbers in Word's index of a real document).
+pub(crate) fn frame_run(doc: &Document, blocks: &[Arc<Block>], i: usize, table: Option<&para::CellText>) -> Option<(TextFrame, Range<usize>)> {
+    let framed = |b: &Arc<Block>| {
+        let p = b.as_para().filter(|p| p.section.is_none())?;
+        doc.styles.resolve_para_in(&p.props, table.map(|t| &t.para)).frame
+    };
+    let fr = blocks.get(i).and_then(framed)?;
+    let more = blocks.iter().skip(i + 1).take_while(|b| framed(b).as_ref() == Some(&fr)).count();
+    Some((fr, i..i + 1 + more))
+}
+
+/// The laid-out paragraphs of a text frame, with the frame's size.
+pub(crate) struct FrameText {
+    items: Vec<Placed>,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    /// Each paragraph on its own, for the notes on its lines.
+    pub(crate) paras: Vec<(usize, Arc<ParaLayout>)>,
+}
+
+impl FrameText {
+    /// Paragraphs `run` of `blocks`, one below the other at the width of their frame `fr`, or of
+    /// their widest line when it gives none (`room` at most).
+    pub(crate) fn layout(
+        ctx: &mut Ctx,
+        (story, blocks, prefix): (StoryRef, &Blocks, &[u32]),
+        run: Range<usize>,
+        fr: &TextFrame,
+        (room, table): (f32, Option<&para::CellText>),
+        depth: usize,
+    ) -> FrameText {
+        let eq_start = ctx.eq_count;
+        let at = |ctx: &mut Ctx, width: f32| -> Vec<(usize, Arc<ParaLayout>)> {
+            again(ctx, eq_start, |ctx| {
+                let paras = run.clone().filter_map(|k| Some((k, blocks.get(k)?.as_para()?)));
+                paras.map(|(k, p)| (k, ctx.para_labelled(p, width, table, &[], 0.0, None))).collect()
+            })
+        };
+        let mut paras = at(ctx, fr.w.unwrap_or(room).clamp(1.0, 1584.0));
+        let width = fr.w.unwrap_or_else(|| paras.iter().map(|(_, pl)| natural_width(pl)).fold(0.0, f32::max)).clamp(1.0, 1584.0);
+        if fr.w.is_none() {
+            paras = at(ctx, width);
+        }
+        let context = table.map_or(BoxContext::Other, |t| BoxContext::Cell { text: Some(t), left: 0.0, right: width, clamp: false });
+        let input = BoxInput { story, blocks, prefix, width, context, depth, frame: None, run: Some(run.clone()) };
+        let BoxLayout { items, height, .. } = layout_box(ctx, input);
+        let height = fr.h.map_or(height, |h| if fr.h_exact { h } else { h.max(height) });
+        FrameText { items, width, height, paras }
+    }
+
+    /// The frame's text with the frame's top left corner at (`x`, `y`).
+    pub(crate) fn items_at(self, x: f32, y: f32) -> Vec<Placed> {
+        let mut items = self.items;
+        items.iter_mut().for_each(|it| it.translate(x, y));
+        items
+    }
+}
+
 /// Lay out a block list into a free-standing box of `width` (no page breaks): table cells,
 /// headers, footers, notes, text boxes. Returns items relative to (0, 0) and the height. `frame`
 /// says where the box sits on its page, for floating objects positioned relative to the page or
 /// its margins; without it (cells, notes, text boxes) they're positioned in the box.
 pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
-    let BoxInput { story, blocks, prefix, width, context, depth, frame } = input;
+    let BoxInput { story, blocks, prefix, width, context, depth, frame, run } = input;
     // Deletions in balloons leave the body's text only: a header, note or text box keeps its own
     // inline (restored for the story around this box when it's done).
     let outer_hide = std::mem::replace(&mut ctx.hide_deleted, ctx.opts.hides_deleted(story));
@@ -387,7 +469,12 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
     let mut mark_top = None;
     // Word has no frames in a text box: a framed paragraph there (its style's frame, usually)
     // runs with the box's text (#2357).
-    let frames = !matches!(story, StoryRef::Part(id) if ctx.doc.parts.get(&id).is_some_and(|p| p.kind == wordcraft_doc::PartKind::TextBox));
+    let frames = !matches!(story, StoryRef::Part(id) if ctx.doc.parts.get(&id).is_some_and(|p| p.kind == wordcraft_doc::PartKind::TextBox))
+        && run.is_none()
+        && !(in_cell && frames_whole_cell(ctx.doc, blocks, table));
+    let run = run.unwrap_or(0..blocks.len());
+    // Past the paragraphs of the last text frame placed.
+    let mut framed_to = 0;
     // Nor in a table cell for a frame placed on the page: Word keeps its text in the cell.
     let cell_frame = |fr: &wordcraft_doc::props::TextFrame| !in_cell || fr.v_anchor == "text";
     // The bottom of the last paragraph's lines.
@@ -400,13 +487,31 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
         (None, _) => early_floats(ctx, story, blocks, (frame, width), None, &mut excl),
         _ => Default::default(),
     };
-    for (i, b) in blocks.iter().enumerate() {
+    for (i, b) in blocks.iter().enumerate().take(run.end).skip(run.start) {
+        if i < framed_to {
+            continue;
+        }
         last_top = y;
         mark_top = None;
         let mut path = prefix.to_vec();
         path.push(i as u32);
         match &**b {
             Block::Para(p) => {
+                // Paragraphs with the same text frame are in it together, one below the other.
+                if frames
+                    && let Some((fr, run)) = frame_run(ctx.doc, blocks, i, table)
+                    && run.len() > 1
+                    && cell_frame(&fr)
+                {
+                    framed_to = run.end;
+                    let framed = FrameText::layout(ctx, (story, blocks, prefix), run, &fr, (width, table), depth);
+                    let float = frame_float(&fr);
+                    let r = float_rect(frame, (0.0, width), y, framed.width, framed.height, &float);
+                    items.extend(framed.items_at(r.x, r.y));
+                    excl.extend(wrap_area(r, &float, None));
+                    float_tables.push(r);
+                    continue;
+                }
                 // A paragraph after one whose mark is hidden goes on from that one's last line
                 // (Word, #3986; see `Joint`); one that shows nothing passes the place on.
                 let (mark_hidden, shows_nothing, taken) = Joint::arrive(ctx, &mut joint, (i, p), (width, frames), table, cell_frame);
@@ -451,7 +556,7 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                 // body path. Keep text and wrap exclusions relative to the text's actual top.
                 // A paragraph going on from a shared line has its origin at that line's top.
                 let para_top = taken.as_ref().map_or(y, |t| t.joint.top);
-                let applied = if i == 0 { before } else { before.max(0.0) };
+                let applied = if i == run.start { before } else { before.max(0.0) };
                 y += applied;
                 TakenUp::start(taken.as_ref(), &mut y, &mut excl);
                 // Floating objects anchored here: place them, then wrap the text around them.
@@ -571,7 +676,7 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                 // Automatic space after: none after the last paragraph of a cell or box. Nor
                 // contextual spacing after a cell's last paragraph in the default style (or an
                 // undefined one, formatted as Normal): the end-of-cell mark is a Normal paragraph.
-                let last = i + 1 == blocks.len();
+                let last = i + 1 == run.end;
                 let normal = || pl.rp.style == "Normal" || ctx.doc.styles.get(&pl.rp.style).is_none();
                 let after = if last && (pl.rp.after_auto || (in_cell && ctxl && normal())) { 0.0 } else { pl.rp.space_after };
                 y += edges.top + pl.height + edges.bottom;
