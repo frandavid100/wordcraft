@@ -337,8 +337,8 @@ mod tests {
         for page in &l.pages {
             for it in &page.items {
                 if let wordcraft_layout::Placed::Lines { para, .. } = it {
-                    for (_, shown, _) in &para.shown {
-                        out.push_str(shown);
+                    for shown in para.shown_objects() {
+                        out.push_str(&shown);
                         out.push('|');
                     }
                 }

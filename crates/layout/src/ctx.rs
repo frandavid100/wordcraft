@@ -393,7 +393,7 @@ impl Ctx<'_> {
         width: f32,
         exclusions: &[para::Exclusion],
         label: Option<(String, Level)>,
-        resume: (usize, f32),
+        resume: para::Resume,
     ) -> Arc<ParaLayout> {
         let fitted = self.fitted_boxes(p);
         let (key, eq_number) = self.para_key(p, width, None, WrapAreas { exclusions, space_before: 0.0 }, label.as_ref(), &fitted);

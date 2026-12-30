@@ -1247,7 +1247,7 @@ fn output_shows_fresh_seq_styleref_and_ref_results() {
             .iter()
             .flat_map(|pg| &pg.items)
             .flat_map(|it| match it {
-                wordcraft_layout::Placed::Lines { para, .. } => para.shown.iter().map(|s| s.1.clone()).collect(),
+                wordcraft_layout::Placed::Lines { para, .. } => para.shown_objects(),
                 _ => vec![],
             })
             .collect()
@@ -1433,7 +1433,7 @@ fn output_shows_words_error_for_a_reference_to_a_missing_bookmark() {
             .items
             .iter()
             .flat_map(|it| match it {
-                wordcraft_layout::Placed::Lines { para, .. } => para.shown.iter().map(|s| s.1.clone()).collect(),
+                wordcraft_layout::Placed::Lines { para, .. } => para.shown_objects(),
                 _ => vec![],
             })
             .collect()

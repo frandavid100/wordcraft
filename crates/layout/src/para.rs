@@ -131,6 +131,16 @@ pub struct ParaLayout {
     pub(crate) row_est: f32,
 }
 
+/// Where a paragraph goes on in another column or page ([`ParaLayout::resume_at`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Resume {
+    /// The offset in the text.
+    pub off: usize,
+    /// How many clusters of the object at `off` are before.
+    pub inner: usize,
+    pub top: f32,
+}
+
 impl ParaLayout {
     /// Whether its first line is the one it shares with the paragraph before, whose mark is
     /// hidden (#3986), rather than a line of its own below it (its first word didn't fit there).
@@ -177,6 +187,43 @@ impl ParaLayout {
     /// The automatic space in cluster `k`'s advance ([`auto_space`]), 0 without one.
     pub(crate) fn auto_space_after(&self, k: usize) -> f32 {
         self.auto_space.binary_search_by_key(&k, |a| a.0).ok().and_then(|i| self.auto_space.get(i)).map_or(0.0, |a| a.1)
+    }
+    /// What each object of [`Self::shown`] shows, whole: a field's result can be several clusters.
+    pub fn shown_objects(&self) -> Vec<String> {
+        let start = |s: &(usize, String, _)| self.clusters.get(s.0).map(|c| c.start);
+        self.shown.chunk_by(|a, b| start(a) == start(b)).map(|pieces| pieces.iter().map(|s| s.1.as_str()).collect()).collect()
+    }
+    /// Where line `li` starts: what a paragraph going on in another column or page is broken again from.
+    pub(crate) fn resume_at(&self, li: usize) -> Option<Resume> {
+        let l = self.lines.get(li)?;
+        let first = self.clusters.partition_point(|c| c.start < l.start);
+        Some(Resume { off: l.start, inner: if self.goes_on(li) { l.c0.saturating_sub(first) } else { 0 }, top: l.top })
+    }
+    /// The line that starts at `from`, as [`Self::resume_at`] gave it for another layout of the paragraph.
+    pub(crate) fn line_from(&self, from: &Resume) -> Option<usize> {
+        if from.inner == 0 {
+            return self.lines.iter().position(|l| l.start == from.off);
+        }
+        let c0 = self.clusters.partition_point(|c| c.start < from.off) + from.inner;
+        self.lines.iter().position(|l| l.c0 == c0)
+    }
+    /// Whether line `li` starts inside an object the line before has the start of: a field's
+    /// result, one character of the text, can take several lines.
+    fn goes_on(&self, li: usize) -> bool {
+        let at = |k: usize| self.clusters.get(k).filter(|c| c.end > c.start).map(|c| c.start);
+        self.lines.get(li).is_some_and(|l| l.c0 > 0 && at(l.c0).is_some() && at(l.c0) == at(l.c0 - 1))
+    }
+    /// `off` as reached from `pos` by going to line `li` (`down` or up). On a line inside a long
+    /// field's result the caret stands before or after the whole field, on its first or last line:
+    /// the end that leads on, so that the caret never stays where it was.
+    pub(crate) fn past_field(&self, li: usize, off: usize, pos: usize, down: bool) -> usize {
+        let (from, to) = (self.line_of(pos), self.line_of(off));
+        if if down { to > from } else { to < from } {
+            return off;
+        }
+        let Some(l) = self.lines.get(li).filter(|_| self.goes_on(li) || self.goes_on(li + 1)) else { return off };
+        let ends = self.clusters.get(l.c0..l.c1).into_iter().flatten().map(|c| if down { c.end } else { c.start });
+        if down { ends.filter(|e| *e > pos).min() } else { ends.filter(|e| *e < pos).max() }.unwrap_or(off)
     }
     /// The line the list label is drawn on: the first, unless the paragraph opens with a page
     /// break, when Word draws it with the text on the next page.
@@ -257,7 +304,7 @@ impl ParaLayout {
         for (i, l) in self.lines.iter().enumerate() {
             let next_start = self.lines.get(i + 1).map(|n| n.start);
             match next_start {
-                Some(ns) if off < ns => return i,
+                Some(ns) if off < ns || (off == ns && self.goes_on(i + 1)) => return i,
                 Some(_) => {}
                 None => return i,
             }
@@ -316,6 +363,7 @@ impl ParaLayout {
         if !last_break && !wrapped || l.c1 == l.c0 {
             v.push(l.stop);
         }
+        v.dedup();
         v
     }
 

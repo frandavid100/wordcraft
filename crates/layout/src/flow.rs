@@ -593,7 +593,11 @@ impl<'a> Flow<'a> {
     /// Lay the paragraph out again around the wrap areas `rel`, with its fields on their pages.
     fn relay(&mut self, ctx: &mut Ctx, rel: &[para::Exclusion]) -> Arc<ParaLayout> {
         let (p, width, eq_start, label, space_before) = (self.p, self.laid_width, self.eq_start, &self.label, self.space_applied);
-        let resume = if self.width_relays > 0 { self.pl.lines.get(self.l0).map(|l| (l.start, *self.resume_top.get_or_insert(l.top))) } else { None };
+        let resume = if self.width_relays > 0 {
+            self.pl.resume_at(self.l0).map(|r| para::Resume { top: *self.resume_top.get_or_insert(r.top), ..r })
+        } else {
+            None
+        };
         with_page_map(ctx, &mut self.page_map, |ctx| {
             again(ctx, eq_start, |ctx| {
                 if let Some(resume) = resume {
@@ -776,7 +780,8 @@ impl<'a> Flow<'a> {
         if self.l0 == 0 || pb.web || self.width_relays >= MAX_WIDTH_RELAYS || (pb.col_w() - self.laid_width).abs() <= 0.5 {
             return;
         }
-        let Some((resume, t)) = self.pl.lines.get(self.l0).map(|l| (l.start, l.top)) else { return };
+        let Some(resume) = self.pl.resume_at(self.l0) else { return };
+        let t = resume.top;
         self.width_relays += 1;
         ctx.fields.page = self.laid_page;
         #[cfg(test)]
@@ -786,10 +791,9 @@ impl<'a> Flow<'a> {
         // is retained only to identify a continuation, never to choose its new line breaks.
         let here = continued_exclusions(&[], &body_wraps(ctx, pb), pb.col_x(), pb.y, t, width_now);
         let (p, eq_start, label) = (self.p, self.eq_start, &self.label);
-        let relaid = with_page_map(ctx, &mut self.page_map, |ctx| {
-            again(ctx, eq_start, |ctx| ctx.para_continued(p, width_now, &here, label.clone(), (resume, t)))
-        });
-        if let Some(k) = relaid.lines.iter().position(|l| l.start == resume) {
+        let relaid =
+            with_page_map(ctx, &mut self.page_map, |ctx| again(ctx, eq_start, |ctx| ctx.para_continued(p, width_now, &here, label.clone(), resume)));
+        if let Some(k) = relaid.line_from(&resume) {
             (self.pl, self.rel, self.l0) = (relaid, here, k);
             self.laid_width = width_now;
             self.resume_top = Some(t);
@@ -803,7 +807,8 @@ impl<'a> Flow<'a> {
         if self.l0 == 0 || pb.web || self.wrap_relays >= MAX_WRAP_RELAYS {
             return;
         }
-        let Some((resume, t)) = self.pl.lines.get(self.l0).map(|l| (l.start, l.top)) else { return };
+        let Some(resume) = self.pl.resume_at(self.l0) else { return };
+        let t = resume.top;
         let t = self.resume_top.unwrap_or(t);
         let here = continued_exclusions(&self.rel, &body_wraps(ctx, pb), pb.col_x(), pb.y, t, self.laid_width);
         if here == self.rel {
@@ -828,7 +833,7 @@ impl<'a> Flow<'a> {
                     .zip(&self.pl.lines)
                     .all(|(a, b)| a.start == b.start && a.stop == b.stop && (a.top - b.top).abs() < 0.01)
         };
-        if let Some(k) = relaid.lines.iter().position(|l| l.start == resume)
+        if let Some(k) = relaid.line_from(&resume)
             && (resized || kept(k))
             && let Some((top, height)) = relaid.lines.get(k).map(|l| (l.top, l.height)).filter(|(top, _)| *top >= t - 0.01)
         {
@@ -852,16 +857,16 @@ impl<'a> Flow<'a> {
         if self.l0 == 0 || !self.pl.has_page_fields || pb.web || self.page_relays >= MAX_PAGE_RELAYS {
             return;
         }
-        let Some(resume) = self.pl.lines.get(self.l0).map(|l| l.start) else { return };
+        let Some(resume) = self.pl.resume_at(self.l0) else { return };
         if self.page_map.last().map_or(self.laid_page, |e| e.1) == pb.number || !has_page_number_fields(self.p) {
             return;
         }
         self.page_relays += 1;
-        self.page_map.push((resume, pb.number));
+        self.page_map.push((resume.off, pb.number));
         ctx.fields.page = self.laid_page;
         let rel = self.rel.clone();
         let relaid = self.relay(ctx, &rel);
-        match relaid.lines.iter().position(|l| l.start == resume) {
+        match relaid.line_from(&resume) {
             Some(k) => (self.pl, self.l0) = (relaid, k),
             None => {
                 self.page_map.pop();
@@ -1185,14 +1190,14 @@ impl<'a> Flow<'a> {
         if (pb.col_w() - self.width).abs() <= 0.5 {
             return;
         }
-        let Some(resume) = self.pl.lines.get(self.l0).map(|l| l.start) else { return };
+        let Some(resume) = self.pl.resume_at(self.l0) else { return };
         let y0 = pb.y;
         // The floats were placed and drawn with the first piece: they stay there.
         let (p, block, excl_mark, eq_start, label) = (self.p, self.block, self.excl_mark, self.eq_start, &self.label);
         let (rects, relaid, relaid_rel, _) = with_page_map(ctx, &mut self.page_map, |ctx| {
             again(ctx, eq_start, |ctx| anchor_floats(ctx, pb, FloatAnchor { p, block, y0, before: 0.0, excl_mark, label, place: false }, &[]))
         });
-        if let Some(k) = relaid.lines.iter().position(|l| l.start == resume) {
+        if let Some(k) = relaid.line_from(&resume) {
             (self.float_rects, self.pl, self.rel) = (rects, relaid, relaid_rel);
             (self.laid_page, self.laid_width) = (pb.number, pb.col_w());
             self.anchor_y = y0;

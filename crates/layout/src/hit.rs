@@ -345,6 +345,12 @@ pub fn page_lines(page: &Page, story: StoryRef) -> Vec<LineHit<'_>> {
     v
 }
 
+/// The offset on `l`, a line above (`dir < 0`) or below the caret at `pos`, nearest page x `x`.
+fn off_toward(l: &LineHit, x: f32, pos: &Pos, dir: i32) -> usize {
+    let off = l.para.off_at_x(l.li, x - l.x);
+    if *l.path == pos.path { l.para.past_field(l.li, off, pos.off, dir >= 0) } else { off }
+}
+
 /// Whether line `l` is above (`dir < 0`) or below the caret `c`: past the caret's middle, and
 /// not the caret's own line.
 fn beyond(l: &LineHit, c: &Caret, dir: i32) -> bool {
@@ -854,6 +860,7 @@ impl DocLayout {
             None => lines[here].1.x_of(lines[here].2, pos.off)?,
         };
         let off = para.off_at_x(*li, gx);
+        let off = if *path == &pos.path { para.past_field(*li, off, pos.off, next) } else { off };
         Some((Pos { story: pos.story, path: (*path).clone(), off }, gx))
     }
 
@@ -881,7 +888,7 @@ impl DocLayout {
             None => in_row(&cands, gx, dir),
         };
         if let Some(l) = target {
-            let off = l.para.off_at_x(l.li, gx - l.x);
+            let off = off_toward(l, gx, pos, dir);
             return Some((Pos { story: l.story, path: l.path.clone(), off }, gx));
         }
         // Next/previous page.
@@ -889,7 +896,7 @@ impl DocLayout {
         let p = self.pages.get(np)?;
         let lines = page_lines(p, pos.story);
         let l = if dir < 0 { lines.iter().max_by(|a, b| a.top.total_cmp(&b.top))? } else { lines.iter().min_by(|a, b| a.top.total_cmp(&b.top))? };
-        let off = l.para.off_at_x(l.li, gx - l.x);
+        let off = off_toward(l, gx, pos, dir);
         Some((Pos { story: l.story, path: l.path.clone(), off }, gx))
     }
 
@@ -904,7 +911,7 @@ impl DocLayout {
         let dy = |l: &LineHit| band_dist(y, l.top, l.bottom - l.top);
         let dx = |l: &LineHit| (l.left - x).max(x - l.right).max(0.0);
         let l = lines.iter().filter(|l| beyond(l, &c, dir)).min_by(|a, b| dy(a).total_cmp(&dy(b)).then(dx(a).total_cmp(&dx(b))))?;
-        let off = l.para.off_at_x(l.li, x - l.x);
+        let off = off_toward(l, x, pos, dir);
         Some(Pos { story: l.story, path: l.path.clone(), off })
     }
 

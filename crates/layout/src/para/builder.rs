@@ -774,6 +774,42 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// A field's result, or its code: text of the line like any other, though it is one character of
+    /// the paragraph. A line may end where it could in the same text typed (Word), and anywhere in a
+    /// word too long to be one. Right-to-left results stay whole.
+    pub(super) fn shape_field(&mut self, text: &str, rp: &super::ResolvedPara, start: usize, end: usize, rc: &Arc<ResolvedChar>) {
+        /// The longest word kept in one piece: longer ones are addresses and file names.
+        const WORD: usize = 24;
+        let long = |w: &str| w.len() > WORD && w.bytes().all(|b| b.is_ascii_graphic());
+        let rtl = self.levels.get(start).is_some_and(|l| l % 2 == 1) || text.chars().any(|c| strong_rtl(c) == Some(true));
+        if rtl || (!text.trim().contains([' ', '-', '/']) && !long(text)) {
+            return self.shape_atomic(text, start, end, rc);
+        }
+        let mut ends: std::collections::BTreeSet<usize> =
+            super::paragraph::break_positions(text, rp, &|_| false).into_iter().filter(|e| *e < text.len()).collect();
+        let breaks = ends.clone();
+        ends.extend(text.match_indices(' ').flat_map(|(i, _)| [i, i + 1]).filter(|i| *i > 0));
+        ends.insert(text.len());
+        let mut from = 0;
+        for to in ends {
+            let Some(piece) = text.get(from..to) else { continue };
+            if long(piece) {
+                for c in piece.split_inclusive(|_: char| true) {
+                    self.shape_atomic(c, start, end, rc);
+                }
+            } else {
+                self.shape_atomic(piece, start, end, rc);
+            }
+            if let Some(c) = self.clusters.last_mut() {
+                c.break_after = breaks.contains(&to);
+                if piece == " " {
+                    c.kind = ClKind::Space;
+                }
+            }
+            from = to;
+        }
+    }
+
     /// One cluster for a whole object with its display text (fields, note references).
     pub(super) fn shape_atomic(&mut self, text: &str, start: usize, end: usize, rc: &Arc<ResolvedChar>) {
         // Right-to-left text in the result reads like ordinary text (UAX #9, #1670): the result is

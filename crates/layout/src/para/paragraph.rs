@@ -473,7 +473,7 @@ impl<'a> Shaped<'a> {
             if shaded.highlight.is_none() && shaded.shading.is_none() {
                 shaded.shading = Some(FIELD_SHADING);
             }
-            self.b.shape_atomic(&field_code_text(instr), slot.start, slot.end, &Arc::new(shaded));
+            self.b.shape_field(&field_code_text(instr), cx.rp, slot.start, slot.end, &Arc::new(shaded));
         } else if *locked && crate::fields::field_name(instr) == "PAGEREF" {
             // A locked page reference keeps its result, as Word prints and exports it.
             self.b.shape_atomic(result, slot.start, slot.end, &linked(rc, instr));
@@ -500,7 +500,11 @@ impl<'a> Shaped<'a> {
             None => {
                 let (t, page_dep) = field_text_on(instr, result, cx.env.fields, cx.env.fields.page_at(start));
                 self.has_page_fields |= page_dep;
-                self.b.shape_atomic(&t, start, end, &linked(rc, instr));
+                if page_dep {
+                    self.b.shape_atomic(&t, start, end, &linked(rc, instr));
+                } else {
+                    self.b.shape_field(&t, cx.rp, start, end, &linked(rc, instr));
+                }
             }
         }
     }
@@ -577,14 +581,29 @@ impl<'a> BreakText<'a> {
 /// like a letter and is as long as the U+FFFC it replaces.
 const NOTE_MARK: char = '\u{F8FE}';
 
-/// `text` with [`NOTE_MARK`] for the note references at offsets `at`. As the object they are, a line
-/// could break on both sides of them, and a mark after a full stop went to a line of its own.
-fn with_note_marks(text: &str, at: impl Iterator<Item = usize>) -> std::borrow::Cow<'_, str> {
-    let at: std::collections::HashSet<usize> = at.collect();
+/// Stands for a field in the text line breaks come from: a letter too.
+const FIELD_MARK: char = '\u{F8FD}';
+
+/// `text` with [`NOTE_MARK`] for the note references and [`FIELD_MARK`] for the fields at offsets
+/// `at`. As the object they are, a line could break on both sides of them, and a mark after a full
+/// stop, or the full stop after a field, went to a line of its own.
+fn with_note_marks(text: &str, at: impl Iterator<Item = (usize, char)>) -> std::borrow::Cow<'_, str> {
+    let at: std::collections::HashMap<usize, char> = at.collect();
     if at.is_empty() {
         return text.into();
     }
-    text.char_indices().map(|(i, c)| if c == OBJ && at.contains(&i) { NOTE_MARK } else { c }).collect::<String>().into()
+    text.char_indices().map(|(i, c)| at.get(&i).copied().filter(|_| c == OBJ).unwrap_or(c)).collect::<String>().into()
+}
+
+/// The first cluster of each field whose result starts and ends like a word: nothing parts it from
+/// the letters and punctuation it touches. East Asian characters do break apart.
+fn field_words<'a>(shown: &'a [(usize, String, Vec<std::ops::Range<usize>>)], clusters: &'a [Cluster]) -> impl Iterator<Item = usize> + 'a {
+    let word = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace() && !super::grid::east_asian(c) && c != OBJ);
+    let start = |s: &(usize, String, _)| clusters.get(s.0).map(|c| c.start);
+    shown.chunk_by(move |a, b| start(a) == start(b)).filter_map(move |pieces| {
+        let (first, last) = (pieces.first()?, pieces.last()?);
+        (word(first.1.chars().next()) && word(last.1.chars().next_back())).then_some(first.0)
+    })
 }
 
 /// Mark the clusters a line may break after.
@@ -602,7 +621,9 @@ fn mark_break_opportunities(clusters: &mut [Cluster], bt: &BreakText, rp: &Resol
         |i: usize| bt.text.split_at_checked(i).is_some_and(|(before, after)| after.starts_with(NOTE_MARK) && !before.ends_with(char::is_whitespace));
     let opps: std::collections::HashSet<usize> =
         break_positions(&bt.text, rp, &cs_slash).into_iter().filter(|i| !before_mark(*i)).filter_map(|i| bt.to_para(i)).collect();
-    for c in clusters.iter_mut() {
+    // Inside a field's result the breaks are its own text's ([`Builder::shape_field`]).
+    let inner: Vec<bool> = clusters.windows(2).map(|w| matches!(w, [a, b] if a.start == b.start && a.end > a.start)).collect();
+    for (c, _) in clusters.iter_mut().zip(inner.into_iter().chain([false])).filter(|(_, inner)| !inner) {
         c.break_after = opps.contains(&c.end) || matches!(c.kind, ClKind::Object(_) | ClKind::Tab);
     }
     glue_objects(clusters);
@@ -777,11 +798,11 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
 
 /// Rebreak a continuation from its byte offset, retaining a non-painted prefix so borders,
 /// numbering and object anchors still distinguish it from the paragraph's first piece.
-pub(crate) fn layout_para_continued(p: &Paragraph, env: &ParaEnv, resume: (usize, f32)) -> ParaLayout {
+pub(crate) fn layout_para_continued(p: &Paragraph, env: &ParaEnv, resume: super::Resume) -> ParaLayout {
     layout_para_from(p, env, Some(resume))
 }
 
-fn layout_para_from(p: &Paragraph, env: &ParaEnv, resume: Option<(usize, f32)>) -> ParaLayout {
+fn layout_para_from(p: &Paragraph, env: &ParaEnv, resume: Option<super::Resume>) -> ParaLayout {
     #[cfg(test)]
     crate::test_fonts();
     layout_para_with(p, env, wordcraft_fonts::FontDb::global(), resume)
@@ -793,7 +814,7 @@ pub(crate) fn layout_para_in(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts:
     layout_para_with(p, env, db, None)
 }
 
-fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, resume: Option<(usize, f32)>) -> ParaLayout {
+fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, resume: Option<super::Resume>) -> ParaLayout {
     let doc = env.doc;
     let rp = paragraph_props(p, env);
     let res = Resolver { doc, style: p.props.style.as_deref(), table: env.table.map(|t| &t.chr) };
@@ -836,7 +857,10 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
     };
     let mut skip = sh.left.clone();
     skip.extend(sh.bare.iter().cloned());
-    let source = with_note_marks(&p.text, sh.notes.iter().filter_map(|(k, _)| sh.b.clusters.get(*k)).map(|c| c.start));
+    let start_of = |k: usize| sh.b.clusters.get(k).filter(|c| c.adv > 0.0).map(|c| c.start);
+    let fields = field_words(&sh.b.shown, &sh.b.clusters).filter_map(|k| start_of(k).map(|i| (i, FIELD_MARK)));
+    let notes = sh.notes.iter().filter_map(|(k, _)| start_of(*k).map(|i| (i, NOTE_MARK)));
+    let source = with_note_marks(&p.text, fields.chain(notes));
     let bt = BreakText::new(&source, skip);
     mark_break_opportunities(&mut sh.b.clusters, &bt, &rp, &p.text, &sh.b.styles);
     let label = list_label(&cx, &mut sh.b, mark_style);
@@ -1007,7 +1031,7 @@ fn word_char(c: char) -> bool {
 
 /// The places a line of `text` may break after. `cs_slash(i)`: whether the slash at offset `i` is in
 /// a complex-script run (`w:cs`).
-fn break_positions(text: &str, rp: &wordcraft_doc::resolve::ResolvedPara, cs_slash: &dyn Fn(usize) -> bool) -> Vec<usize> {
+pub(super) fn break_positions(text: &str, rp: &wordcraft_doc::resolve::ResolvedPara, cs_slash: &dyn Fn(usize) -> bool) -> Vec<usize> {
     let mut found = Vec::new();
     // Measured in Word for Windows (compatibility modes 14 and 15, Thai in `w:cs` runs): a slash
     // with Thai after it is a place to break after ("planning/" | "แผนการ", "2563/" | "แผนการ",

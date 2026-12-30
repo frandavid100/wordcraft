@@ -13,6 +13,7 @@ mod cell_para_shading;
 mod combining_marks;
 mod complex;
 mod early_floats;
+mod field_lines;
 mod float_space_before;
 mod float_top;
 mod floating_tables;
