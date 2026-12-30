@@ -158,12 +158,17 @@ fn start_need_from_layout(
     let least = head + row_start_need(doc, t, tl, headers);
     // The rows that keep with the next move together, as `place_table` moves them.
     let (mut end, mut kept) = (headers, 0.0);
-    while let Some(row) = tl.rows.get(end).filter(|r| end + 1 < t.rows.len() && row_keeps_next(r)) {
+    while let Some(row) = tl.rows.get(end).filter(|r| end + 1 < t.rows.len() && row_keeps_next(doc, t, end, r)) {
         kept += row.height;
         end += 1;
     }
-    let whole =
-        if end == headers || end >= tl.rows.len() || head + kept > page + 0.01 { least } else { head + kept + row_start_need(doc, t, tl, end) };
+    let whole = if end == headers || end >= tl.rows.len() {
+        least
+    } else if head + kept > page + 0.01 {
+        f32::INFINITY
+    } else {
+        head + kept + row_start_need(doc, t, tl, end)
+    };
     StartNeed { least, whole }
 }
 
@@ -191,7 +196,11 @@ fn row_start_need(doc: &wordcraft_doc::Document, t: &wordcraft_doc::Table, tl: &
     hi + 0.01
 }
 
-fn row_keeps_next(row: &table::RowLayout) -> bool {
+fn row_keeps_next(doc: &wordcraft_doc::Document, t: &wordcraft_doc::Table, ri: usize, row: &table::RowLayout) -> bool {
+    // The paragraph of a cell merged into the one above isn't laid out, and still counts.
+    if let Some(r) = t.rows.get(ri).filter(|r| r.cells.first().is_some_and(|c| c.props.vmerge == wordcraft_doc::props::VMerge::Continue)) {
+        return model_keeps_next(doc, r);
+    }
     let Some(items) = row.cells.first().and_then(|cell| row.items.get(cell.items.clone())) else { return false };
     let Some((depth, story)) = items
         .iter()
@@ -493,7 +502,7 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
     let mut kept: Vec<(usize, f32)> = (0..tl.rows.len()).map(|i| (i, 0.0)).collect();
     for i in (0..tl.rows.len().saturating_sub(1)).rev() {
         let Some(row) = tl.rows.get(i) else { continue };
-        if i < header_rows.len() || !row_keeps_next(row) {
+        if i < header_rows.len() || !row_keeps_next(ctx.doc, t, i, row) {
             continue;
         }
         let Some((end, height)) = kept.get(i + 1).copied() else { continue };
@@ -502,7 +511,7 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
         }
     }
     // The last row keeps with what follows the table, as far as its rows lead there.
-    let tail = if inline && tl.rows.len() > header_rows.len() && tl.rows.last().is_some_and(row_keeps_next) {
+    let tail = if inline && tl.rows.len() > header_rows.len() && tl.rows.last().is_some_and(|r| row_keeps_next(ctx.doc, t, tl.rows.len() - 1, r)) {
         super::flow::room_below_table(ctx, block, width, pb)
     } else {
         0.0
@@ -525,17 +534,20 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
             return false;
         }
         kept.get(ri).is_some_and(|&(end, height)| {
-            if tail > 0.0 && end + 1 == t.rows.len() {
-                let whole = height + tl.rows.last().map_or(0.0, |r| r.height + r.edge) + tail;
-                if whole <= page_height + 0.01 {
-                    return whole > room + 0.01;
-                }
-            }
-            if end == ri {
+            let below = if tail > 0.0 && end + 1 == t.rows.len() { tl.rows.last().map_or(0.0, |r| r.height + r.edge) + tail } else { 0.0 };
+            if end == ri && below == 0.0 {
                 return false;
             }
+            // Rows that no page holds together still start on one of their own, as in Word, and
+            // break where it ends.
+            if height + below > page_height + 0.01 {
+                return inline && !fit_merge_content && room < page_height - 0.01;
+            }
+            if below > 0.0 {
+                return height + below > room + 0.01;
+            }
             let (Some(next), Some(laid)) = (t.rows.get(end), tl.rows.get(end)) else { return false };
-            height <= page_height + 0.01 && !row_can_start(doc, next, laid, room - height, page_height, fit_merge_content)
+            !row_can_start(doc, next, laid, room - height, page_height, fit_merge_content)
         })
     };
     let first_painted_row = |row: &table::RowLayout, headers: f32| {

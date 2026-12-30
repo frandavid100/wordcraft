@@ -2,7 +2,8 @@
 //! breaks Word saved in real documents.
 
 use super::*;
-use wordcraft_doc::props::{HeightRule, LineSpacing};
+use wordcraft_doc::para::Anchor;
+use wordcraft_doc::props::{HeightRule, LineSpacing, TableFloat, VMerge};
 use wordcraft_doc::{Document, Paragraph, Table, para_block};
 
 /// A paragraph of one line 20 points high.
@@ -16,10 +17,11 @@ fn line(text: &str, keep: bool) -> Paragraph {
 
 /// Rows `height` points high, each kept with the next one as `keeps` says.
 fn rows(height: f32, keeps: &[bool]) -> Table {
-    let mut t = Table::new(keeps.len(), 1, 300.0);
+    let mut t = Table::new(keeps.len(), 2, 300.0);
     for (i, (row, keep)) in t.rows.iter_mut().zip(keeps).enumerate() {
         (row.props.height, row.props.height_rule) = (Some(height), HeightRule::Exact);
         row.cells[0].blocks = vec![para_block(line(&format!("row {i}"), *keep))];
+        row.cells[1].blocks = vec![para_block(line("beside", false))];
     }
     t
 }
@@ -32,7 +34,7 @@ fn pages(above: usize, blocks: Vec<Arc<Block>>) -> Vec<usize> {
     let l = lay(&d);
     let at = |i: usize| match &*d.body[i] {
         Block::Table(t) => (0..t.rows.len())
-            .map(|r| l.caret(&Pos { story: StoryRef::Body, path: Path(vec![i as u32, r as u32, 0, 0]), off: 0 }).unwrap().page)
+            .map(|r| l.caret(&Pos { story: StoryRef::Body, path: Path(vec![i as u32, r as u32, 1, 0]), off: 0 }).unwrap().page)
             .collect(),
         _ => vec![l.caret(&Pos::body(i, 0)).unwrap().page],
     };
@@ -66,4 +68,24 @@ fn the_last_row_keeps_with_the_paragraph_after_the_table() {
     let blocks = |keep| vec![table(rows(20.0, &[false, keep])), para_block(line("Below", false))];
     assert_eq!(pages(FULL - 2, blocks(true)), [0, 1, 1]);
     assert_eq!(pages(FULL - 2, blocks(false)), [0, 0, 1]);
+}
+
+#[test]
+fn kept_rows_too_tall_for_a_page_start_on_one_of_their_own() {
+    let blocks = |floating: bool| {
+        let mut t = rows(160.0, &[true, true, true, true, true, false]);
+        t.props.float = floating.then(|| TableFloat { h_rel: Anchor::Margin, v_rel: Anchor::Paragraph, ..Default::default() });
+        vec![table(t), para_block(line("After", false))]
+    };
+    assert_eq!(pages(FULL / 2, blocks(false)), [1, 1, 1, 1, 2, 2, 2]);
+    assert_eq!(pages(FULL / 2, blocks(true))[0], 0, "a floating table runs on from where it is");
+}
+
+#[test]
+fn a_row_whose_first_cell_continues_a_merge_keeps_with_the_next_too() {
+    let mut t = rows(20.0, &[true, true, false]);
+    for (row, vmerge) in t.rows.iter_mut().zip([VMerge::Restart, VMerge::Continue]) {
+        row.cells[0].props.vmerge = vmerge;
+    }
+    assert_eq!(pages(FULL - 2, vec![table(t)])[0], 1, "the three rows go together");
 }
