@@ -949,6 +949,10 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
     if gone {
         collapse(&mut pl);
     }
+    // Laid-out paragraphs are kept for the whole document, one cluster a letter: don't keep
+    // the room these grew into as well.
+    pl.clusters.shrink_to_fit();
+    pl.glyphs.shrink_to_fit();
     pl
 }
 

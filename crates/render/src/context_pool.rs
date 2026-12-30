@@ -96,8 +96,19 @@ impl ContextPool {
     /// A context reset to `w`×`h`: the kept multi-threaded primary context, a kept single-threaded
     /// spare when renders overlap, or a newly built context when none is idle.
     pub(crate) fn take(&self, w: u16, h: u16) -> PooledContext<'_> {
+        self.take_with(w, h, crate::default_threads())
+    }
+
+    /// [`take`](Self::take) for a page or a part of one. A small part, such as a changed line, is
+    /// drawn by one thread sooner than it takes to wake the others.
+    pub(crate) fn take_for_part(&self, w: u16, h: u16) -> PooledContext<'_> {
+        const FEW_PIXELS: u32 = 200_000;
+        let few = u32::from(w) * u32::from(h) <= FEW_PIXELS;
+        self.take_with(w, h, if few { 0 } else { crate::default_threads() })
+    }
+
+    fn take_with(&self, w: u16, h: u16, multi_threads: u16) -> PooledContext<'_> {
         let pixels = u64::from(w) * u64::from(h);
-        let multi_threads = crate::default_threads();
         enum Checkout {
             PrimaryExisting(RenderContext),
             PrimaryNew,

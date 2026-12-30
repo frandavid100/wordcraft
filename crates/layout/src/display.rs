@@ -33,7 +33,7 @@ pub(crate) use page::rule_width;
 pub use page::{CHANGE_BAR, Ground, ItemDisplay, MOVE_COLOR, ground, object_display, page_display, page_layers, revision_color};
 pub use paint::{PATTERN_CELL, Paint, Stroke, paint_for};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Draw {
     Glyphs {
         face: FaceRef,
@@ -140,7 +140,7 @@ pub enum Draw {
 
 /// The font a [`Draw::Mark`] is drawn in: a face, with the synthetic bold and italic its run
 /// asks for where the family has no such face.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MarkFont {
     pub face: FaceRef,
     pub synth_bold: bool,

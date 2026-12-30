@@ -18,11 +18,13 @@ use wordcraft_layout::display::{DisplayOptions, Draw, Stroke, page_layers};
 
 mod media;
 
+pub use changes::{PageChange, PageDraws, pixel_rows, render_rows};
 #[cfg(test)]
 use media::{CACHE_BYTES, MediaCache, OVERSIZED_GLYPHS_NOTED, cacheable, decode_pixmap_within, note_oversized_glyphs, shrink};
 pub use media::{decode_pixmap, decode_pixmap_fx, image_size, metafile_size};
 use media::{draw_page_picture, draw_vector, lock, pixmap_for, placed_for, premul_pixmap, vector_for, vectors};
 
+mod changes;
 mod color_glyph;
 pub mod icon_lib;
 
@@ -337,9 +339,14 @@ impl Default for RenderOptions {
 /// Render a whole page at `scale` pixels per point.
 pub fn render_page(doc: &Document, page: &Page, scale: f32, opts: &RenderOptions) -> Rendered {
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
-    let w = ((page.w * scale).ceil() as u32).clamp(1, MAX_SIDE);
-    let h = ((page.h.min(1e6) * scale).ceil() as u32).clamp(1, MAX_SIDE);
+    let (w, h) = page_pixels(page, scale);
     render_region(doc, page, w, h, Affine::scale(scale as f64), opts)
+}
+
+/// The size in pixels of a whole page at `scale` pixels per point.
+fn page_pixels(page: &Page, scale: f32) -> (u32, u32) {
+    let side = |points: f32| ((points * scale).ceil() as u32).clamp(1, MAX_SIDE);
+    (side(page.w), side(page.h.min(1e6)))
 }
 
 /// Render a page into a `w`×`h` raster with `view` (page points → pixels).
@@ -353,15 +360,20 @@ fn render_region_capped(doc: &Document, page: &Page, w: u32, h: u32, view: Affin
     let (cw, ch) = wordcraft_geom::fit_pixels(w, h, max_pixels);
     // Over the cap the whole picture is drawn smaller, not cropped.
     let view = if (cw, ch) == (w, h) { view } else { Affine::scale_non_uniform(cw as f64 / w as f64, ch as f64 / h as f64) * view };
-    let (w16, h16) = (cw as u16, ch as u16);
+    render_layers(doc, page, &page_layers(doc, page, &opts.display), (cw, ch), view, opts)
+}
+
+/// Render what a page draws ([`page_layers`]) into a raster of `size`, already within the caps.
+fn render_layers(doc: &Document, page: &Page, layers: &[(f32, Vec<Draw>)], size: (u32, u32), view: Affine, opts: &RenderOptions) -> Rendered {
+    let (w16, h16) = (size.0 as u16, size.1 as u16);
     let drew_text = std::cell::Cell::new(false);
-    let mut pixels = raster_page(doc, page, (w16, h16), view, opts, Pass { shift: 0.0, drew_text: &drew_text });
+    let mut pixels = raster_page(doc, page, layers, (w16, h16), view, opts, Pass { shift: 0.0, drew_text: &drew_text });
     // Subpixel text: the page twice more, its text a third of a pixel to each side, for the
     // channels whose stripes sit there. A page without text is the same all three times.
     if let Some(order) = opts.lcd
         && drew_text.get()
     {
-        let side = |shift: f64| raster_page(doc, page, (w16, h16), view, opts, Pass { shift, drew_text: &drew_text });
+        let side = |shift: f64| raster_page(doc, page, layers, (w16, h16), view, opts, Pass { shift, drew_text: &drew_text });
         let (text_right, text_left) = (side(LCD_SHIFT), side(-LCD_SHIFT));
         let (red, blue) = match order {
             LcdOrder::Rgb => (&text_right, &text_left),
@@ -398,9 +410,17 @@ fn take_lcd_channels(pixels: &mut [u8], red: &[u8], blue: &[u8]) {
 }
 
 /// Rasterise a page into `size` pixels (premultiplied RGBA8) with `view` (page points → pixels).
-fn raster_page(doc: &Document, page: &Page, size: (u16, u16), view: Affine, opts: &RenderOptions, pass: Pass) -> Vec<u8> {
+fn raster_page(
+    doc: &Document,
+    page: &Page,
+    layers: &[(f32, Vec<Draw>)],
+    size: (u16, u16),
+    view: Affine,
+    opts: &RenderOptions,
+    pass: Pass,
+) -> Vec<u8> {
     let (w16, h16) = size;
-    let mut ctx = context_pool::CONTEXTS.take(w16, h16);
+    let mut ctx = context_pool::CONTEXTS.take_for_part(w16, h16);
     ctx.set_transform(Affine::IDENTITY);
     ctx.set_paint(color(opts.paper_of(doc), 1.0));
     ctx.fill_rect(&kurbo::Rect::new(0.0, 0.0, w16 as f64, h16 as f64));
@@ -411,15 +431,14 @@ fn raster_page(doc: &Document, page: &Page, size: (u16, u16), view: Affine, opts
     if let Some(wm) = &doc.settings.watermark {
         draw_watermark(&mut ctx, view, page, wm, opts);
     }
-    let layers = page_layers(doc, page, &opts.display);
-    let _decoded = media::prefetch(doc, &layers, view, &visible);
+    let _decoded = media::prefetch(doc, layers, view, &visible);
     // A dimmed layer is drawn whole, then faded once, so its overlaps don't darken.
     for (alpha, items) in layers {
-        let faded = alpha < 1.0 && !items.is_empty();
+        let faded = *alpha < 1.0 && !items.is_empty();
         if faded {
-            ctx.push_opacity_layer(alpha);
+            ctx.push_opacity_layer(*alpha);
         }
-        for it in &items {
+        for it in items {
             draw(&mut ctx, doc, it, view, &visible, opts, pass);
         }
         if faded {
