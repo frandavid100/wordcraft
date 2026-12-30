@@ -113,6 +113,10 @@ fn text_makes_room_for_a_table_raised_over_it() {
     assert!(para(&l, 2).1 >= bottom - 1.0, "the text it was raised over goes below it: {table:?}");
     // It stays where it was raised to: moving with its paragraph would leave a gap above it.
     assert!(table[0].1.y < third + 20.0, "{table:?}, the text was at {third}");
+    // Raised by less than a line, past the paragraph's spacing, it isn't drawn over the text either.
+    let l = lay(build(-10.0));
+    let bottom = rows(&l, 3).last().expect("the table is there").1.bottom();
+    assert!(para(&l, 2).1 >= bottom - 1.0, "{:?}, table to {bottom}", para(&l, 2));
 }
 
 #[test]

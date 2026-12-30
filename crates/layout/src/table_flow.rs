@@ -929,7 +929,7 @@ fn place_floating_table(
         let r = if f.overlap && f.v_rel == Anchor::Paragraph { below_tables_before(r, dt, &pb.float_table_boxes) } else { r };
         // Known from the page's start, a raised table stays where the text before it made room:
         // moving with its paragraph, which that room pushed down, it would leave the gap empty.
-        let raised = f.v_rel == Anchor::Paragraph && f.v_align.is_none() && f.y <= -12.0;
+        let raised = f.v_rel == Anchor::Paragraph && f.v_align.is_none() && f.y < 0.0;
         let seed = raised.then(|| seeded_table(pb, block)).flatten().and_then(|k| pb.excl.get(k)).map(|(area, ..)| area.y + dt);
         let r = seed.map_or(r, |y| Rect { y, ..r });
         // Raised past the paper's edge it would not be seen at all.
@@ -971,10 +971,10 @@ fn place_floating_table(
                 continue;
             }
         }
-        // The text before a table placed on the page or margin keeps clear of it. One raised at
-        // least a line above its paragraph is there on purpose too, but moves only paragraphs:
-        // pushing a table down can take the anchor, and the raised table with it, to another page.
-        // Less than a line only brushes the line before, which keeps its place.
+        // The text before a table placed on the page or margin keeps clear of it. One raised above
+        // its paragraph, however little, pushes the paragraphs it meets below it too, as in Word, but
+        // not a table: pushing one down can take the anchor, and the raised table with it, to
+        // another page.
         let rewrap = pb.page().is_some_and(|page| match f.v_rel {
             Anchor::Page | Anchor::Margin => page.items.iter().any(|item| placed_intersects(item, &area)),
             _ => {
