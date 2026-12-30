@@ -218,3 +218,24 @@ fn exact_table_contact_uses_the_spacing_when_a_word_skips_a_strip() {
         assert_eq!(exact_line(&d), (72.0, 146.0), "mode={mode}");
     }
 }
+
+/// Empty paragraphs before a table placed on the page keep clear of it like text: left beside
+/// it, they put what follows them, here a text box, over the table's rows.
+#[test]
+fn empty_paragraphs_before_a_page_table_go_below_it() {
+    let mut d = document(15);
+    for b in &mut d.body {
+        let Block::Para(p) = Arc::make_mut(b) else { panic!() };
+        p.text = Default::default();
+        p.runs.clear();
+    }
+    add_table(&mut d, 72.0 + 2.5 * LINE, 468.0);
+    // The table comes after the paragraphs it covers.
+    let table = d.body.remove(0);
+    d.body.insert(5, table);
+    let (top, bottom) = (72.0 + 2.5 * LINE, 72.0 + 2.5 * LINE + 50.0);
+    let lines = line_positions(&d);
+    assert_eq!(lines.len(), 6);
+    assert!(lines.iter().all(|(_, y, h)| y + h <= top + 0.5 || *y >= bottom - 0.5), "a line beside the table: {lines:?}");
+    assert!(lines[2].1 >= bottom - 0.5, "{lines:?}");
+}

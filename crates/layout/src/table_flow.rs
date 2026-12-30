@@ -1131,7 +1131,7 @@ fn place_floating_table(
         // not a table: pushing one down can take the anchor, and the raised table with it, to
         // another page.
         let rewrap = pb.page().is_some_and(|page| match f.v_rel {
-            Anchor::Page | Anchor::Margin => page.items.iter().any(|item| placed_intersects(item, &area)),
+            Anchor::Page | Anchor::Margin => page.items.iter().any(|item| placed_intersects(item, &area) || empty_line_in(item, &area)),
             _ => {
                 raised
                     && page.items.iter().any(|item| matches!(item, Placed::Lines { path, .. } if path.0.len() == 1) && placed_intersects(item, &area))
@@ -1167,6 +1167,15 @@ fn below_tables_before(mut r: Rect, dist_top: f32, boxes: &[Rect]) -> Rect {
         r.y = below + dist_top;
     }
     r
+}
+
+/// Whether `item` is an empty body paragraph whose line starts inside `rect`: Word moves its
+/// mark clear of a floating table as it does text.
+fn empty_line_in(item: &Placed, rect: &Rect) -> bool {
+    let Placed::Lines { path, para, l0, l1, x, y, .. } = item else { return false };
+    path.0.len() == 1
+        && para.clusters.is_empty()
+        && para.lines.get(*l0..*l1).is_some_and(|lines| lines.iter().any(|l| Rect::new(x + l.left, y + l.top, 1.0, l.height).intersects(rect)))
 }
 
 pub(crate) fn placed_intersects(item: &Placed, rect: &Rect) -> bool {
