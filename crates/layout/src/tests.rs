@@ -4744,6 +4744,32 @@ fn a_clearing_line_break_starts_the_next_line_below_the_float() {
     }
 }
 
+/// A note's mark stays with the word or the full stop before it, and with the text after it, so it
+/// never goes to the next line alone.
+#[test]
+fn a_note_mark_stays_on_the_line_of_its_word() {
+    for (before, after) in [("the end.", " More"), ("the word", " more"), ("is it?", ""), ("the word", ", and")] {
+        let mut d = Document::new();
+        d.body[0] = wordcraft_doc::para_block(Paragraph::with_text(&format!("{before}{after}"), Default::default()));
+        let note = InlineObject::NoteRef { kind: wordcraft_doc::para::NoteKind::Footnote, id: 1, custom: String::new() };
+        d.insert_object(&Pos::body(0, before.len()), note, &Default::default()).unwrap();
+        // Narrower and narrower, the line breaks everywhere it can.
+        for width in (45..120).map(|w| w as f32) {
+            d.last_section.margin_right = d.last_section.page_w - d.last_section.margin_left - width;
+            let l = lay(&d);
+            for li in l
+                .pages
+                .iter()
+                .flat_map(|p| &p.items)
+                .filter_map(|it| if let Placed::Lines { para, .. } = it { Some(&para.lines) } else { None })
+                .flatten()
+            {
+                assert_ne!(li.start, before.len(), "{before:?} at {width}");
+            }
+        }
+    }
+}
+
 /// Word sets text of MS Gothic and the like 1.3 em apart: a check box, drawn in that font, makes its
 /// line taller than the text beside it, and a font that isn't one of them doesn't.
 #[test]

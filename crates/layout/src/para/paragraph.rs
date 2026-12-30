@@ -566,6 +566,20 @@ impl<'a> BreakText<'a> {
     }
 }
 
+/// Stands for a note's mark in the text line breaks come from: a private-use character, which breaks
+/// like a letter and is as long as the U+FFFC it replaces.
+const NOTE_MARK: char = '\u{F8FE}';
+
+/// `text` with [`NOTE_MARK`] for the note references at offsets `at`. As the object they are, a line
+/// could break on both sides of them, and a mark after a full stop went to a line of its own.
+fn with_note_marks(text: &str, at: impl Iterator<Item = usize>) -> std::borrow::Cow<'_, str> {
+    let at: std::collections::HashSet<usize> = at.collect();
+    if at.is_empty() {
+        return text.into();
+    }
+    text.char_indices().map(|(i, c)| if c == OBJ && at.contains(&i) { NOTE_MARK } else { c }).collect::<String>().into()
+}
+
 /// Mark the clusters a line may break after.
 fn mark_break_opportunities(clusters: &mut [Cluster], bt: &BreakText, rp: &ResolvedPara, source: &str, styles: &[StyleRun]) {
     // The slashes in a complex-script run (`w:cs`, or `w:rtl`), by their offset in the paragraph:
@@ -576,7 +590,11 @@ fn mark_break_opportunities(clusters: &mut [Cluster], bt: &BreakText, rp: &Resol
         .map(|c| c.start)
         .collect();
     let cs_slash = |i: usize| !cs_slashes.is_empty() && bt.to_para(i + 1).is_some_and(|end| cs_slashes.contains(&(end - 1)));
-    let opps: std::collections::HashSet<usize> = break_positions(&bt.text, rp, &cs_slash).into_iter().filter_map(|i| bt.to_para(i)).collect();
+    // A note's mark never starts a line: Word keeps it with the word or punctuation before it.
+    let before_mark =
+        |i: usize| bt.text.split_at_checked(i).is_some_and(|(before, after)| after.starts_with(NOTE_MARK) && !before.ends_with(char::is_whitespace));
+    let opps: std::collections::HashSet<usize> =
+        break_positions(&bt.text, rp, &cs_slash).into_iter().filter(|i| !before_mark(*i)).filter_map(|i| bt.to_para(i)).collect();
     for c in clusters.iter_mut() {
         c.break_after = opps.contains(&c.end) || matches!(c.kind, ClKind::Object(_) | ClKind::Tab);
     }
@@ -811,7 +829,8 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
     };
     let mut skip = sh.left.clone();
     skip.extend(sh.bare.iter().cloned());
-    let bt = BreakText::new(&p.text, skip);
+    let source = with_note_marks(&p.text, sh.notes.iter().filter_map(|(k, _)| sh.b.clusters.get(*k)).map(|c| c.start));
+    let bt = BreakText::new(&source, skip);
     mark_break_opportunities(&mut sh.b.clusters, &bt, &rp, &p.text, &sh.b.styles);
     let label = list_label(&cx, &mut sh.b, mark_style);
     let joined_cluster_starts = joined_cluster_starts(p, &sh.b.clusters);
