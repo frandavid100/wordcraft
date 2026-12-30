@@ -1505,6 +1505,7 @@ fn add_items(pb: &mut PageBuilder, behind: Vec<Placed>, items: Vec<Placed>, rais
 }
 
 fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block: usize, body_top: f32) {
+    pb.raised_over_text = false;
     let mut f = Flow::new(ctx, pb, p, (block, body_top));
     let spot = |pb: &PageBuilder| (pb.pages.len(), pb.col);
     let placed_at = spot(pb);
@@ -1532,6 +1533,11 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
         let y0 = pb.y;
         f.reanchor(ctx, pb, (y0, applied_before), &[]);
         f.anchor_y = y0 - applied_before;
+    }
+    // An object that only fits on the paper over the text before its paragraph goes to the next
+    // page, and the paragraph with it.
+    if std::mem::take(&mut pb.raised_over_text) && f.l0 == 0 && !f.fresh_start(pb) && !pb.web {
+        f.move_on(ctx, pb);
     }
     while f.l0 < f.n() {
         // A paragraph moved on from the shared line (`unjoin`) is laid out again with borders of its own.

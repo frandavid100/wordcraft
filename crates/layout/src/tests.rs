@@ -11023,6 +11023,8 @@ fn a_wrapped_picture_that_does_not_fit_goes_with_its_line_to_the_next_page() {
     };
     // As wide as the text: no room is left for the line beside it.
     assert_eq!(place(Wrap::Square, 468.0), (1, 1, true));
+    // Beside it there is, but the picture would lie over the lines before.
+    assert_eq!(place(Wrap::Square, 100.0), (1, 1, true));
     // Behind the text it takes no room and stays where it was placed.
     assert_eq!(place(Wrap::BehindText, 468.0), (0, 0, false));
 }

@@ -264,6 +264,7 @@ fn new_page_builder<'p>(
         max_y: 0.0,
         content_bottom: 0.0,
         balance: None,
+        raised_over_text: false,
         relaxed: false,
         col_break_page: None,
         sect_beneath: false,

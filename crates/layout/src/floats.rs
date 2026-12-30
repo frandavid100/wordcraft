@@ -645,7 +645,10 @@ fn anchor_floats_but(
             let (w, h) = drawn_size(ctx, Some(&frame), o, w, h, float);
             // Positions relative to the paragraph start above its space before (Word for Windows).
             let mut r = float_rect(Some(frame), (col_x, width), y0 - before, w, h, float);
-            r.y -= below_paper(ctx, pb.sect, r, float);
+            let raised = below_paper(ctx, pb.sect, r, float);
+            r.y -= raised;
+            let over_text = |it: &Placed| matches!(it, Placed::Lines { story: StoryRef::Body, .. }) && crate::table_flow::placed_intersects(it, &r);
+            pb.raised_over_text |= raised > 0.0 && pb.pages.last().is_some_and(|page| page.items.iter().any(over_text));
             let outline = ctx.wrap_outline(o, (r.w, r.h));
             let outline = outline.as_deref().map(Vec::as_slice);
             let wrap = drawing_wrap(ctx.doc, float);
