@@ -905,7 +905,14 @@ fn text_stays_in_the_area_the_shape_gives_it() {
     crate::test_fonts();
     let at = |area| {
         let mut d = Document::from_text("Body");
-        let id = text_box(&mut d, 0, "Text in the box that is long enough to need more than one line of it", 200.0, 100.0, TextBody { area, ..Default::default() });
+        let id = text_box(
+            &mut d,
+            0,
+            "Text in the box that is long enough to need more than one line of it",
+            200.0,
+            100.0,
+            TextBody { area, ..Default::default() },
+        );
         let l = lay(&d);
         let (frame, found) = (frame_of(&l, id), lines(&l, id));
         let (x, y, _, _, last) = found[0];

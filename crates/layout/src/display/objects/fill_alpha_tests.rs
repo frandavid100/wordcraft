@@ -113,7 +113,9 @@ fn a_freeforms_paths_are_painted_as_each_says() {
     let got: Vec<_> = out
         .iter()
         .map(|d| match d {
-            Draw::Path { segs, fill, stroke, .. } => (segs.iter().filter(|s| matches!(s, PathSeg::Move(..))).count(), fill.is_some(), stroke.is_some()),
+            Draw::Path { segs, fill, stroke, .. } => {
+                (segs.iter().filter(|s| matches!(s, PathSeg::Move(..))).count(), fill.is_some(), stroke.is_some())
+            }
             d => panic!("{d:?}"),
         })
         .collect();

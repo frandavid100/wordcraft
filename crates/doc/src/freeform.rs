@@ -197,7 +197,8 @@ mod tests {
     fn hostile_geometry_is_sanitized() {
         let mut pts = vec![[f32::NAN, 1.0], [2.0, f32::INFINITY], [1.0, 2.0], [1e30, -1e30]];
         pts.extend(std::iter::repeat_n([3.0, 3.0], MAX_POINTS * 2));
-        let f = Freeform { w: f32::NAN, h: -4.0, paths: vec![FreePath { pts, ..FreePath::default() }], alpha: 7.0, ink: None, order: None }.sanitized();
+        let f =
+            Freeform { w: f32::NAN, h: -4.0, paths: vec![FreePath { pts, ..FreePath::default() }], alpha: 7.0, ink: None, order: None }.sanitized();
         assert_eq!((f.w, f.h, f.alpha), (0.0, 0.0, 1.0));
         let p = &f.paths[0].pts;
         assert_eq!(p.len(), MAX_POINTS);
