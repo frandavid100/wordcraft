@@ -276,7 +276,10 @@ fn chain_sizes(ctx: &Ctx, ids: &BTreeSet<u32>) -> std::collections::BTreeMap<u32
             for (si, (_, sect)) in sections.iter().enumerate() {
                 first = set_of(sect).first.or(first);
                 // The first section starts on a new page whatever its start says.
-                let start = if si == 0 { SectionStart::NextPage } else { sect.start };
+                let start = match si.checked_sub(1) {
+                    None => SectionStart::NextPage,
+                    Some(before) => crate::headers::start_after(sections.get(before).map(|(_, s)| *s), sect),
+                };
                 let shares_page = matches!(start, SectionStart::Continuous | SectionStart::NextColumn);
                 if !sect.title_page || shares_page && !may_share_page {
                     continue;

@@ -6,7 +6,7 @@ use super::fields::{BOOKMARK_NOT_DEFINED, BookmarkPages};
 use super::floats::{EarlyFloats, WrapArea, early_covered, left_out_objects};
 use super::flow::{OutlinePass, place_outline_para, place_para};
 use super::headers::{
-    HfLinks, bookmark_names, bookmark_pages, headers_footers, headers_footers_refer_to_pages, marks_key, mirror_even_pages, section_side,
+    HfLinks, bookmark_names, bookmark_pages, headers_footers, headers_footers_refer_to_pages, marks_key, mirror_even_pages, section_side, start_after,
 };
 use super::notes::{MAX_NOTE_PAGES, NoteSeps, note_info, place_endnotes};
 use super::page::{PageBuilder, body_top_for, foot_top_for, item_bottom};
@@ -454,7 +454,7 @@ fn continue_page(pb: &mut PageBuilder, sect: &SectionProps, (block, noted): (usi
 /// next section starts on the same page (a continuous break), as in Word. That page is laid out
 /// again from the start of the block that reaches it, with shorter columns.
 fn prepare_section_end(pb: &mut PageBuilder, sections: &[(usize, &SectionProps)], (si, web): (usize, bool)) -> bool {
-    let next = sections.get(si + 1).map(|(_, s)| s.start);
+    let next = sections.get(si + 1).map(|(_, s)| start_after(sections.get(si).map(|(_, p)| *p), s));
     // An ODF section may ask for balanced columns at the end of the document too, or for none.
     let follows = match pb.sect.balance_columns {
         None => next == Some(SectionStart::Continuous),
@@ -692,7 +692,11 @@ pub(crate) fn layout_pass(
             _ if mode.reflow => sect_ref,
             _ => sect,
         };
-        let start = if si == 0 { SectionStart::NextPage } else { sect.start };
+        let start = match si.checked_sub(1) {
+            None => SectionStart::NextPage,
+            Some(before) if !mode.reflow => start_after(sections.get(before).map(|(_, s)| *s), sections.get(si).map_or(sect, |(_, s)| *s)),
+            Some(_) => sect.start,
+        };
         if !mode.web && !pb.pages.is_empty() && (start != SectionStart::Continuous || turn != prev_turn) {
             // The page the section before ends on is finished with its own margins and footnote
             // separators, before this section's replace them: the footnotes pending on it

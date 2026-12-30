@@ -36,6 +36,14 @@ pub(crate) fn section_side(start: SectionStart, restart: Option<u32>, last: u32,
     }
 }
 
+/// Where the section starts after `prev`: one that starts on the same page can't when its paper is
+/// of another size or lies the other way, so it takes a new page, as in Word.
+pub(crate) fn start_after(prev: Option<&SectionProps>, sect: &SectionProps) -> SectionStart {
+    let same_page = matches!(sect.start, SectionStart::Continuous | SectionStart::NextColumn);
+    let other_paper = prev.is_some_and(|p| (p.page_w - sect.page_w).abs() > 1.0 || (p.page_h - sect.page_h).abs() > 1.0);
+    if same_page && other_paper { SectionStart::NextPage } else { sect.start }
+}
+
 /// Whether `page` (after `prev`) is its section's first page, the one a different first page's
 /// header and footer go on: the page where the section begins. A page's section is the one at its
 /// top, so a section that starts continuously part-way down `prev` has no first page of its own:

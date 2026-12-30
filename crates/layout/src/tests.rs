@@ -10795,6 +10795,29 @@ fn body_starts_right_below_a_tall_header() {
     assert!((body - header_bottom - 14.0).abs() < 0.01, "body at {body}, header ends at {header_bottom}");
 }
 
+/// A section can't share a page with one whose paper lies the other way: marked as continuous, it
+/// starts a page all the same, as in Word, so a table as wide as that paper isn't cut.
+#[test]
+fn a_continuous_section_on_other_paper_starts_a_page() {
+    crate::test_fonts();
+    use wordcraft_doc::section::SectionStart;
+    let lay_with = |turned: bool| {
+        let mut d = Document::from_text("Upright\nSideways");
+        let first = d.last_section.clone();
+        d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().section = Some(Box::new(first));
+        d.last_section.start = SectionStart::Continuous;
+        if turned {
+            let s = &mut d.last_section;
+            std::mem::swap(&mut s.page_w, &mut s.page_h);
+        }
+        let l = lay(&d);
+        let page = l.caret(&Pos::body(1, 0)).unwrap().page;
+        (l.pages.len(), page, l.pages[page].w > l.pages[page].h)
+    };
+    assert_eq!(lay_with(false), (1, 0, false));
+    assert_eq!(lay_with(true), (2, 1, true));
+}
+
 /// The border of one cell gives room to the whole row, as in Word: a label beside a boxed field is
 /// as far down as the field's text, and the row as much taller.
 #[test]
