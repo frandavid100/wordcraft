@@ -20360,6 +20360,24 @@ fn space_after_stays_clear_of_the_footnote_separator() {
     assert!(moved > 0, "the sweep crosses the page bottom");
 }
 
+/// Before Word 2013 mode a paragraph ending above the notes only needs room for its text, by the
+/// breaks Word saved in 384 documents with footnotes: 46 more of them fall in place.
+#[test]
+fn space_after_may_run_into_the_footnote_separator_in_older_modes() {
+    crate::test_fonts();
+    let mut tight = 0;
+    for before in 0..=300 {
+        let (mut d, t, id) = space_after_doc(before as f32, true);
+        d.settings.compat_mode = Some(14);
+        let l = lay(&d);
+        let bottom = para_pieces(&l, t).0.last().unwrap().3;
+        let room = note_pieces(&l, id.unwrap())[0].3 - NOTE_SEP - bottom;
+        assert!(room >= -0.01, "before {before}: the text itself stays clear, {room}");
+        tight += usize::from(room < 5.0);
+    }
+    assert!(tight > 0, "some step leaves less than the space after");
+}
+
 #[test]
 fn space_after_may_overflow_the_bottom_margin_without_notes() {
     crate::test_fonts();

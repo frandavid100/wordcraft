@@ -880,8 +880,8 @@ impl<'a> Flow<'a> {
             // On a page with footnotes the paragraph's last line keeps its space after clear of
             // the separator (Word): if the space doesn't fit, the line goes to the next page (and,
             // with widow control, one more with it). Without notes the space after may run past
-            // the bottom margin as usual.
-            let tail = if !free && fit.l1 + 1 == n {
+            // the bottom margin as usual, and so it may with them before Word 2013 mode.
+            let tail = if !free && fit.l1 + 1 == n && ctx.doc.settings.effective_compat_mode() >= 15 {
                 *after_on_page.get_or_insert_with(|| space_after_kept(ctx, self.block, &pl.rp, self.label.is_some()))
             } else {
                 0.0
