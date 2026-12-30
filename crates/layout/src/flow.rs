@@ -51,7 +51,7 @@ pub(crate) fn place_para(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, blo
         pb.joint = pb.page().and_then(|page| {
             page.items.iter().rev().find_map(|it| match it {
                 Placed::Lines { story: StoryRef::Body, path: at, para, l0, l1, x, y, turn: TextDirection::Horizontal, .. } if *at == path => {
-                    let room = if *l1 >= para.lines.len() { Rooms::of(ctx, block, para).bottom } else { 0.0 };
+                    let room = if *l1 >= para.lines.len() { Rooms::of(neighbours(ctx, block), para).bottom } else { 0.0 };
                     Joint::after(para, (*l0, *l1), block, (*x, *y), room)
                 }
                 _ => None,
@@ -495,10 +495,14 @@ struct Rooms {
     bottom: f32,
 }
 
+/// Whether body paragraph `block` is of one border group with the one above, and with the one below.
+fn neighbours(ctx: &Ctx, block: usize) -> (bool, bool) {
+    let with = |other| joined(ctx.doc, &ctx.doc.body, block, other, None);
+    (with(block.checked_sub(1)), with(Some(block + 1)))
+}
+
 impl Rooms {
-    fn of(ctx: &Ctx, block: usize, pl: &ParaLayout) -> Self {
-        let above = joined(ctx.doc, &ctx.doc.body, block, block.checked_sub(1), None);
-        let below = joined(ctx.doc, &ctx.doc.body, block, Some(block + 1), None);
+    fn of((above, below): (bool, bool), pl: &ParaLayout) -> Self {
         let own = Edges::own(pl, 0, pl.lines.len()).sharing(pl);
         Rooms { above, below, top: if above { 0.0 } else { own.top }, bottom: if below { 0.0 } else { own.bottom } }
     }
@@ -1522,7 +1526,9 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
     let top_moved = (pb.top - section_top).abs() > 0.01;
     f.fresh_at = f.fresh(pb).then(|| spot(pb));
     pb.y += before;
-    let mut rooms = Rooms::of(ctx, block, &f.pl);
+    // The group depends on the document alone; the rooms also on how `p` is laid out.
+    let group = neighbours(ctx, block);
+    let mut rooms = Rooms::of(group, &f.pl);
     let applied_before = f.keep_together(ctx, pb, rooms, before);
     // A different top only matters when there is something to wrap around, or when the
     // section's top moved (the first paragraph of a continuous section rising by the space
@@ -1541,9 +1547,9 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
     }
     while f.l0 < f.n() {
         // A paragraph moved on from the shared line (`unjoin`) is laid out again with borders of its own.
-        rooms = Rooms::of(ctx, block, &f.pl);
+        rooms = Rooms::of(group, &f.pl);
         f.keep_again(ctx, pb, rooms);
-        rooms = Rooms::of(ctx, block, &f.pl);
+        rooms = Rooms::of(group, &f.pl);
         f.relay_width(ctx, pb);
         // A wider continuation can bring another deferred anchor into this piece. Place
         // newly due floats before painting and rebreak around them, including any further
