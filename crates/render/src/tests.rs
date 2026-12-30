@@ -3,6 +3,7 @@ use crate::media::fit_cache;
 use wordcraft_layout::display::page_display;
 use wordcraft_layout::{LayoutCache, LayoutOptions, layout};
 
+mod changes;
 mod color_glyphs;
 
 /// The first and last pixel rows with ink in a black-on-white [`render_text_line`] raster.
