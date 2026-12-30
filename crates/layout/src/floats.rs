@@ -969,6 +969,17 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
                 let r = display::inline_rect(Some(obj), cx, y + (line.baseline - fl.top), c.adv, (c.obj_h, c.obj_d), pl.rule_room(line, k), modern);
                 (r, at.para_y)
             };
+            // One placed from its line or its character takes that place now that the line is laid
+            // out: a drawing in line with text in older files is one, over the room its line keeps.
+            let (rect, origin) = if floating && pinned.is_none() && matches!(float.wrap, Wrap::BehindText | Wrap::InFrontOfText) {
+                let left = (float.h_rel == Anchor::Character && float.h_align.is_none()).then(|| x + line.cl_left(k).unwrap_or(0.0));
+                let top = (float.v_rel == Anchor::Line && float.v_align.is_none()).then_some(y + (line.top - fl.top));
+                let fin = wordcraft_geom::finite;
+                let rect = Rect { x: left.map_or(rect.x, |l| l + fin(float.x)), y: top.map_or(rect.y, |t| t + fin(float.y)), ..rect };
+                (rect, Point::new(left.unwrap_or(at.col.0), top.unwrap_or(origin_y)))
+            } else {
+                (rect, Point::new(at.col.0, origin_y))
+            };
             let (mut behind, mut front) = (Vec::new(), Vec::new());
             let layer = if float.wrap == Wrap::BehindText { &mut behind } else { &mut front };
             // Floating ones are drawn here; inline ones with their line.
@@ -1014,7 +1025,7 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
                 off: c.start,
                 text_box: shown,
                 wrap: float.wrap,
-                origin: Point::new(at.col.0, origin_y),
+                origin,
                 group_boxes,
             });
             for (id, rect) in boxes {

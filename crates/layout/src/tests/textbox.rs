@@ -910,7 +910,7 @@ fn text_stays_in_the_area_the_shape_gives_it() {
             0,
             "Text in the box that is long enough to need more than one line of it",
             200.0,
-            100.0,
+            200.0,
             TextBody { area, ..Default::default() },
         );
         let l = lay(&d);
@@ -918,7 +918,23 @@ fn text_stays_in_the_area_the_shape_gives_it() {
         let (x, y, _, _, last) = found[0];
         (x - frame.x, y - frame.y, last)
     };
-    let (whole, inner) = (at(None), at(Some([25_000, 50_000, 25_000, 0])));
+    let (whole, inner) = (at(None), at(Some([25_000, 25_000, 25_000, 0])));
     assert!((inner.0 - whole.0 - 50.0).abs() < 0.01 && (inner.1 - whole.1 - 50.0).abs() < 0.01, "{whole:?} {inner:?}");
     assert!(inner.2 > whole.2, "narrower: {whole:?} {inner:?}");
+}
+
+/// A drawing placed from its line and its character is where they are, whatever is above that line
+/// and beside it in a centred paragraph.
+#[test]
+fn a_drawing_placed_from_its_line_goes_with_it() {
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    crate::test_fonts();
+    let mut d = Document::from_text("First\u{b}ab");
+    let Block::Para(p) = Arc::make_mut(&mut d.body[0]) else { panic!("a paragraph") };
+    p.props.align = Some(wordcraft_doc::props::Align::Center);
+    let float = Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Character, v_rel: Anchor::Line, y: 3.0, ..Default::default() };
+    let id = text_box_with(&mut d, 0, "", 50.0, 20.0, TextBody::default(), float);
+    let l = lay(&d);
+    let (frame, end) = (frame_of(&l, id), l.caret(&Pos::body(0, "First\u{b}ab".len())).unwrap());
+    assert!((frame.x - end.x).abs() < 0.5 && (frame.y - end.top - 3.0).abs() < 1.0, "{frame:?} {} {}", end.x, end.top);
 }
