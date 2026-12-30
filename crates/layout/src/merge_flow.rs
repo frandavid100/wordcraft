@@ -45,8 +45,15 @@ pub(crate) fn take(t: &wordcraft_doc::Table, row: &RowLayout, ri: usize, top: f3
             text.iter_mut().for_each(|it| it.translate(0.0, -dy));
             let n = text.len();
             let whole = CellPart { top: part.top, items: 0..n, content: 0..n, end: Some(end), align: None };
-            let part =
-                RowLayout { height: end + row.bottom, items: text, bottom: row.bottom, edge: 0.0, cells: vec![whole], merge: MergeEdges::default() };
+            let part = RowLayout {
+                height: end + row.bottom,
+                items: text,
+                bottom: row.bottom,
+                edge: 0.0,
+                close: 0.0,
+                cells: vec![whole],
+                merge: MergeEdges::default(),
+            };
             Some(MergeFlow { end: last, cell: t.cell_at_grid(last, t.grid_col(ri, ci))?, top, part })
         })();
         let content = start + (part.content.start - part.items.start);
@@ -60,7 +67,7 @@ pub(crate) fn take(t: &wordcraft_doc::Table, row: &RowLayout, ri: usize, top: f3
             cells.push(CellPart { items: start..items.len(), content: content..content + part.content.len(), ..part.clone() });
         }
     }
-    let row = RowLayout { height: row.height, items, bottom: row.bottom, edge: row.edge, cells, merge: row.merge.clone() };
+    let row = RowLayout { height: row.height, items, bottom: row.bottom, edge: row.edge, close: row.close, cells, merge: row.merge.clone() };
     (!flows.is_empty()).then_some((row, flows))
 }
 
@@ -102,7 +109,7 @@ pub(crate) fn hold(row: &RowLayout, flows: &[MergeFlow], ri: usize, y: f32, grow
     }
     let edges = |edge: &[Placed]| edge.iter().map(|it| taller(it, row.height, by)).collect();
     let merge = MergeEdges { top: edges(&row.merge.top), end: edges(&row.merge.end), ..row.merge.clone() };
-    Some(RowLayout { height: row.height + by, items, bottom: row.bottom, edge: row.edge, cells, merge })
+    Some(RowLayout { height: row.height + by, items, bottom: row.bottom, edge: row.edge, close: row.close, cells, merge })
 }
 
 /// A cell's shading, border or area in a row of height `h` made `by` taller.

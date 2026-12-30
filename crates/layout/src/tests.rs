@@ -8654,6 +8654,47 @@ fn row_split_counts_the_space_between_paragraphs_of_a_cell() {
     assert_eq!(kept(32.0, true), 2, "contextual spacing leaves no space between them");
 }
 
+/// The part of a row left on a page keeps room for the border that closes the table there, as a row
+/// that fits whole does.
+#[test]
+fn row_split_keeps_room_for_the_closing_border() {
+    use wordcraft_doc::props::LineSpacing;
+    crate::test_fonts();
+    // How many lines of a row with another below it stay, with `room` for them.
+    let kept = |room: f32, border: f32, between: f32| {
+        let exact = |h: f32| ParaProps {
+            line_spacing: Some(LineSpacing::Exactly(h)),
+            space_before: Some(0.0),
+            space_after: Some(0.0),
+            widow_control: Some(false),
+            ..Default::default()
+        };
+        let mut d = Document::from_text("Filler");
+        *para_props(&mut d, 0) = exact(d.last_section.text_height() - room);
+        let mut table = Table::new(2, 1, 400.0);
+        table.props.style = None;
+        table.props.cell_margins = Some([0.0; 4]);
+        let single = |width: f32| wordcraft_doc::props::Border { style: wordcraft_doc::props::BorderStyle::Single, width, color: None, space: 0.0 };
+        table.props.borders =
+            Some(wordcraft_doc::props::Borders { between: Some(single(between)), ..wordcraft_doc::props::Borders::all(single(border)) });
+        let mut p =
+            Paragraph::with_text(["One", "Two", "Three", "Four"].join(&wordcraft_doc::para::LINE_BREAK.to_string()).as_str(), Default::default());
+        p.props = exact(14.0);
+        table.rows[0].cells[0].blocks = vec![wordcraft_doc::para_block(p)];
+        d.body.push(std::sync::Arc::new(Block::Table(table)));
+        lay(&d).pages[0]
+            .items
+            .iter()
+            .filter_map(|i| if let Placed::Lines { path, l0, l1, .. } = i { (path.0.len() == 4).then_some(l1 - l0) } else { None })
+            .sum::<usize>()
+    };
+    // Two lines and one border, but not the other; then both.
+    assert_eq!(kept(28.0 + 4.0 + 2.0, 4.0, 4.0), 1);
+    assert_eq!(kept(28.0 + 8.0 + 1.0, 4.0, 4.0), 2);
+    // The one between the rows isn't what closes the table.
+    assert_eq!(kept(28.0 + 8.0 + 1.0, 4.0, 10.0), 2);
+}
+
 #[test]
 fn row_split_respects_widows() {
     crate::test_fonts();
@@ -8905,6 +8946,7 @@ fn split_row_rejects_a_hostile_cut() {
     let line = |y: f32| Placed::Lines { story, path: path.clone(), para: para.clone(), l0: 0, l1: 1, x: 0.0, y, turn: TextDirection::Horizontal };
     let row = |height: f32, bottom: f32| RowLayout {
         edge: 0.0,
+        close: 0.0,
         height,
         items: vec![line(0.0), line(150.0)],
         bottom,
@@ -16337,6 +16379,7 @@ fn a_split_row_moves_shading_below_the_cut_with_it() {
     // The row's own shading (from its top) and a nested cell's shading starting below the cut.
     let row = RowLayout {
         edge: 0.0,
+        close: 0.0,
         height: 200.0,
         items: vec![line_row(0.0), line_row(150.0), fill(0.0, 200.0), fill(150.0, 50.0)],
         bottom: 0.0,
@@ -21665,6 +21708,7 @@ fn split_cell_moves_image_frame() {
             height: 200.0,
             bottom: 4.0,
             edge: 0.0,
+            close: 0.0,
             items: vec![kept, image, frame],
             cells: vec![CellPart { top, items: 0..3, content: 0..1, end: Some(170.0), align: None }],
             merge: Default::default(),

@@ -219,19 +219,21 @@ fn move_object_once(s: &mut Session, pos: &Pos, page: usize, x: f32, y: f32, (w,
     // Then offsets from its paragraph, as laid out with the object there.
     s.touch();
     let origin = s.layout().object(&at, page).ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?.origin;
+    // Placed from its paragraph, one that text wraps around never runs off the foot of the paper
+    // (layout moves it up): dropped there, it keeps its height on the page.
+    let wrap = s.doc.para_at(&at).and_then(|p| p.object_at(at.off)).and_then(|o| o.frame()).map(|(_, _, f)| f.wrap);
+    let on_page = past_paper && !matches!(wrap, Some(Wrap::BehindText | Wrap::InFrontOfText));
     edit_float(s, &at, |f| {
         // On its paragraph now: a page it was anchored to is gone, not only hidden.
         f.page = 0;
         f.h_rel = Anchor::Column;
         f.x = (x - origin.x).clamp(-MAX_OFFSET, MAX_OFFSET);
-        // Placed from its paragraph, one that text wraps around never runs off the foot of the
-        // paper (layout moves it up): dropped there, it keeps its height on the page.
-        if !past_paper || matches!(f.wrap, Wrap::BehindText | Wrap::InFrontOfText) {
+        if !on_page {
             f.v_rel = Anchor::Paragraph;
             f.y = (y - origin.y).clamp(-MAX_OFFSET, MAX_OFFSET);
         }
     })?;
-    if past_paper {
+    if on_page {
         return Ok(at);
     }
     if let Some(offset) = shifted_float_offset(s, &at, page, y, origin.y) {

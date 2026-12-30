@@ -26,6 +26,9 @@ pub struct RowLayout {
     /// row's top band). Word wants it on the page too: the row fits only where its height and
     /// this border do.
     pub edge: f32,
+    /// The width of the table's bottom border, which Word draws below the part of a split row left
+    /// on a page: not the border between the rows. The last row has it in `bottom`.
+    pub close: f32,
     /// The row's cells: the items each one owns and where its content ends.
     pub cells: Vec<CellPart>,
     /// What a vertical merge running over a page break adds to this row.
@@ -1099,7 +1102,15 @@ impl TableLayout {
                 part.end = part.end.map(|e| e + delta);
                 part.align = (new_dy > 0.0).then_some(CellAlign { valign: al.valign, dy: new_dy, height: al.height });
             }
-            return Some(RowLayout { height: row.height, items, bottom: row.bottom, edge: row.edge, cells, merge: row.merge.clone() });
+            return Some(RowLayout {
+                height: row.height,
+                items,
+                bottom: row.bottom,
+                edge: row.edge,
+                close: row.close,
+                cells,
+                merge: row.merge.clone(),
+            });
         }
 
         // At least one turned restart cell needs re-layout at the shorter line length; rebuild
@@ -1165,7 +1176,7 @@ impl TableLayout {
             });
             cells.push(CellPart { top: part.top, items: first..items.len(), content, end, align });
         }
-        Some(RowLayout { height: row.height, items, bottom: row.bottom, edge: row.edge, cells, merge: row.merge.clone() })
+        Some(RowLayout { height: row.height, items, bottom: row.bottom, edge: row.edge, close: row.close, cells, merge: row.merge.clone() })
     }
 }
 
@@ -1188,6 +1199,7 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
     let mut heights: Vec<f32> = Vec::with_capacity(layout_count);
     let mut bottoms: Vec<f32> = Vec::with_capacity(layout_count);
     let mut edges: Vec<f32> = Vec::with_capacity(layout_count);
+    let mut closes: Vec<f32> = Vec::with_capacity(layout_count);
     let mut spaced: Vec<bool> = Vec::with_capacity(layout_count);
     for (ri, row) in t.rows.iter().take(layout_count).enumerate() {
         crate::work::steps(1);
@@ -1413,6 +1425,7 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
         };
         bottoms.push(row_below);
         edges.push(row_edge);
+        closes.push(if ri + 1 < nrows && sp.is_none() { band(tborders.bottom) } else { 0.0 });
         spaced.push(sp.is_some());
         heights.push(
             if (collapsed && !cells.is_empty()) || matches!((row.props.height, row.props.height_rule), (Some(h), HeightRule::Exact) if h > 0.0) {
@@ -1427,7 +1440,10 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
     grow_vertical_merges(t, &rows, &mut heights);
     let grown = heights.iter().zip(own).map(|(h, own)| h - own).collect();
     let frame = if rtl { Borders { left: tborders.right, right: tborders.left, ..tborders } } else { tborders };
-    finish_table_rows(ctx, TableRows { story, table: t, path, depth, cell_text, rows, heights, bottoms, edges, spaced, frame, x, total, grown })
+    finish_table_rows(
+        ctx,
+        TableRows { story, table: t, path, depth, cell_text, rows, heights, bottoms, edges, closes, spaced, frame, x, total, grown },
+    )
 }
 
 /// Where a cell's end mark stands: its path depth, its top and the areas of the cell's
@@ -1556,6 +1572,7 @@ struct TableRows<'a> {
     heights: Vec<f32>,
     bottoms: Vec<f32>,
     edges: Vec<f32>,
+    closes: Vec<f32>,
     /// The rows with space between their cells, and the table's borders that frame them.
     spaced: Vec<bool>,
     frame: Borders,
@@ -1620,7 +1637,7 @@ fn push_table_frame(items: &mut Vec<Placed>, frame: &Borders, (w, h): (f32, f32)
 /// rectangles, clipped where the row's exact height or a fixed table's column is too small for
 /// the cell's text.
 fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
-    let TableRows { story, table: t, path, depth, cell_text, rows, heights, bottoms, edges, spaced, frame, x, total, grown } = input;
+    let TableRows { story, table: t, path, depth, cell_text, rows, heights, bottoms, edges, closes, spaced, frame, x, total, grown } = input;
     // Only top-level body tables paginate across pages and re-align crossing vertical merges.
     let record_merges = story == StoryRef::Body && depth == 1;
     // Grid columns holding a vertical-merge continuation, per row.
@@ -1834,6 +1851,7 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
             items,
             bottom: bottoms.get(ri).copied().unwrap_or(0.0),
             edge: edges.get(ri).copied().unwrap_or(0.0),
+            close: closes.get(ri).copied().unwrap_or(0.0),
             cells: parts,
             merge,
         });
@@ -2184,6 +2202,7 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
             items: a,
             bottom: row.bottom,
             edge: 0.0,
+            close: 0.0,
             cells: Vec::new(),
             // Every merge in the row runs on from this part, those ending in the row too.
             merge: MergeEdges {
@@ -2198,6 +2217,7 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
             items: b,
             bottom: row.bottom,
             edge: row.edge,
+            close: row.close,
             cells: parts,
             merge: MergeEdges {
                 top: shorter(&row.merge.top, row.height - height),

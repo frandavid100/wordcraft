@@ -302,7 +302,7 @@ fn row_can_start(
     if row.props.height_rule == HeightRule::AtLeast && row.props.height.is_some_and(|h| h > room + 0.01 && h <= page_height + 0.01) {
         return false;
     }
-    split_keeping_nested(doc, laid, room).is_some()
+    split_keeping_nested(doc, laid, room - laid.close).is_some()
 }
 
 /// The row and all earlier columns must leave the new notes above the actual page footer. The row
@@ -331,7 +331,9 @@ fn split_noted_row(
     whole_cells: bool,
 ) -> Option<(table::RowLayout, table::RowLayout)> {
     let doc = ctx.doc;
-    let room = end - pb.y;
+    // The table closes at the page's end: that border needs its room below the lines that stay (as
+    // measured for storytold/wordcraft#6640).
+    let room = end - pb.y - row.close;
     // Rows without new notes take main's existing path, including its fresh-page escape for
     // a nested row taller than the page. Note fitting must not weaken that keep policy.
     let split = |cut| {
