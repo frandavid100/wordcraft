@@ -8619,6 +8619,41 @@ fn row_split_counts_afterspace() {
     }
 }
 
+/// So does the space after a paragraph with another below it in the cell: its last line stays only
+/// with room for the space, unless contextual spacing drops it.
+#[test]
+fn row_split_counts_the_space_between_paragraphs_of_a_cell() {
+    use wordcraft_doc::props::LineSpacing;
+    crate::test_fonts();
+    // How many of a cell's three one-line paragraphs stay on page 1.
+    let kept = |room: f32, contextual: bool| {
+        let exact = |h: f32, after: f32| ParaProps {
+            line_spacing: Some(LineSpacing::Exactly(h)),
+            space_before: Some(0.0),
+            space_after: Some(after),
+            contextual_spacing: Some(contextual),
+            ..Default::default()
+        };
+        let mut d = Document::from_text("Filler");
+        *para_props(&mut d, 0) = exact(d.last_section.text_height() - room, 0.0);
+        let mut table = Table::new(1, 1, 400.0);
+        table.props.style = None;
+        table.props.cell_margins = Some([0.0; 4]);
+        table.rows[0].cells[0].blocks = (0..3)
+            .map(|_| {
+                let mut p = Paragraph::with_text("Line", Default::default());
+                p.props = exact(14.0, 10.0);
+                wordcraft_doc::para_block(p)
+            })
+            .collect();
+        d.body.push(std::sync::Arc::new(Block::Table(table)));
+        lay(&d).pages[0].items.iter().filter(|i| matches!(i, Placed::Lines { path, .. } if path.0.len() == 4)).count()
+    };
+    assert_eq!(kept(42.0, false), 1, "the second line has room, not the space after it");
+    assert_eq!(kept(52.0, false), 2);
+    assert_eq!(kept(32.0, true), 2, "contextual spacing leaves no space between them");
+}
+
 #[test]
 fn row_split_respects_widows() {
     crate::test_fonts();

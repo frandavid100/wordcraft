@@ -1929,12 +1929,28 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
             let cell_top = items.iter().filter_map(&content_top).fold(f32::MAX, f32::min);
             items
                 .iter()
-                .map(|it| {
+                .enumerate()
+                .map(|(i, it)| {
                     let Some((para, l0, l1, y)) = text_lines(it) else { return 0 };
                     // The cell's last paragraph ends with the cell's content (its space after).
                     let last = l1 == para.lines.len() && crate::item_bottom(y, para, l0, l1).is_some_and(|b| b >= lowest - 0.01);
                     let first = !whole_cells && y <= cell_top + 0.01;
-                    line_split(para, (l0, l1), y, limit, end.filter(|_| last), first)
+                    // One before another ends with the part of the gap between them that is its own
+                    // space after (none where contextual or automatic spacing drops it): its last
+                    // line stays only with it, as measured for storytold/wordcraft#11794 and by the
+                    // page breaks Word saved. A lone line starting the page stays anyway.
+                    let below = |bottom: f32| {
+                        let next = items.get(i + 1..)?.iter().find_map(|it| text_lines(it).map(|t| t.3))?;
+                        Some(bottom + (next - bottom).clamp(0.0, para.rp.space_after.max(0.0)))
+                    };
+                    let own_end = if last {
+                        *end
+                    } else if l1 == para.lines.len() && !(first && l1 == l0 + 1) {
+                        crate::item_bottom(y, para, l0, l1).and_then(below)
+                    } else {
+                        None
+                    };
+                    line_split(para, (l0, l1), y, limit, own_end, first)
                 })
                 .collect()
         })
