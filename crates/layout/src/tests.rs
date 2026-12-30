@@ -28065,6 +28065,32 @@ fn a_missing_usual_font_keeps_its_room() {
     assert_eq!(line("No Such Brand Font", 100.0).2, 1.0);
 }
 
+/// Every letter of a missing font that was measured takes its own width, so lines break where they
+/// would in it; a ligature the substitute draws takes the width of its letters.
+#[test]
+fn letters_take_their_width_in_the_missing_font() {
+    crate::test_fonts();
+    if wordcraft_fonts::FontDb::global().has_family("Verdana") {
+        eprintln!("skipped: Verdana is installed");
+        return;
+    }
+    let text = "mil\u{a0}w. office";
+    let mut d = Document::from_text(text);
+    let props = CharProps { font: Some("Verdana".into()), size: Some(20.0), kern: Some(0.0), ..Default::default() };
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, text.len()), &|c| *c = props.clone()).unwrap();
+    let l = lay(&d);
+    let para = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para.clone()) } else { None }).unwrap();
+    let widths = para.styles[0].widths.expect("Verdana was measured");
+    let of = |t: &str| t.chars().map(|c| widths.advance(c).unwrap()).sum::<f32>() * 20.0;
+    let laid = |t: &str| {
+        let (a, b) = (text.find(t).unwrap(), text.find(t).unwrap() + t.len());
+        para.clusters.iter().filter(|c| c.start >= a && c.end <= b).map(|c| c.adv).sum::<f32>()
+    };
+    for t in ["m", "i", "l", "\u{a0}", "w", ".", "ffi", "office"] {
+        assert!((laid(t) - of(t)).abs() < 0.01, "{t}: {} {}", laid(t), of(t));
+    }
+}
+
 /// The outlines text effects are drawn from, and a list's numbers, are as wide as their room.
 #[test]
 fn outlines_and_list_numbers_follow_the_letters_scale() {

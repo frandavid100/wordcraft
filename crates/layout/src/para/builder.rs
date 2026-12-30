@@ -349,6 +349,7 @@ impl<'a> Builder<'a> {
             synth_italic,
             rc: rc.clone(),
             x_scale: rc.scale / 100.0 * stand_in.map_or(1.0, |s| s.x_scale),
+            widths: stand_in.and_then(|s| s.widths),
             ascent: (a * k) as f32,
             descent: (d * k) as f32,
             shift: rc.baseline_shift(),
@@ -666,6 +667,19 @@ impl<'a> Builder<'a> {
                     gi += 1;
                 }
                 let g1 = self.glyphs.len() as u32;
+                // Standing in for a missing font whose characters were measured: as wide as there,
+                // the glyph in the middle. A ligature is as wide as its letters (their share is
+                // given out in `split_ligature_advances`).
+                if g1 > g0 && !key.rtl && st.widths.is_some() {
+                    let end = shaped.get(gi).map_or(shape_text.len(), |g| g.cluster);
+                    let natural: f32 = shaped.get(gi0..gi).unwrap_or(&[]).iter().map(|g| st.face.advance(g.gid) as f32).sum::<f32>() * k * hscale;
+                    if let Some(room) = shape_text.get(gs..end).and_then(|t| st.measured_width(t.chars().map(map))) {
+                        for g in self.glyphs.get_mut(g0 as usize..).unwrap_or(&mut []) {
+                            g.dx += (room - natural) / 2.0;
+                        }
+                        adv += room - natural;
+                    }
+                }
                 let s = shape_text.get(gs..ge).unwrap_or("");
                 let ch = s.chars().next().unwrap_or(' ');
                 let kind = kind_override.unwrap_or(if ch == ' ' || ch == '\u{3000}' {

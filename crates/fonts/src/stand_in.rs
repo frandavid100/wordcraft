@@ -3,8 +3,9 @@
 //! A missing font is drawn in another ([`crate::word::resolve`]). Most of the usual ones have a
 //! metric twin and keep their lines; for the others, the substitute is narrower or wider and its
 //! line taller or shorter, so paragraphs wrap and pages break elsewhere. Here is what each takes:
-//! layout sets the substitute's characters closer or wider to fill the same room on average, and
-//! gives the line the missing font's height.
+//! layout sets the substitute's characters closer or wider to fill the same room on average, each
+//! one as wide as in the missing font where that was measured ([`Widths`]), and gives the line the
+//! missing font's height.
 //!
 //! The figures are measurements, not font data. The average advance of running English text comes
 //! from the character widths that public PDF files made with these fonts record (Comic Sans MS, from
@@ -15,6 +16,27 @@ use crate::word::{Resolved, charset_base_family, metric_compatible, resolve_in};
 use crate::{FontDb, FontFace};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, PoisonError};
+
+mod widths;
+
+/// The width of each character of a missing font, in thousandths of an em (0 when not measured).
+#[derive(Debug, PartialEq)]
+pub struct Widths {
+    /// The printable ASCII characters, from the space on.
+    ascii: [u16; 95],
+    /// The marks in [`widths::MARKS`].
+    marks: [u16; widths::MARKS.len()],
+}
+
+impl Widths {
+    /// The advance of `c` in em. An accented letter is as wide as its plain one.
+    pub fn advance(&self, c: char) -> Option<f32> {
+        let plain = |c: char| u32::from(c).checked_sub(32).and_then(|i| self.ascii.get(i as usize)).copied();
+        let mark = |c: char| widths::MARKS.iter().position(|m| *m == c).and_then(|i| self.marks.get(i)).copied();
+        let w = plain(c).or_else(|| mark(c)).or_else(|| plain(without_accent(c)?)).filter(|w| *w > 0)?;
+        Some(f32::from(w) / 1000.0)
+    }
+}
 
 /// A font's average advances (regular, bold, italic, bold italic; 0 when not measured) and line
 /// (ascent with its gap, descent), in thousandths of an em.
@@ -81,6 +103,34 @@ const TEXT: [(char, u16); 27] = [
     ('z', 1),
 ];
 
+/// The plain letter under a Western European accented one.
+fn without_accent(c: char) -> Option<char> {
+    const ACCENTED: [(&str, char); 21] = [
+        ("àáâãäå", 'a'),
+        ("ç", 'c'),
+        ("èéêë", 'e'),
+        ("ìíîï", 'i'),
+        ("ñ", 'n'),
+        ("òóôõö", 'o'),
+        ("ùúûü", 'u'),
+        ("ýÿ", 'y'),
+        ("š", 's'),
+        ("ž", 'z'),
+        ("ÀÁÂÃÄÅ", 'A'),
+        ("Ç", 'C'),
+        ("ÈÉÊË", 'E'),
+        ("ÌÍÎÏ", 'I'),
+        ("Ñ", 'N'),
+        ("ÒÓÔÕÖ", 'O'),
+        ("ÙÚÛÜ", 'U'),
+        ("Ý", 'Y'),
+        ("Š", 'S'),
+        ("Ž", 'Z'),
+        ("\u{a0}", ' '),
+    ];
+    ACCENTED.iter().find(|(set, _)| set.contains(c)).map(|(_, plain)| *plain)
+}
+
 /// How a substitute is set to take the room of the missing font.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StandIn {
@@ -88,6 +138,19 @@ pub struct StandIn {
     pub x_scale: f32,
     /// The missing font's (ascent, descent) in em.
     pub line: (f64, f64),
+    /// The width of each character, for the fonts measured one by one: `x_scale` only shapes the
+    /// letters then, and lines break where they would in the missing font.
+    pub widths: Option<&'static Widths>,
+}
+
+/// The widths of `known` in a style. An italic that is only the regular slanted (its average is
+/// the same) has the regular's.
+fn widths_of(known: &Room, bold: bool, italic: bool) -> Option<&'static Widths> {
+    let family = if known.family == "gill sans" { "gill sans mt" } else { known.family };
+    let of = |style: (bool, bool)| widths::WIDTHS.iter().find(|(f, s, _)| *f == family && *s == style).map(|(_, _, w)| w);
+    let average = |i: usize| known.advance.get(i).copied().filter(|a| *a > 0);
+    let slanted = italic && average(usize::from(bold)).is_some() && average(usize::from(bold)) == average(usize::from(bold) + 2);
+    of((bold, italic)).or_else(|| if slanted { of((bold, false)) } else { None })
 }
 
 /// How `resolved`, standing in for the missing `family`, takes its room. `None` for an installed
@@ -115,7 +178,7 @@ pub fn stand_in(db: &FontDb, family: &str, looked_up: &str, resolved: &Resolved,
         x_scale = 1.0;
     }
     let (ascent, descent) = known.line;
-    Some(StandIn { x_scale, line: (f64::from(ascent) / 1000.0, f64::from(descent) / 1000.0) })
+    Some(StandIn { x_scale, line: (f64::from(ascent) / 1000.0, f64::from(descent) / 1000.0), widths: widths_of(known, bold, italic) })
 }
 
 /// The average advance of running text in `face`, in em. `None` when it lacks some letter.
@@ -196,5 +259,28 @@ mod tests {
         assert!(of("Cambria", "Cambria").is_some());
         assert_eq!(db.add_document_fonts(vec![(SANS.to_vec(), "Caladea".to_owned())]), 1);
         assert_eq!(of("Cambria", "Cambria"), None);
+    }
+
+    #[test]
+    fn each_character_takes_its_room_in_the_missing_font() {
+        // The table agrees with the averages, which were measured apart.
+        for (family, (bold, italic), w) in widths::WIDTHS {
+            let room = ROOMS.iter().find(|r| r.family == *family).unwrap();
+            let known = room.advance[usize::from(*bold) + 2 * usize::from(*italic)];
+            let measured: Option<f32> = TEXT.iter().map(|&(c, n)| Some(w.advance(c)? * f32::from(n))).sum();
+            if let (Some(sum), true) = (measured, known > 0) {
+                let average = sum / TEXT.iter().map(|t| f32::from(t.1)).sum::<f32>();
+                assert!((average - f32::from(known) / 1000.0).abs() < 0.02, "{family} {bold} {italic}: {average} {known}");
+            }
+        }
+        let db = only_source_sans();
+        let of = |family: &str, style: (bool, bool)| stand_in(&db, family, family, &resolve_in(&db, family, style.0, style.1), style).unwrap().widths;
+        let verdana = of("Verdana", (false, false)).unwrap();
+        assert_eq!(verdana.advance('é'), verdana.advance('e'));
+        assert_eq!(verdana.advance('\u{a0}'), verdana.advance(' '));
+        assert_eq!(verdana.advance('語'), None);
+        // Tahoma has no italic of its own; Cambria was only measured as a whole.
+        assert_eq!(of("Tahoma", (false, true)), of("Tahoma", (false, false)));
+        assert_eq!(of("Cambria", (false, false)), None);
     }
 }

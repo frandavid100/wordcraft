@@ -77,6 +77,8 @@ pub struct StyleRun {
     /// Horizontal scale of the glyphs and advances: the run's own, and what a substitute needs to
     /// take the room of the missing font ([`wordcraft_fonts::stand_in`]).
     pub x_scale: f32,
+    /// The width of each character of the missing font `face` stands in for, when it was measured.
+    pub widths: Option<&'static wordcraft_fonts::stand_in::Widths>,
     /// Line ascent/descent at this size, points.
     pub ascent: f32,
     pub descent: f32,
@@ -85,6 +87,14 @@ pub struct StyleRun {
 }
 
 impl StyleRun {
+    /// The room `chars` take in the missing font the face stands in for. `None` when the face stands
+    /// in for none, or some character wasn't measured.
+    pub(crate) fn measured_width(&self, chars: impl IntoIterator<Item = char>) -> Option<f32> {
+        let widths = self.widths?;
+        let em: f32 = chars.into_iter().map(|c| widths.advance(c)).sum::<Option<f32>>()?;
+        Some(em * self.size * self.rc.scale / 100.0)
+    }
+
     /// How far the run reaches above and below the line's baseline. Word sizes a superscript
     /// or subscript's line at the full font size and leaves out its raise or drop; only a
     /// `w:position` raise or lowering counts (Word for Mac: an 11pt subscript beside 11pt text
