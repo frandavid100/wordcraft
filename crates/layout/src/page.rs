@@ -645,7 +645,14 @@ pub(crate) fn body_top_for(ctx: &mut Ctx, sect: &SectionProps, header: Option<u3
     // Word starts the body right below a header that reaches past the top margin, no gap;
     // ODF keeps the header's spacing.
     let gap = if sect.header_gap.is_finite() { sect.header_gap.clamp(0.0, 1584.0) } else { 0.0 };
-    sect.margin_top.max(sect.header + h + gap)
+    let top = sect.header + h + gap;
+    // One that takes most of the page, by a picture as tall as it, doesn't: Word lays the text out
+    // from the margin, over it. Below it a page held a few lines, and three published documents of
+    // 2, 3 and 7 pages in Word came out with 96, 1,661 and 31. Labels and cards aren't pages for text.
+    if ctx.doc.settings.odf.is_none() && sect.page_h > 400.0 && top > sect.page_h / 2.0 {
+        return sect.margin_top;
+    }
+    sect.margin_top.max(top)
 }
 
 /// Where the footer starts (as `headers_footers` places it), `f32::MAX` without one.
