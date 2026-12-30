@@ -1939,17 +1939,17 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
                 .collect()
         })
         .collect();
-    // A cell that widow/orphan control leaves with nothing on this page, though its first line
-    // would fit there, takes the whole row on with it: Word doesn't leave the other cells behind
-    // beside an empty one (observed with synthetic documents). Trailing space alone can move
-    // the last paragraph without deferring the whole row.
+    // A cell left with nothing on this page, though its first line would fit there, takes the
+    // whole row on with it: Word doesn't leave the other cells behind beside an empty one
+    // (observed with synthetic documents for widow/orphan control; when the space after the
+    // paragraph is what doesn't fit, by the page breaks Word saved: 23 documents, none against).
+    // In a row with nowhere to move only widow/orphan control does.
     for (items, splits) in cells.iter().zip(&splits) {
         let first = items.iter().zip(splits).find_map(|(it, &split)| text_lines(it).map(|t| (t, split)));
         if let Some(((para, l0, l1, y), split)) = first
             && split == l0
-            && para.rp.widow_control
-            && l1.saturating_sub(l0) > 1
-            && crate::item_bottom(y, para, l0, l1).is_some_and(|bottom| !fits(bottom))
+            && (whole_cells
+                || para.rp.widow_control && l1.saturating_sub(l0) > 1 && crate::item_bottom(y, para, l0, l1).is_some_and(|bottom| !fits(bottom)))
             && para.lines.get(l0).is_some_and(|l| fits(y + l.top - para.lines.get(l0).map_or(0.0, |f| f.top) + l.height))
         {
             return Err(y + row.bottom);

@@ -8601,11 +8601,19 @@ fn row_content_pieces(text: &str, props: ParaProps, room: f32) -> Vec<(usize, us
         .collect()
 }
 
+/// A cell whose text would go on whole because the space after it has no room takes the row with
+/// it: Word doesn't leave the other cell's lines beside an empty one (by the page breaks Word saved,
+/// and as measured for storytold/wordcraft#11794). With room for the space, the row splits.
 #[test]
-fn row_split_ignores_afterspace() {
+fn row_split_counts_afterspace() {
     crate::test_fonts();
     let two = ["Top", "Bottom"].join(&wordcraft_doc::para::LINE_BREAK.to_string());
-    for (text, room, expected) in [("Label", 18.0, vec![(0, 1), (1, 3)]), (two.as_str(), 32.0, vec![(0, 2), (2, 2)])] {
+    for (text, room, expected) in [
+        ("Label", 18.0, vec![(0, 0), (1, 4)]),
+        ("Label", 24.0, vec![(1, 1), (0, 3)]),
+        (two.as_str(), 32.0, vec![(0, 0), (2, 4)]),
+        (two.as_str(), 38.0, vec![(2, 2), (0, 2)]),
+    ] {
         let props = ParaProps { space_after: Some(8.0), widow_control: Some(true), ..Default::default() };
         assert_eq!(row_content_pieces(text, props, room), expected, "text={text:?}, room={room}");
     }
