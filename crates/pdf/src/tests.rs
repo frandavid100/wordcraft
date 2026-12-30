@@ -1108,8 +1108,8 @@ fn triple_borders_export_three_lines() {
     assert_eq!(paths(BorderStyle::Double), single + 1);
     assert_eq!(paths(BorderStyle::Triple), single + 2);
 
-    // The three lines run along the border, side by side: one on the single line's centre and one
-    // either side of it, each 3 stroke widths away (1.8 x the line width apart, drawn 0.6 x wide).
+    // The three lines run along the border, side by side, 3 stroke widths apart (1.8 x the line
+    // width, drawn 0.6 x wide), and away from the text: no nearer to it than the single line.
     let flat = |style: BorderStyle| -> Vec<(kurbo::Point, kurbo::Point, f64)> {
         stroked_segments(&pdf(style)).into_iter().filter(|(a, b, _)| (a.y - b.y).abs() < 1e-3 && (a.x - b.x).abs() > 1.0).collect()
     };
@@ -1127,7 +1127,7 @@ fn triple_borders_export_three_lines() {
     let width = triple[0].2;
     assert!(width > 0.0 && triple.iter().all(|t| (t.2 - width).abs() < 1e-3), "equally thin lines: {triple:?}");
     let ys: Vec<f64> = triple.iter().map(|t| t.0.y).collect();
-    assert!((ys[1] - centre).abs() < 1e-2, "the middle line sits on the border's centre: {ys:?} vs {centre}");
+    assert!(ys[0] < centre && ys[2] + width / 2.0 <= centre + 0.375, "away from the text above them: {ys:?} vs {centre}");
     for gap in [ys[1] - ys[0], ys[2] - ys[1]] {
         assert!((gap - 3.0 * width).abs() < 1e-2, "the lines are 3 stroke widths apart across the border: {ys:?}, width {width}");
     }
@@ -3391,7 +3391,10 @@ fn picture_fx_is_baked_into_the_embedded_image() {
     assert!(pdf_fill_opacities(&faded).iter().any(|a| (a - 0.4).abs() < 0.01), "{:?}", pdf_fill_opacities(&faded));
     assert!(!pdf_fill_opacities(&export_with(&jpeg, "jpeg", &[PicFx::default()])).iter().any(|a| *a < 0.99));
     // Hostile corrections export.
-    assert_eq!(pdf_images(&export_with(&jpeg, "jpeg", &[PicFx { bright: i32::MAX, contrast: i32::MIN, transparency: -7, outline: None }])).len(), 1);
+    assert_eq!(
+        pdf_images(&export_with(&jpeg, "jpeg", &[PicFx { bright: i32::MAX, contrast: i32::MIN, transparency: -7, ..Default::default() }])).len(),
+        1
+    );
 }
 
 /// A hostile header (a few bytes claiming 20 000 × 20 000 RGBA, 1.6 GB decoded) is refused by

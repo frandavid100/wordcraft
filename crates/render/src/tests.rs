@@ -1069,6 +1069,56 @@ fn picture_outline_is_drawn_around_its_frame() {
     assert!(top.contains(&true) && top.contains(&false));
 }
 
+/// A picture's shadow and glow are its silhouette's, behind it, and turn with it unless the shadow
+/// keeps the page's light; a soft edge fades it out inside its frame. Its colour changes are drawn.
+#[test]
+fn picture_effects_are_drawn() {
+    use wordcraft_doc::effects::{Glow, Shadow, ShapeEffects};
+    use wordcraft_doc::para::{Anchor, Float, InlineObject, Wrap};
+    use wordcraft_doc::picfx::{PicFx, Recolor};
+    let red = image::Rgba([200, 0, 0, 255]);
+    let draw = |see_through: bool, rot: f32, fx: PicFx| {
+        // See-through: only the right half has anything.
+        let picture = image::RgbaImage::from_fn(40, 40, |x, _| if see_through && x < 20 { image::Rgba([0; 4]) } else { red });
+        let picture = image::DynamicImage::from(picture);
+        let picture = if see_through { picture } else { picture.into_rgb8().into() };
+        let png = wordcraft_geom::picture::encode_format(&picture, image::ImageFormat::Png).unwrap();
+        let mut d = Document::new();
+        let media = d.add_media(png, "png");
+        let float = Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Page, v_rel: Anchor::Page, x: 100.0, y: 300.0, rot, ..Default::default() };
+        let obj = InlineObject::Image { media, w: 100.0, h: 100.0, alt: String::new(), float, crop: [0.0; 4], fx, ole: None };
+        let mut p = wordcraft_doc::Paragraph::new();
+        p.insert_object(0, obj, &Default::default()).unwrap();
+        d.body = vec![wordcraft_doc::para_block(p)];
+        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
+        render_page(&d, &l.pages[0], 1.0, &RenderOptions::default())
+    };
+    let white = [255; 4];
+    let red = [200, 0, 0, 255];
+    let below = Shadow { color: Rgb(0, 0, 200), transparency: 0.0, blur: 0.0, distance: 20.0, angle: 90.0, rot_with_shape: false };
+    let shadow =
+        |rot_with_shape| PicFx::default().with_effects(ShapeEffects { shadow: Some(Shadow { rot_with_shape, ..below }), ..Default::default() });
+    for see_through in [false, true] {
+        let img = draw(see_through, 0.0, shadow(false));
+        assert_eq!([img.pixel(180, 410), img.pixel(180, 390), img.pixel(180, 425)], [[0, 0, 200, 255], red, white]);
+        assert_eq!(img.pixel(120, 410) == white, see_through, "only what is there casts a shadow");
+        // Upside down: the light stays put, or turns with the picture.
+        assert_eq!(draw(see_through, 180.0, shadow(false)).pixel(120, 410), [0, 0, 200, 255]);
+        assert_eq!(draw(see_through, 180.0, shadow(true)).pixel(120, 290), [0, 0, 200, 255]);
+    }
+    let glow = Glow { color: Rgb(0, 0, 200), size: 20.0, transparency: 0.0 };
+    let img = draw(false, 0.0, PicFx::default().with_effects(ShapeEffects { glow: Some(glow), ..Default::default() }));
+    let (near, far) = (img.pixel(205, 350), img.pixel(215, 350));
+    assert!(near[0] < far[0] && far[0] < 255 && img.pixel(225, 350) == white && img.pixel(195, 350) == red);
+    let img = draw(false, 0.0, PicFx::default().with_effects(ShapeEffects { soft_edge: Some(20.0), ..Default::default() }));
+    let (edge, inside) = (img.pixel(104, 350), img.pixel(114, 350));
+    assert!(edge[1] > inside[1] && inside[1] > 0 && img.pixel(97, 350) == white, "{edge:?} {inside:?}");
+    let middle = img.pixel(150, 350);
+    assert!(middle.iter().zip(red).all(|(a, b)| a.abs_diff(b) <= 3), "{middle:?}");
+    let img = draw(false, 0.0, PicFx { recolor: Recolor { gray: true, ..Default::default() }, ..Default::default() });
+    assert!(matches!(img.pixel(150, 350), [r, g, b, 255] if r == g && g == b && r > 0 && r < 200));
+}
+
 /// A letterhead's page frame (a `frame` shape in the header) is drawn as a border with a hole,
 /// not a filled box over the whole page.
 #[test]

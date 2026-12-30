@@ -2,7 +2,7 @@ use super::arrange::{MAX_OFFSET, bounds, copy_to, move_with_text, unalign};
 use super::embedded::{has_embedded_file, save_embedded};
 use super::group::{add_object, group, ungroup};
 use super::picture::{
-    adjust, adjust_media, clear_lum, crop, each_picture, original_media, recolor, relook, remove_background, reset, shape_size, size,
+    adjust, adjust_media, clear_lum, clear_recolor, crop, each_picture, original_media, recolor, relook, remove_background, reset, shape_size, size,
 };
 use super::select::{
     all_objects, alt_text, can_group, edit_obj, has_any_movable, has_any_picture, has_any_shape, has_floating, has_group, has_movable, has_object,
@@ -99,9 +99,16 @@ pub fn specs() -> Vec<CommandSpec> {
                 let sat = p::f32(v, "saturation").unwrap_or(100.0);
                 // Absolute from the original (like transparency): saturation 100 restores it.
                 // Color and Corrections are independent, as in Word: only Washout, which Word stores
-                // as brightness and contrast (`a:lum`), replaces the file's own (`fx`).
+                // as brightness and contrast (`a:lum`), replaces the file's own (`fx`) of those.
                 let base = original_media(s)?;
-                let fx: fn(&mut PicFx) = if mode == "washout" { clear_lum } else { |_| {} };
+                let fx: fn(&mut PicFx) = if mode == "washout" {
+                    |fx| {
+                        clear_lum(fx);
+                        clear_recolor(fx);
+                    }
+                } else {
+                    clear_recolor
+                };
                 adjust_media(s, &base, fx, move |img| Ok(recolor(img, &mode, sat)))
             })
         })

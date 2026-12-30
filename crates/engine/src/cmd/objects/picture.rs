@@ -264,6 +264,11 @@ pub(super) fn clear_lum(fx: &mut PicFx) {
     fx.contrast = 0;
 }
 
+/// Drops the colour changes read from the file: an edit baked its own from the original.
+pub(super) fn clear_recolor(fx: &mut PicFx) {
+    fx.recolor = Default::default();
+}
+
 /// Like [`adjust`], but decodes `base` (a media key, usually the pre-edit original) instead
 /// of the picture's current bitmap. The result still chains onto the originals map, so Reset
 /// Picture keeps working.

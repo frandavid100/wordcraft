@@ -800,12 +800,12 @@ fn inline_objects(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
                 if o.frame().is_some_and(|(w, h, f)| f.is_bare_turn() && f.spin_pad(w, h).1 > f.line_pad(w, h, modern).1 + 0.01) =>
             {
                 let mut items = Vec::new();
-                object_draws(o, rect, Spin::default(), alpha, opts, link, &mut items);
+                object_draws((doc, opts), o, rect, Spin::default(), alpha, link, &mut items);
                 let band = Rect::new(rect.x - 4000.0, ctx.top, rect.w + 8000.0, (ctx.bottom - ctx.top).max(0.0));
                 out.push(Draw::Clip { rect: band, items });
             }
             Some(o @ (InlineObject::Image { .. } | InlineObject::Shape { .. } | InlineObject::Group { .. })) => {
-                object_draws(o, rect, Spin::default(), alpha, opts, link, out)
+                object_draws((doc, opts), o, rect, Spin::default(), alpha, link, out)
             }
             Some(InlineObject::Graphic { graphic, alt, .. }) => {
                 let mut draws = Vec::new();

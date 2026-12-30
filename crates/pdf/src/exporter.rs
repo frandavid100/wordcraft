@@ -61,7 +61,7 @@ pub(crate) struct Exporter<'a> {
     pub(crate) cmaps: HashMap<u32, Arc<HashMap<u32, char>>>,
     /// Embedded pictures by media key and the brightness and contrast baked into them, so one
     /// picture with the same corrections is embedded once however often it's drawn.
-    pub(crate) images: HashMap<(String, i32, i32), Option<Image>>,
+    pub(crate) images: HashMap<(String, PicFx), Option<Image>>,
     /// Parsed metafiles by media key (`None`: not readable).
     pub(crate) vectors: HashMap<String, Option<Arc<Vector>>>,
     pub(crate) tags: Vec<TagEntry>,
@@ -151,7 +151,7 @@ impl Exporter<'_> {
     fn image(&mut self, key: &str, fx: PicFx) -> Option<Image> {
         // Corrected pixels are embedded apart from the picture's own (#1711, #1766).
         let fx = fx.clamped();
-        let cache_key = (key.to_string(), fx.bright, fx.contrast);
+        let cache_key = (key.to_string(), PicFx { bright: fx.bright, contrast: fx.contrast, recolor: fx.recolor, ..Default::default() });
         if let Some(i) = self.images.get(&cache_key) {
             return i.clone();
         }

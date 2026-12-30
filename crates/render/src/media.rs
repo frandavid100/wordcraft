@@ -185,6 +185,11 @@ pub(crate) fn premul_image(img: image::DynamicImage, fx: wordcraft_doc::picfx::P
     if w == 0 || h == 0 || w > u16::MAX as u32 || h > u16::MAX as u32 {
         return None;
     }
+    if !fx.recolor.is_none() {
+        let mut rgba = img.into_rgba8().into_raw();
+        fx.apply_rgba(&mut rgba);
+        return premul_pixmap(w, h, &rgba);
+    }
     let n = w as usize * h as usize;
     let t: [u8; 256] = if fx.changes_pixels() { fx.table() } else { std::array::from_fn(|i| i as u8) };
     let t = |c: u8| t[usize::from(c)];
@@ -804,7 +809,11 @@ pub(crate) fn pixmap_for(doc: &Document, key: &str, fx: wordcraft_doc::picfx::Pi
 /// The cache key of a picture's pixels with `fx`: corrected pixels are cached apart from the
 /// picture's own (the same picture can be shown both ways).
 fn base_key(key: &str, fx: wordcraft_doc::picfx::PicFx) -> String {
-    if fx.changes_pixels() { format!("{key}#fx{},{}", fx.bright, fx.contrast) } else { key.to_string() }
+    if !fx.changes_pixels() {
+        return key.to_string();
+    }
+    let recolor = if fx.recolor.is_none() { String::new() } else { format!(",{:?}", fx.recolor) };
+    format!("{key}#fx{},{}{recolor}", fx.bright, fx.contrast)
 }
 
 /// The cache key of step `level`; step 0 (full size) and refusals are under the base key.
