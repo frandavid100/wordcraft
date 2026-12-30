@@ -2,7 +2,7 @@ use super::boxes::{BoxInput, clear_of_float_tables, layout_box};
 use super::ctx::{Ctx, with_pct_base};
 use super::floats::{AreaKind, WrapArea, align_in, body_wraps, rel_exclusions};
 use super::flow::again;
-use super::headers::{begins_section, header_areas, header_items_cap, header_table_areas, placed_cost};
+use super::headers::{begins_section, header_areas, header_items_cap, header_table_areas, keeps_body_clear, placed_cost};
 use super::merge_flow::{self, MergeFlow};
 use super::notes::{NoteBox, keep_table_notes, measure_table_notes, table_notes};
 use super::page::{PageBuilder, PageFrame, page_frame};
@@ -10,7 +10,8 @@ use super::para::{MIN_SPAN, block_spans};
 use super::placed::Placed;
 use super::{Anchor, Arc, HeightRule, Path, Rect, StoryRef, TableFloat, ViewMode, WrapText, table};
 
-/// Footer page tables wrap only the intersecting body lines, which resume below them.
+/// What the page's footer keeps the body clear of: its page tables wrap only the intersecting
+/// body lines, which resume below them, and so do its floating objects.
 pub(crate) fn footer_table_wraps(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<WrapArea> {
     if pb.web || ctx.opts.view == ViewMode::Read {
         return Vec::new();
@@ -22,6 +23,7 @@ pub(crate) fn footer_table_wraps(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<WrapAre
     if let Some(areas) = ctx.footer_wraps.get(&key) {
         return areas.clone();
     }
+    let body = page.body;
     ctx.footer_wraps.insert(key, Vec::new());
     let doc = ctx.doc;
     let Some((_, sect)) = hf.sections.get(page.section) else { return Vec::new() };
@@ -54,11 +56,15 @@ pub(crate) fn footer_table_wraps(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<WrapAre
             let h = layout_box(ctx, BoxInput::other(story, &blocks, sect.text_width(), 0, None)).height;
             let y = sect.page_h - sect.footer - h;
             let frame = PageFrame { sect, margin_area: None, origin: (x, y), number: page.number, mirror: ctx.mirror };
-            let mut areas = layout_box(ctx, BoxInput::other(story, &blocks, sect.text_width(), 0, Some(frame))).page_table_wraps;
-            for (rect, ..) in &mut areas {
+            let laid = layout_box(ctx, BoxInput::other(story, &blocks, sect.text_width(), 0, Some(frame)));
+            let at = |(rect, ..): &mut WrapArea| {
                 rect.x += x;
                 rect.y += y;
-            }
+            };
+            let (mut areas, mut objects) = (laid.page_table_wraps, laid.wraps);
+            areas.iter_mut().chain(&mut objects).for_each(at);
+            objects.retain(|area| keeps_body_clear(area, (x, x + sect.text_width()), body));
+            areas.extend(objects);
             areas
         })
     });

@@ -22725,6 +22725,32 @@ fn footer_table_wrap_bounds() {
     assert!(beside.iter().all(|(left, _, _, _)| *left >= TABLE_WIDTH - 0.01), "omitted cells must not open a hole in table wrapping: {beside:?}");
 }
 
+/// An object wrapped in the page's footer keeps the body's last lines off it too.
+#[test]
+fn body_keeps_clear_of_a_wrapped_footer_object() {
+    crate::test_fonts();
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    let last = |wrap: Wrap| {
+        let mut d = Document::from_text(&"Body\n".repeat(120));
+        let s = &d.last_section;
+        let (w, h) = (s.text_width(), s.margin_bottom + 60.0);
+        // Across the text, from 60 pt above the bottom margin to the foot of the page.
+        let logo = Float { wrap, h_rel: Anchor::Margin, v_rel: Anchor::Page, x: 0.0, y: s.page_h - h, ..Default::default() };
+        let top = s.page_h - h;
+        let mut fp = Paragraph::default();
+        fp.insert_object(0, rect_shape(w, h, logo), &Default::default()).unwrap();
+        let id = d.add_part(wordcraft_doc::PartKind::Footer, vec![wordcraft_doc::para_block(fp)]);
+        d.last_section.footers.default = Some(id);
+        let bottom =
+            |it: &Placed| if let Placed::Lines { para, y, l0, l1, .. } = it { crate::item_bottom(*y, para, *l0, *l1).unwrap_or(0.0) } else { 0.0 };
+        (lay(&d).pages[0].items.iter().map(bottom).fold(0.0, f32::max), top)
+    };
+    let (wrapped, top) = last(Wrap::Square);
+    assert!(wrapped > 0.0 && wrapped <= top + 0.01, "text to {wrapped}, object from {top}");
+    let (behind, top) = last(Wrap::BehindText);
+    assert!(behind > top, "text to {behind}, object from {top}");
+}
+
 /// Word keeps the body clear of an object wrapped in the page's header: its text goes on beside
 /// one, and a table that has no room there starts below it, on every page.
 #[test]

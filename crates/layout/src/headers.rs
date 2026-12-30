@@ -256,6 +256,15 @@ fn lay_header_box<T>(
     laid
 }
 
+/// Whether the body's text, across `left..right`, keeps clear of this area of a header's or
+/// footer's floating object. One that covers its whole width and most of its height is a
+/// background left wrapped: the body would get a line or none on each page.
+pub(crate) fn keeps_body_clear((r, _, _, _, kind): &WrapArea, (left, right): (f32, f32), body: Rect) -> bool {
+    let reach = r.bottom().min(body.bottom()) - r.y.max(body.y);
+    let background = r.x <= left && r.right() >= right && reach > body.h / 2.0;
+    matches!(kind, AreaKind::Object | AreaKind::Tight) && reach > 0.0 && !background
+}
+
 /// Header tables can displace a non-overlapping body table. Page-positioned drawings keep
 /// their own wrapping rules, so only table areas are retained from the header layout.
 pub(crate) fn header_table_areas(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<Rect> {
@@ -323,13 +332,7 @@ pub(crate) fn header_areas(ctx: &mut Ctx, pb: &PageBuilder) -> (Vec<Rect>, Vec<W
         r.x += x;
         r.y += sect.header;
     }
-    let (left, right) = (x, x + sect.text_width());
-    areas.1.retain(|(r, _, _, _, kind)| {
-        // One that covers the text's whole width and most of its height is a background left
-        // wrapped: the body would get a line or none on each page.
-        let background = r.x <= left && r.right() >= right && r.bottom().min(body.bottom()) - r.y.max(body.y) > body.h / 2.0;
-        matches!(kind, AreaKind::Object | AreaKind::Tight) && r.bottom() > body.y && !background
-    });
+    areas.1.retain(|area| keeps_body_clear(area, (x, x + sect.text_width()), body));
     ctx.header_tables.insert(key, areas.clone());
     areas
 }
