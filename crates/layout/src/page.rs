@@ -628,7 +628,8 @@ pub(crate) fn item_bottom(y: f32, para: &ParaLayout, l0: usize, l1: usize) -> Op
 
 /// Where body text starts: the top margin, or below the header if it's taller. A negative top
 /// margin is exact (ECMA-376 §17.6.11): the text starts at its size and the header overlaps it.
-pub(crate) fn body_top_for(ctx: &mut Ctx, sect: &SectionProps, header: Option<u32>) -> f32 {
+/// `repeats`: the header isn't only the first page's.
+pub(crate) fn body_top_for(ctx: &mut Ctx, sect: &SectionProps, header: Option<u32>, repeats: bool) -> f32 {
     if sect.margin_top < 0.0 {
         return -sect.margin_top;
     }
@@ -646,10 +647,10 @@ pub(crate) fn body_top_for(ctx: &mut Ctx, sect: &SectionProps, header: Option<u3
     // ODF keeps the header's spacing.
     let gap = if sect.header_gap.is_finite() { sect.header_gap.clamp(0.0, 1584.0) } else { 0.0 };
     let top = sect.header + h + gap;
-    // One that takes most of the page, by a picture as tall as it, doesn't: Word lays the text out
+    // One that takes most of every page, by a picture as tall as it, doesn't: Word lays the text out
     // from the margin, over it. Below it a page held a few lines, and three published documents of
     // 2, 3 and 7 pages in Word came out with 96, 1,661 and 31. Labels and cards aren't pages for text.
-    if ctx.doc.settings.odf.is_none() && sect.page_h > 400.0 && top > sect.page_h / 2.0 {
+    if repeats && ctx.doc.settings.odf.is_none() && sect.page_h > 400.0 && top > sect.page_h / 2.0 {
         return sect.margin_top;
     }
     sect.margin_top.max(top)

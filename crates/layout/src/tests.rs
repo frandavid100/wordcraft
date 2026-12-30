@@ -13617,7 +13617,7 @@ fn floating_header_text_box_leaves_the_body_at_the_top_margin() {
             let tb = InlineObject::Shape {
                 kind: ShapeKind::TextBox,
                 w: 405.0,
-                h: 491.4,
+                h: 300.0,
                 fill: None,
                 stroke: None,
                 stroke_width: 0.75,
@@ -13643,7 +13643,7 @@ fn floating_header_text_box_leaves_the_body_at_the_top_margin() {
     assert_eq!(pages, control_pages);
     // The same box inline does take room in the header, which is what the reader used to make of it.
     let (inline_pages, inline_top) = make(Some(Float::default()));
-    assert!(inline_top > 400.0 && inline_pages > control_pages, "inline box: body at {inline_top}, {inline_pages} pages");
+    assert!(inline_top > 300.0 && inline_pages > control_pages, "inline box: body at {inline_top}, {inline_pages} pages");
 }
 
 /// List labels drawn, in page order (each paragraph's first line).
