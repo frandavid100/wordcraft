@@ -4744,6 +4744,28 @@ fn a_clearing_line_break_starts_the_next_line_below_the_float() {
     }
 }
 
+/// Word sets text of MS Gothic and the like 1.3 em apart: a check box, drawn in that font, makes its
+/// line taller than the text beside it, and a font that isn't one of them doesn't.
+#[test]
+fn a_check_box_in_a_far_east_font_makes_its_line_taller() {
+    let height = |text: &str, font: Option<&str>| {
+        let mut d = Document::new();
+        d.body[0] = wordcraft_doc::para_block(Paragraph::with_text(text, Default::default()));
+        let font = font.map(str::to_owned);
+        d.format_range(&Pos::body(0, 0), &Pos::body(0, text.len()), &|c| c.font_ea = font.clone()).unwrap();
+        let l = lay(&d);
+        l.pages[0].items.iter().find_map(|it| match it {
+            Placed::Lines { para, .. } => Some(para.lines[0].height),
+            _ => None,
+        })
+    };
+    let plain = height("Yes", Some("MS Gothic"));
+    assert_eq!(plain, height("Yes", None), "it is only for the text drawn in that font");
+    let boxed = height("Yes \u{2610}", Some("MS Gothic"));
+    assert!(boxed > plain, "{boxed:?}, {plain:?}");
+    assert_ne!(boxed, height("Yes \u{2610}", None), "not by the font the box is drawn in here");
+}
+
 /// The text of a merged cell too tall for the page goes on beside the rows of the merge on the next
 /// ones, however many rows it runs over, instead of running off the paper.
 #[test]

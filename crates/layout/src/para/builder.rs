@@ -310,7 +310,16 @@ impl<'a> Builder<'a> {
             (face.id() == r.face.id()).then(|| wordcraft_fonts::stand_in::stand_in(self.db, &rc.font, looked_up, &r, (rc.bold, rc.italic))).flatten();
         // A symbol font that isn't installed, or is installed one em tall (Apple's Symbol), takes
         // the height Word gives it.
+        // Text of a Far East font, installed or not, and the characters that go to the run's East
+        // Asian font because its own lacks them, such as a check box, are as tall as Word sets them.
+        let far_east = match face_override {
+            None => Some(rc.font.as_str()),
+            Some(_) if wordcraft_fonts::word::far_east_line(&rc.font).is_some() => Some(rc.font.as_str()),
+            Some(_) => super::chars::east_asian_font(self.env.doc, rc),
+        };
+        let far_east = far_east.and_then(wordcraft_fonts::word::far_east_line);
         let (a, d) = match wordcraft_fonts::word::symbol_line(&rc.font, &r) {
+            _ if let Some((a, d)) = far_east => (a * face.upem, d * face.upem),
             Some((a, d)) => (a * face.upem, d * face.upem),
             // A character Times New Roman's metric twin lacks that Times New Roman covers: Word
             // sets it in Times New Roman, so the line is as tall as the twin's, not the taller
