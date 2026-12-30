@@ -2590,6 +2590,25 @@ fn a_page_break_then_a_new_page_makes_one_page() {
 }
 
 #[test]
+fn an_empty_paragraph_closing_a_section_after_a_page_break_leaves_no_blank_page() {
+    crate::test_fonts();
+    use wordcraft_doc::section::{SectionProps, SectionStart};
+    // Word saves "page break, then section break" as an empty paragraph holding the section after
+    // the break's. Of 66 documents that have it, Word counted no page for it in 59.
+    let pages = |text: &str, closing: usize, start: SectionStart| {
+        let mut d = Document::from_text(text);
+        d.para_mut(StoryRef::Body, &Path::top(closing)).unwrap().section = Some(Box::new(SectionProps::default()));
+        d.last_section.start = start;
+        lay(&d).pages.iter().map(|p| p.first_block).collect::<Vec<_>>()
+    };
+    assert_eq!(pages("Before\n\u{000C}\n\nAfter", 2, SectionStart::NextPage), [0, 3]);
+    assert_eq!(pages("Before\u{000C}\n\nAfter", 1, SectionStart::NextPage), [0, 2]);
+    // With words in it, or followed by a section on the same page, it does start the page.
+    assert_eq!(pages("Before\n\u{000C}\nWords\nAfter", 2, SectionStart::NextPage).len(), 3);
+    assert_eq!(pages("Before\n\u{000C}\n\nAfter", 2, SectionStart::Continuous).len(), 2);
+}
+
+#[test]
 fn page_numbers_can_restart_at_zero() {
     crate::test_fonts();
     // `w:pgNumType w:start="0"`: a cover page numbered 0, so the page after it reads 1.

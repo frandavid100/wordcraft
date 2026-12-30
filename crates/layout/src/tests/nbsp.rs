@@ -1,5 +1,5 @@
 //! A no-break space is laid out as wide as an ordinary space, whatever the font's own U+00A0
-//! glyph measures (Lucida Bright draws it twice as wide).
+//! glyph measures (Lucida Bright draws it twice as wide). A non-breaking hyphen is the font's hyphen.
 
 use crate::{Document, LayoutCache, LayoutOptions, Placed, layout};
 
@@ -37,7 +37,13 @@ fn wide_nbsp_family() -> &'static str {
 
 /// The width of the first line of `text` set in the wide-nbsp font.
 fn line_width(text: &str) -> f32 {
-    let chr = wordcraft_doc::CharProps { font: Some(wide_nbsp_family().into()), size: Some(12.0), ..Default::default() };
+    line_size(wide_nbsp_family(), text).0
+}
+
+/// The width and height of the first line of `text` set in `font`.
+fn line_size(font: &str, text: &str) -> (f32, f32) {
+    crate::test_fonts();
+    let chr = wordcraft_doc::CharProps { font: Some(font.into()), size: Some(12.0), ..Default::default() };
     let mut d = Document::new();
     d.body = vec![wordcraft_doc::para_block(wordcraft_doc::Paragraph::with_text(text, chr))];
     let mut c = LayoutCache::new();
@@ -45,8 +51,8 @@ fn line_width(text: &str) -> f32 {
     for p in &l.pages {
         for it in &p.items {
             if let Placed::Lines { para, .. } = it {
-                let xs = &para.lines[0].xs;
-                return xs[xs.len() - 1] - xs[0];
+                let l = &para.lines[0];
+                return (l.xs[l.xs.len() - 1] - l.xs[0], l.height);
             }
         }
     }
@@ -65,4 +71,14 @@ fn a_no_break_space_is_as_wide_as_a_space() {
     let nbsp = line_width(&format!("|{}|", "\u{a0}".repeat(10)));
     let space = line_width(&format!("|{}|", " ".repeat(10)));
     assert!((nbsp - space).abs() < 0.01, "ten no-break spaces measure {nbsp} pt, ten spaces {space} pt");
+}
+
+/// Word draws a non-breaking hyphen as the font's own hyphen: a font without U+2011 doesn't take it
+/// from another font, which would make the line taller.
+#[test]
+fn a_non_breaking_hyphen_is_the_fonts_hyphen() {
+    crate::test_fonts();
+    let face = wordcraft_fonts::word::resolve("JetBrains Mono", false, false).face;
+    assert!(!face.covers('\u{2011}'), "the font has no non-breaking hyphen");
+    assert_eq!(line_size("JetBrains Mono", "0815\u{2011}1700"), line_size("JetBrains Mono", "0815-1700"));
 }

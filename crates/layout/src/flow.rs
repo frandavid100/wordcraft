@@ -1013,7 +1013,7 @@ impl<'a> Flow<'a> {
             && p.text
                 .get(l.start..l.stop)
                 .is_some_and(|t| t.chars().all(|c| matches!(c, wordcraft_doc::para::PAGE_BREAK | wordcraft_doc::para::COLUMN_BREAK)));
-        only_break || (pb.next_starts_page && p.section.is_some() && p.text.is_empty())
+        only_break || (pb.next_starts_page && only_ends_section(p))
     }
 
     /// Whether the line (just taken, `fit.l1` is after it) forces a break, noted in `fit`.
@@ -1241,7 +1241,14 @@ impl<'a> Flow<'a> {
             && self.pl.lines.first().is_some_and(|l| {
                 self.p.text.get(l.start..l.stop).is_some_and(|t| !t.is_empty() && t.chars().all(|c| c == wordcraft_doc::para::PAGE_BREAK))
             });
+        // An empty paragraph closing the section stays on this page, below the break: the next
+        // section's page is the one the break starts, as in Word, and none is left blank.
+        let section_ends = || {
+            pb.next_starts_page
+                && ctx.doc.body.get(block + 1).and_then(|b| b.as_para()).is_some_and(|p| only_ends_section(p) && !in_page_frame(ctx, p))
+        };
         match forced {
+            Some(LineEnd::PageBreak) if mark_with_break && section_ends() => {}
             Some(LineEnd::PageBreak) if mark_with_break => {
                 pb.new_page(block, body_top);
                 pb.after_break_mark = true;
@@ -1581,6 +1588,11 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
         f.after_lines(ctx, pb, forced, mark_with_break);
     }
     f.finish(ctx, pb, rooms);
+}
+
+/// Whether `p` closes a section and holds nothing else.
+fn only_ends_section(p: &Paragraph) -> bool {
+    p.section.is_some() && only_markers(p, 0..p.text.len())
 }
 
 /// Whether `range` of `p`'s text holds nothing but zero-width markers (bookmarks, field and

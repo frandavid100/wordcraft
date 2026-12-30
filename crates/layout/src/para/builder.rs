@@ -142,6 +142,13 @@ fn cluster_face_in(
     db.fallback_for_run(&chars, primary.id(), bold, italic).map(|f| FaceRef::of(&f))
 }
 
+/// The character `face` draws for `c`: Word draws a non-breaking hyphen as the font's hyphen, so a
+/// font without U+2011 draws its U+002D instead of taking it from another font, whose lines may be
+/// taller.
+fn hyphen_in(face: FaceRef, c: char) -> char {
+    if c == wordcraft_doc::para::NB_HYPHEN && !face.covers(c) && face.covers('-') { '-' } else { c }
+}
+
 impl<'a> Builder<'a> {
     /// Displayed form of `c` at run-relative byte `at` (Word › Numeral): one char in, one
     /// char out. `rtl` is the shaping direction; in Context mode `context` (from
@@ -164,7 +171,7 @@ impl<'a> Builder<'a> {
         let mut matched: Option<(usize, bool)> = None;
         for (i, c) in text.char_indices() {
             let rtl = use_levels && levels.get(lbase + i).is_some_and(|l| l % 2 == 1);
-            let c = show(c);
+            let c = hyphen_in(primary, show(c));
             let dc = self.numeral_char(context, i, c, rtl);
             let mark = is_mark(c);
             let complex = match cur {
@@ -605,6 +612,8 @@ impl<'a> Builder<'a> {
                     // Word sets a no-break space as wide as a space; some fonts draw their own
                     // U+00A0 glyph wider. Only the shaping changes: line breaking reads the text.
                     ' '
+                } else if c == wordcraft_doc::para::NB_HYPHEN {
+                    hyphen_in(st.face, c)
                 } else if upper {
                     upper_char(c)
                 } else {
