@@ -164,11 +164,12 @@ fn list_indents(rp: &mut ResolvedPara, p: &Paragraph, env: &ParaEnv) {
     if let Some((_, lvl)) = &env.label {
         let (style_left, style_first) =
             if p.props.numbering.is_some() { (false, false) } else { env.doc.styles.indents_over_list(p.props.style.as_deref().unwrap_or("Normal")) };
-        if !own_left && !style_left {
-            rp.indent_left = lvl.indent;
+        // A level that says nothing about an indent leaves the paragraph its style's.
+        if let Some(left) = lvl.left().filter(|_| !own_left && !style_left) {
+            rp.indent_left = left;
         }
-        if !own_first && !style_first {
-            rp.indent_first = -lvl.hanging;
+        if let Some(hang) = lvl.hang().filter(|_| !own_first && !style_first) {
+            rp.indent_first = -hang;
         }
     } else if p.props.numbering.is_some_and(|n| n.num == 0) {
         if !own_left {

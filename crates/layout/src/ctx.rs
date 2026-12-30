@@ -562,7 +562,7 @@ impl Ctx<'_> {
         let key = Key {
             rev: p.rev,
             width: width.to_bits(),
-            label: label.map(|(t, l)| format!("{t}|{}|{}|{:?}|{:?}|{:?}|{:?}", l.indent, l.hanging, l.suffix, l.align, l.tab, l.chr)),
+            label: label.map(|(t, l)| format!("{t}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", l.left(), l.hang(), l.suffix, l.align, l.tab, l.chr)),
             page_from: if page.is_some() && !self.fields.page_from.is_empty() { hash_of(&self.fields.page_from) } else { 0 },
             page,
             table: table.map(|t| self.table_key(t)).unwrap_or(0),

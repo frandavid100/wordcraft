@@ -3361,6 +3361,27 @@ fn a_list_number_is_never_kerned() {
     assert!((width(1.0) - width(0.0)).abs() < 0.01, "kerned {} vs unkerned {}", width(1.0), width(0.0));
 }
 
+/// A list level that says nothing about an indent leaves the paragraph its style's, as Word does;
+/// a zero that is said takes it away.
+#[test]
+fn a_level_without_indents_leaves_the_styles() {
+    crate::test_fonts();
+    for (unsaid, want) in [([true; 2], 144.0), ([true, false], 144.0), ([false; 2], 72.0)] {
+        let mut d = Document::from_text("X");
+        let numbering = Arc::make_mut(&mut d.numbering);
+        let id = numbering.add_list(wordcraft_doc::ListKind::Numbered);
+        for l in numbering.abstracts.iter_mut().flat_map(|a| &mut a.levels) {
+            l.text.clear();
+            (l.indent, l.hanging, l.unsaid) = (0.0, 0.0, unsaid);
+        }
+        let normal = Arc::make_mut(&mut d.styles).styles.iter_mut().find(|s| s.id == "Normal").unwrap();
+        normal.para.indent_left = Some(72.0);
+        d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 1), &|p| p.numbering = Some(wordcraft_doc::props::NumRef { num: id, level: 0 })).unwrap();
+        let x = lay(&d).caret(&Pos::body(0, 0)).unwrap().x;
+        assert!((x - want).abs() < 0.5, "{unsaid:?}: {x}, not {want}");
+    }
+}
+
 /// #7382: a list flagged to start over after a section break (`w15:restartNumberingAfterBreak`)
 /// does, as in Word for Windows; without the flag it goes on.
 #[test]
