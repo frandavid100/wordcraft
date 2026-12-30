@@ -10795,6 +10795,35 @@ fn body_starts_right_below_a_tall_header() {
     assert!((body - header_bottom - 14.0).abs() < 0.01, "body at {body}, header ends at {header_bottom}");
 }
 
+/// The border of one cell gives room to the whole row, as in Word: a label beside a boxed field is
+/// as far down as the field's text, and the row as much taller.
+#[test]
+fn the_border_of_one_cell_makes_room_in_the_whole_row() {
+    crate::test_fonts();
+    use wordcraft_doc::props::{Border, Borders};
+    let place = |boxed: bool| {
+        let mut d = Document::from_text("");
+        let mut t = wordcraft_doc::Table::new(2, 2, 400.0);
+        t.props.borders = Some(Borders::default());
+        // The label takes two lines, so it and not the field sets the row's height.
+        t.rows[0].cells[0].blocks.push(wordcraft_doc::para_block(wordcraft_doc::Paragraph::with_text("label", Default::default())));
+        if boxed {
+            let line = Some(Border::single(6.0));
+            t.rows[0].cells[1].props.borders = Some(Borders { top: line, ..Default::default() });
+        }
+        d.body.insert(0, Arc::new(wordcraft_doc::Block::Table(t)));
+        let l = lay(&d);
+        let top = |row, cell| l.caret(&Pos { story: StoryRef::Body, path: Path(vec![0, row, cell, 0]), off: 0 }).unwrap().top;
+        (top(0, 0), top(0, 1), top(1, 0))
+    };
+    let (label, field, next) = place(false);
+    let (boxed_label, boxed_field, boxed_next) = place(true);
+    let room = boxed_field - field;
+    assert!(room > 4.0, "{field} → {boxed_field}");
+    assert!((boxed_label - label - room).abs() < 0.01, "{label} → {boxed_label}, the field {room}");
+    assert!((boxed_next - next - room).abs() < 0.01, "{next} → {boxed_next}, the field {room}");
+}
+
 /// A header that takes most of the page doesn't push the text down: Word lays it out from the top
 /// margin, and not a few lines on each of many pages.
 #[test]

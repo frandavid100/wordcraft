@@ -1210,19 +1210,14 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
             .iter()
             .map(|c| c.props.resolved_margins(margins_def))
             .fold((0.0f32, 0.0f32), |(top, bottom), m| (top.max(m[0]), bottom.max(m[2])));
+        let band = |b: Option<Border>| b.filter(Border::is_visible).map_or(0.0, |b| b.width.clamp(0.0, 12.0));
+        // Each cell's borders, and the room they take: Word gives every cell of a row that of the
+        // thickest, as it does with the margins.
+        let mut framed: Vec<(Region, Borders, f32, f32)> = Vec::with_capacity(row.cells.len());
+        let mut fg = row.first_grid();
         for (ci, cell) in row.cells.iter().enumerate() {
-            let span = cell.span();
-            let x0 = colx.get(g).copied().unwrap_or(acc);
-            let x1 = colx.get((g + span).min(ncols)).copied().unwrap_or(acc);
-            // Right to left: grid columns run from the right edge. The margins stay on the sides
-            // they name: Word for Windows keeps a cell's `w:left` (or `w:start`) margin on its
-            // left in a right-to-left table, the cell's and the table's alike, though it draws the
-            // cell's `w:left` border on its right.
-            let (x0, x1) = if rtl { ((acc - x1).max(0.0), (acc - x0).max(0.0)) } else { (x0, x1) };
-            let (x0, x1) = sp.map_or((x0, x1), |sp| sp.inset((x0, x1), x0 <= 0.01, x1 >= acc - 0.01));
-            let m = cell.props.resolved_margins(margins_def);
-            let margins = [row_top, m[1], row_bottom, m[3]];
-            let cw = (x1 - x0 - margins[1] - margins[3]).max(4.0);
+            let (g, span) = (fg, cell.span());
+            fg += span;
             let region = region_of(t, style.as_ref(), ri, g, span, ncols);
             // Conditional formatting, later parts winning (ECMA-376 §17.7.6): whole table, column
             // bands, row bands, first/last column, header/total row, corner cells.
@@ -1233,11 +1228,6 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
                 looks.push((region, region_look(st, region)));
             }
             let look = looks.iter().find(|(r, _)| *r == region).map(|(_, l)| l);
-            let fill = cell.props.shading.or(look.and_then(|l| l.fill));
-            let text = cell_text.iter().find(|(r, _)| *r == region).map(|(_, c)| c);
-            let mut cpath = path.to_vec();
-            cpath.push(ri as u32);
-            cpath.push(ci as u32);
             let parts = look.map(|l| l.borders.as_slice());
             let mut borders = if sp.is_some() {
                 spaced_cell_borders(t, ri, ci, parts, tborders)
@@ -1250,7 +1240,6 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
             }
             // Word keeps the cell's text clear of its top border (and the last row's of its bottom
             // border): the border's width sits on top of the cell margin.
-            let band = |b: Option<Border>| b.filter(Border::is_visible).map_or(0.0, |b| b.width.clamp(0.0, 12.0));
             let (band_t, band_b) = (band(borders.top), if ri + 1 == nrows || sp.is_some() { band(borders.bottom) } else { 0.0 });
             // A shared edge painted by the row above still clears this cell's text and minimum.
             let band_t = if sp.is_some() || band_t > 0.0 || cell.props.vmerge == VMerge::Continue {
@@ -1269,6 +1258,34 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
                     .map(|above| band(above.borders.bottom))
                     .fold(0.0, f32::max)
             };
+            framed.push((region, borders, band_t, band_b));
+        }
+        let row_band = framed
+            .iter()
+            .zip(&row.cells)
+            .filter(|(_, c)| c.props.vmerge != VMerge::Continue)
+            .fold((0.0f32, 0.0f32), |(t, b), (f, _)| (t.max(f.2), b.max(f.3)));
+        for (ci, cell) in row.cells.iter().enumerate() {
+            let span = cell.span();
+            let x0 = colx.get(g).copied().unwrap_or(acc);
+            let x1 = colx.get((g + span).min(ncols)).copied().unwrap_or(acc);
+            // Right to left: grid columns run from the right edge. The margins stay on the sides
+            // they name: Word for Windows keeps a cell's `w:left` (or `w:start`) margin on its
+            // left in a right-to-left table, the cell's and the table's alike, though it draws the
+            // cell's `w:left` border on its right.
+            let (x0, x1) = if rtl { ((acc - x1).max(0.0), (acc - x0).max(0.0)) } else { (x0, x1) };
+            let (x0, x1) = sp.map_or((x0, x1), |sp| sp.inset((x0, x1), x0 <= 0.01, x1 >= acc - 0.01));
+            let m = cell.props.resolved_margins(margins_def);
+            let margins = [row_top, m[1], row_bottom, m[3]];
+            let cw = (x1 - x0 - margins[1] - margins[3]).max(4.0);
+            let Some(&(region, borders, band_t, band_b)) = framed.get(ci) else { break };
+            let (band_t, band_b) = if cell.props.vmerge == VMerge::Continue { (band_t, band_b) } else { row_band };
+            let look = looks.iter().find(|(r, _)| *r == region).map(|(_, l)| l);
+            let fill = cell.props.shading.or(look.and_then(|l| l.fill));
+            let text = cell_text.iter().find(|(r, _)| *r == region).map(|(_, c)| c);
+            let mut cpath = path.to_vec();
+            cpath.push(ri as u32);
+            cpath.push(ci as u32);
             // The table's own borders frame the whole table, outside the gaps.
             let gap = sp.map_or([0.0; 2], |sp| {
                 let (first, last) = (ri == 0, ri + 1 == nrows);
