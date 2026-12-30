@@ -495,7 +495,7 @@ fn first_row_left_border(t: &Table, borders: &Borders, cell: usize) -> f32 {
     let table_side = |b: Borders| if cell == 0 { b.left } else { b.inside_v };
     let own = row.and_then(|r| r.cells.get(cell)).and_then(|c| c.props.borders.and_then(|b| b.left));
     let exception = row.and_then(|r| r.props.exceptions.as_ref()).and_then(|e| e.borders).and_then(table_side);
-    own.or(exception).or(table_side(*borders)).filter(Border::is_visible).map_or(0.0, |b| b.width.clamp(0.0, 12.0))
+    own.or(exception).or(table_side(*borders)).filter(Border::is_visible).map_or(0.0, |b| b.full_width().clamp(0.0, 12.0))
 }
 
 fn first_cell_left_margin_in(t: &Table, def: [f32; 4]) -> f32 {
@@ -1222,7 +1222,7 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
             .iter()
             .map(|c| c.props.resolved_margins(margins_def))
             .fold((0.0f32, 0.0f32), |(top, bottom), m| (top.max(m[0]), bottom.max(m[2])));
-        let band = |b: Option<Border>| b.filter(Border::is_visible).map_or(0.0, |b| b.width.clamp(0.0, 12.0));
+        let band = |b: Option<Border>| b.filter(Border::is_visible).map_or(0.0, |b| b.full_width().clamp(0.0, 12.0));
         // Each cell's borders, and the room they take: Word gives every cell of a row that of the
         // thickest, as it does with the margins.
         let mut framed: Vec<(Region, Borders, f32, f32)> = Vec::with_capacity(row.cells.len());
@@ -1836,7 +1836,7 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
                 // clips them, as Word does, rather than letting them run past its edges.
                 clip: (exact && c.h > span_h + 0.01) || (t.props.fixed && c.w - c.margins[1] - c.margins[3] < 4.0),
             });
-            let top = c.gap[0] + c.margins[0] + top.map_or(0.0, |b| b.width.clamp(0.0, 12.0));
+            let top = c.gap[0] + c.margins[0] + top.map_or(0.0, |b| b.full_width().clamp(0.0, 12.0));
             // Every item of a row is in one of its cells: the table's own borders go in the last.
             if ci + 1 == ncells && spaced.get(ri).copied().unwrap_or(false) {
                 push_table_frame(&mut items, &frame, (total, rh), (ri == 0, ri + 1 == t.rows.len()));

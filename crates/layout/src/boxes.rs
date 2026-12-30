@@ -910,7 +910,7 @@ pub(crate) fn joined(doc: &Document, blocks: &Blocks, i: usize, j: Option<usize>
 /// text plus its width (Word).
 fn border_room(b: Option<Border>) -> f32 {
     b.filter(Border::is_visible).map_or(0.0, |b| {
-        let extent = b.space + b.width;
+        let extent = b.space + b.full_width();
         if extent.is_finite() { extent.max(0.0) } else { 0.0 }
     })
 }
@@ -1175,12 +1175,12 @@ pub(crate) fn push_para(
     if let Some(b) = &pl.rp.borders {
         // All four lines lie beyond their distance from the text (`lx`, `rx`: the side lines'
         // outer edges); `box_rules` runs the top and bottom over the side lines to those edges.
-        let half = |o: Option<Border>| o.filter(Border::is_visible).map_or(0.0, |t| t.width / 2.0);
+        let half = |o: Option<Border>| o.filter(Border::is_visible).map_or(0.0, |t| t.full_width() / 2.0);
         let (cl, cr) = (lx + half(b.left), rx - half(b.right));
         let tb = b.top.filter(|t| e.top > 0.0 && t.is_visible());
         let bb = b.bottom.filter(|t| e.bottom > 0.0 && t.is_visible());
-        let ty = tb.map_or(top, |t| y_own - t.space - t.width / 2.0);
-        let by = bb.map_or(bottom, |t| y + h + t.space + t.width / 2.0);
+        let ty = tb.map_or(top, |t| y_own - t.space - t.full_width() / 2.0);
+        let by = bb.map_or(bottom, |t| y + h + t.space + t.full_width() / 2.0);
         // Open at the top where it goes on over the shared line.
         box_rules(items, (cl, ty, cr, by), [tb, bb, b.left, b.right], [e.joined[0] || shared, e.joined[1]]);
     }

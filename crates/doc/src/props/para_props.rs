@@ -282,6 +282,15 @@ impl Border {
     pub fn is_visible(&self) -> bool {
         self.style != BorderStyle::None && self.width > 0.0
     }
+    /// The room the whole border takes across, points: `width` is that of each of its lines, and
+    /// of the gaps between them (Word).
+    pub fn full_width(&self) -> f32 {
+        match self.style {
+            BorderStyle::Double => 3.0 * self.width,
+            BorderStyle::Triple => 5.0 * self.width,
+            _ => self.width,
+        }
+    }
 }
 
 /// Borders on the four sides (plus inner borders for tables and runs of bordered paragraphs).

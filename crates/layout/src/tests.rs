@@ -3382,6 +3382,33 @@ fn a_level_without_indents_leaves_the_styles() {
     }
 }
 
+/// A double line is as thick as its two lines and the gap between them, a triple one as its three
+/// lines and two gaps: what is below a paragraph or a table closed by one starts that much lower.
+#[test]
+fn a_double_border_takes_the_room_of_both_lines() {
+    crate::test_fonts();
+    use wordcraft_doc::props::{Border, BorderStyle, Borders};
+    let below = |style, in_table: bool| {
+        let mut d = Document::from_text("A\nBelow");
+        let line = Borders { bottom: Some(Border { style, ..Border::single(2.0) }), ..Default::default() };
+        if in_table {
+            let mut t = wordcraft_doc::Table::new(1, 1, 200.0);
+            t.rows[0].cells[0].props.borders = Some(line);
+            d.body[0] = Arc::new(Block::Table(t));
+        } else {
+            d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 1), &|p| p.borders = Some(line)).unwrap();
+        }
+        lay(&d).caret(&Pos::body(1, 0)).unwrap().top
+    };
+    for in_table in [false, true] {
+        let single = below(BorderStyle::Single, in_table);
+        for (style, more) in [(BorderStyle::Double, 4.0), (BorderStyle::Triple, 8.0)] {
+            let y = below(style, in_table);
+            assert!((y - single - more).abs() < 0.1, "{style:?} in_table={in_table}: {single} {y}");
+        }
+    }
+}
+
 /// #7382: a list flagged to start over after a section break (`w15:restartNumberingAfterBreak`)
 /// does, as in Word for Windows; without the flag it goes on.
 #[test]
