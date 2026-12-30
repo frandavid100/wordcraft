@@ -59,7 +59,10 @@ struct Breaker<'e> {
     /// The document grid's line pitch, for paragraphs that snap to it.
     grid: Option<Grid>,
     bidi: bool,
+    /// The height a row is tried at beside floating objects: a line of the mark's font, or the
+    /// picture the row starts with where that is taller ([`Self::row_height`]).
     est_h: f32,
+    text_h: f32,
     table_h: f32,
     first_x0: Option<f32>,
     hcache: Vec<(u32, u32, f32)>,
@@ -332,6 +335,7 @@ impl<'e> Breaker<'e> {
             grid: Some(env.grid).filter(|g| g.line.is_some() && rp.snap_to_grid),
             bidi: rp.bidi || !pl.bidi_levels.is_empty(),
             est_h,
+            text_h: est_h,
             // Exact spacing fixes the table-contact boundary even when the mark has other metrics.
             // Keep the existing estimate for shapes and for non-exact spacing.
             table_h: if let LineSpacing::Exactly(h) = rp.line_spacing { h } else { est_h },
@@ -386,6 +390,19 @@ impl<'e> Breaker<'e> {
         }
     }
 
+    /// The height to keep clear of floating objects for the next row: that of the picture it
+    /// starts with, which an object further down than a line of text also stands beside.
+    fn row_height(&self, pl: &ParaLayout) -> f32 {
+        let anchor = |c: &&Cluster| matches!(c.kind, ClKind::Marker) || (matches!(c.kind, ClKind::Object(_)) && c.adv == 0.0 && c.obj_h == 0.0);
+        let first = pl.clusters.get(self.i..).into_iter().flatten().find(|c| !anchor(c));
+        match first {
+            Some(c) if matches!(c.kind, ClKind::Object(_)) && !matches!(self.rp.line_spacing, LineSpacing::Exactly(_)) => {
+                self.text_h.max(c.obj_h + c.obj_d.max(0.0))
+            }
+            _ => self.text_h,
+        }
+    }
+
     /// The left edge of the row's first span: the indent, behind a drop cap on its lines.
     fn row_left(&self, pl: &ParaLayout) -> f32 {
         let lo = if self.first { self.first_indent() } else { self.rp.indent_left };
@@ -402,6 +419,10 @@ impl<'e> Breaker<'e> {
         let narrowed = !self.row_rest.is_empty();
         if let Some((left, right)) = self.row_rest.pop_front() {
             return (left, right, narrowed);
+        }
+        self.est_h = self.row_height(pl);
+        if !matches!(self.rp.line_spacing, LineSpacing::Exactly(_)) {
+            self.table_h = self.est_h;
         }
         let (mut guard, mut slots) = (0, 0);
         loop {
@@ -1015,7 +1036,7 @@ impl<'e> Breaker<'e> {
     fn finish(mut self, pl: &mut ParaLayout) {
         self.hang_drop_cap(pl);
         pl.height = self.top;
-        pl.row_est = self.est_h;
+        pl.row_est = self.text_h;
         pl.lines = std::mem::take(&mut self.lines);
         let label_shift = self.label_shifts.get(pl.label_line()).copied().unwrap_or(0.0);
         if let Some(lab) = pl.label.as_mut() {

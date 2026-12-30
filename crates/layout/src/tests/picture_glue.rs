@@ -225,3 +225,23 @@ fn a_floating_object_after_trailing_spaces_leaves_them_out_of_the_alignment() {
         assert_eq!(left(true), left(false), "{align:?}");
     }
 }
+
+/// A row that starts with a picture stands beside an object that reaches it only further down
+/// than a line of text would, not over it.
+#[test]
+fn a_tall_picture_stands_beside_a_box_lower_than_a_line_of_text() {
+    crate::test_fonts();
+    let start = |boxed: bool| {
+        let mut d = Document::from_text("Text");
+        let left = d.last_section.margin_left;
+        if boxed {
+            let float = wordcraft_doc::para::Float { wrap: wordcraft_doc::para::Wrap::Square, ..page_float(left, d.last_section.margin_top + 40.0) };
+            d.insert_object(&Pos::body(0, 0), picture(80.0, 60.0, float), &Default::default()).unwrap();
+        }
+        let at = if boxed { '\u{fffc}'.len_utf8() } else { 0 };
+        d.insert_object(&Pos::body(0, at), picture(120.0, 100.0, Default::default()), &Default::default()).unwrap();
+        lay(&d).caret(&Pos::body(0, at)).unwrap().x - left
+    };
+    let (alone, beside) = (start(false), start(true));
+    assert!(alone < 1.0 && beside >= 80.0, "{alone} {beside}");
+}

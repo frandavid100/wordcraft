@@ -58,6 +58,22 @@ mod tests {
         assert_eq!(Rgb::parse("ff0000"), Some(Rgb(255, 0, 0)));
     }
 
+    /// Text said to have no shading has none whatever its style says, until something shades it.
+    #[test]
+    fn a_stated_lack_of_shading_replaces_the_styles() {
+        let shade = Some(Rgb(1, 2, 3));
+        let (shaded, none) = (CharProps { shading: shade, ..Default::default() }, CharProps { no_shading: Some(true), ..Default::default() });
+        let r = shaded.clone().overlaid(&none);
+        assert_eq!((r.shading, r.no_shading), (None, Some(true)));
+        let r = none.overlaid(&shaded);
+        assert_eq!((r.shading, r.no_shading), (shade, None));
+        let (shaded, none) = (ParaProps { shading: shade, ..Default::default() }, ParaProps { no_shading: Some(true), ..Default::default() });
+        let r = shaded.clone().overlaid(&none);
+        assert_eq!((r.shading, r.no_shading), (None, Some(true)));
+        let r = none.overlaid(&shaded);
+        assert_eq!((r.shading, r.no_shading), (shade, None));
+    }
+
     #[test]
     fn overlay_keeps_unset() {
         let base = CharProps { bold: Some(true), size: Some(12.0), ..Default::default() };

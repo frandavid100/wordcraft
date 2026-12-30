@@ -163,7 +163,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .key(super::non_mac("Mod+Alt+H")),
         CommandSpec::new("format.shading", "Character Shading", "Home › Font", |s, v| {
             let c = p::str(v, "color").and_then(Rgb::parse);
-            apply(s, &|x| x.shading = c)
+            apply(s, &|x| (x.shading, x.no_shading) = (c, c.is_none().then_some(true)))
         })
         .params(r#"{"color": "RRGGBB" | null}"#),
         CommandSpec::new("format.changeCase", "Change Case", "Home › Font", change_case)

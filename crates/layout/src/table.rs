@@ -1293,7 +1293,7 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
             let Some(&(region, borders, band_t, band_b)) = framed.get(ci) else { break };
             let (band_t, band_b) = if cell.props.vmerge == VMerge::Continue { (band_t, band_b) } else { row_band };
             let look = looks.iter().find(|(r, _)| *r == region).map(|(_, l)| l);
-            let fill = cell.props.shading.or(look.and_then(|l| l.fill));
+            let fill = cell.props.shading.or(look.filter(|_| cell.props.no_shading != Some(true)).and_then(|l| l.fill));
             let text = cell_text.iter().find(|(r, _)| *r == region).map(|(_, c)| c);
             let mut cpath = path.to_vec();
             cpath.push(ri as u32);

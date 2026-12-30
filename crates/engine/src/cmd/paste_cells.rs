@@ -318,7 +318,7 @@ impl CellFormatting {
     /// The width, merge and tracked-change records stay the destination cell's own.
     fn apply(self, dest: &mut CellProps, src: &CellProps) {
         if matches!(self, Self::Source) {
-            dest.shading = src.shading;
+            (dest.shading, dest.no_shading) = (src.shading, src.no_shading);
             dest.borders = src.borders;
             dest.valign = src.valign;
             dest.margins = src.margins;
