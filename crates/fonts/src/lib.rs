@@ -212,7 +212,7 @@ fn shape_dir(
         let Some(sub) = text.get(r.clone()) else { continue };
         let mut buf = Buffer::new();
         for (i, c) in sub.char_indices() {
-            buf.push(map(c) as u32, (r.start + i) as u32);
+            buf.push(without_separator(map(c)) as u32, (r.start + i) as u32);
         }
         // After the text: adding to a buffer clears what follows it.
         let around = around.at_edges_of(text, &r);
@@ -239,13 +239,20 @@ fn shape_dir(
     out
 }
 
+/// Unicode's line and paragraph separators, left in a document by text pasted into it, have no
+/// glyph in nearly any font and drew a box: they are shaped as a zero-width space, which draws
+/// nothing.
+fn without_separator(c: char) -> char {
+    if matches!(c, '\u{2028}' | '\u{2029}') { '\u{200B}' } else { c }
+}
+
 /// One glyph per character straight from the cmap, for a run the shaper could not do.
 fn cmap_glyphs(face: &FontFace, text: &str, base: usize, map: &impl Fn(char) -> char, out: &mut Vec<ShapedGlyph>) {
     let Some(f) = face.skrifa() else { return };
     let cmap = f.charmap();
     let gm = f.glyph_metrics(Size::unscaled(), face.location());
     for (i, c) in text.char_indices() {
-        let g = cmap.map(map(c)).unwrap_or_default();
+        let g = cmap.map(without_separator(map(c))).unwrap_or_default();
         let adv = gm.advance_width(g).unwrap_or(face.upem as f32 * 0.5);
         out.push(ShapedGlyph { gid: g.to_u32(), cluster: base + i, x_advance: adv.round() as i32, x_offset: 0, y_offset: 0 });
     }
@@ -358,6 +365,15 @@ mod tests {
         assert_eq!(g.len(), 5);
         assert_eq!(g.iter().map(|g| g.cluster).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
         assert!(g.iter().all(|g| g.x_advance > 0 && g.gid != 0));
+    }
+
+    /// A line separator pasted into a document drew the box of a character the font lacks.
+    #[test]
+    fn a_line_separator_takes_no_room() {
+        let face = FontDb::global().face(DEFAULT_FAMILY, "Regular");
+        let width = |t: &str| shape(&face, t, &[], |c| c).iter().map(|g| g.x_advance).sum::<i32>();
+        assert_eq!(width("a b"), width("a \u{2028}b"));
+        assert_eq!(width("ab"), width("ab\u{2029}"));
     }
 
     /// Shaping with a plan kept from an earlier run gives what the shaper's own plan gives.
