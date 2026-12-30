@@ -874,7 +874,7 @@ fn set_shape(s: &mut Session, pos: &Pos, found: &InkShape) -> Result<(), CmdErro
     let [bx, by, bw, bh] = found.bounds();
     let (bw, bh) = (bw.max(1.0), bh.max(1.0));
     let outline = |pts: Vec<[f32; 2]>, closed: bool| {
-        Some(Arc::new(Freeform { w: bw, h: bh, paths: vec![FreePath { pts, closed }], ..Default::default() }.sanitized()))
+        Some(Arc::new(Freeform { w: bw, h: bh, paths: vec![FreePath { pts, closed, ..FreePath::default() }], ..Default::default() }.sanitized()))
     };
     let local = |c: &[[f32; 2]]| c.iter().map(|[x, y]| [x - bx, y - by]).collect::<Vec<_>>();
     let (new_kind, geometry) = match found {
@@ -894,6 +894,7 @@ fn set_shape(s: &mut Session, pos: &Pos, found: &InkShape) -> Result<(), CmdErro
     *kind = new_kind;
     *freeform = geometry;
     extra.odf_geometry = None;
+    extra.preset = None;
     *fill = None;
     let [_, _, raw_w, raw_h] = found.bounds();
     (*w, *h) = if matches!(found, InkShape::Arrow { .. }) { (raw_w, raw_h) } else { (bw, bh) };

@@ -118,7 +118,7 @@ fn freeform_fill_keeps_outline() {
             *freeform = Some(std::sync::Arc::new(Freeform {
                 w: 24.0,
                 h: 24.0,
-                paths: vec![FreePath { pts: vec![[0.0, 0.0], [24.0, 0.0], [24.0, 24.0], [0.0, 24.0]], closed: true }],
+                paths: vec![FreePath { pts: vec![[0.0, 0.0], [24.0, 0.0], [24.0, 24.0], [0.0, 24.0]], closed: true, ..Default::default() }],
                 alpha: 0.25,
                 ..Default::default()
             }));

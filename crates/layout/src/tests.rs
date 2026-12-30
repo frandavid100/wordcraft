@@ -7943,7 +7943,7 @@ fn freeform_arrow_end_draws_at_the_last_point() {
         freeform: Some(Arc::new(Freeform {
             w: 60.0,
             h: 40.0,
-            paths: vec![FreePath { pts: vec![[0.0, 40.0], [60.0, 0.0]], closed: false }],
+            paths: vec![FreePath { pts: vec![[0.0, 40.0], [60.0, 0.0]], closed: false, ..Default::default() }],
             ..Default::default()
         })),
         effects: Default::default(),
@@ -13544,7 +13544,7 @@ fn automatic_text_in_a_light_ellipse_or_freeform_over_dark_shading_stays_black()
     let blob = std::sync::Arc::new(Freeform {
         w: 200.0,
         h: 80.0,
-        paths: vec![FreePath { pts: vec![[0.0, 40.0], [100.0, 0.0], [200.0, 40.0], [100.0, 80.0]], closed: true }],
+        paths: vec![FreePath { pts: vec![[0.0, 40.0], [100.0, 0.0], [200.0, 40.0], [100.0, 80.0]], closed: true, ..Default::default() }],
         alpha: 1.0,
         ..Default::default()
     });

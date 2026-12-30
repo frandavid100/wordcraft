@@ -10,7 +10,7 @@ fn freeform_fill_has_own_alpha() {
             let freeform = Freeform {
                 w: 24.0,
                 h: 24.0,
-                paths: vec![FreePath { pts: vec![[0.0, 0.0], [24.0, 0.0], [24.0, 24.0]], closed }],
+                paths: vec![FreePath { pts: vec![[0.0, 0.0], [24.0, 0.0], [24.0, 24.0]], closed, ..FreePath::default() }],
                 alpha: 0.25,
                 ..Default::default()
             };
@@ -80,4 +80,42 @@ fn other_path_alpha_defaults() {
     assert!(out.iter().all(
         |item| matches!(item, Draw::Path { fill, .. } if fill.as_ref().is_none_or(|paint| matches!(paint, Paint::Solid(_, alpha) if *alpha == 1.0)))
     ));
+}
+
+/// A path that is only filled has no outline, one that is only drawn no fill, and one joined to
+/// the path before it is part of the same figure.
+#[test]
+fn a_freeforms_paths_are_painted_as_each_says() {
+    let square = |a: f32, b: f32| vec![[a, a], [b, a], [b, b], [a, b]];
+    let path = |pts| FreePath { pts, closed: true, ..FreePath::default() };
+    let freeform = Freeform {
+        w: 24.0,
+        h: 24.0,
+        paths: vec![
+            FreePath { no_stroke: true, ..path(square(0.0, 24.0)) },
+            FreePath { joined: true, ..path(square(6.0, 18.0)) },
+            FreePath { no_fill: true, ..path(square(0.0, 24.0)) },
+        ],
+        ..Default::default()
+    };
+    let fill = wordcraft_doc::fill::Fill::solid(Rgb(1, 2, 3));
+    let look = ShapeLook {
+        kind: ShapeKind::Freeform,
+        fill: Some(&fill),
+        stroke: Some(Rgb::BLACK),
+        stroke_width: 1.0,
+        effects: Default::default(),
+        freeform: Some(&freeform),
+        extra: &Default::default(),
+    };
+    let mut out = Vec::new();
+    shape_draws(Rect::new(0.0, 0.0, 24.0, 24.0), &look, &DisplayOptions::default(), &mut out);
+    let got: Vec<_> = out
+        .iter()
+        .map(|d| match d {
+            Draw::Path { segs, fill, stroke, .. } => (segs.iter().filter(|s| matches!(s, PathSeg::Move(..))).count(), fill.is_some(), stroke.is_some()),
+            d => panic!("{d:?}"),
+        })
+        .collect();
+    assert_eq!(got, [(2, true, false), (1, false, true)]);
 }

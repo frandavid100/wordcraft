@@ -898,3 +898,20 @@ fn a_fitted_box_keeps_its_text_height_over_a_share_of_a_height() {
     let (shared, own) = (fitted(true), fitted(false));
     assert!((shared - own).abs() < 0.01 && own < 200.0, "{shared}, not {own}");
 }
+
+/// A shape that isn't a rectangle keeps its text in the rectangle its geometry gives.
+#[test]
+fn text_stays_in_the_area_the_shape_gives_it() {
+    crate::test_fonts();
+    let at = |area| {
+        let mut d = Document::from_text("Body");
+        let id = text_box(&mut d, 0, "Text in the box that is long enough to need more than one line of it", 200.0, 100.0, TextBody { area, ..Default::default() });
+        let l = lay(&d);
+        let (frame, found) = (frame_of(&l, id), lines(&l, id));
+        let (x, y, _, _, last) = found[0];
+        (x - frame.x, y - frame.y, last)
+    };
+    let (whole, inner) = (at(None), at(Some([25_000, 50_000, 25_000, 0])));
+    assert!((inner.0 - whole.0 - 50.0).abs() < 0.01 && (inner.1 - whole.1 - 50.0).abs() < 0.01, "{whole:?} {inner:?}");
+    assert!(inner.2 > whole.2, "narrower: {whole:?} {inner:?}");
+}

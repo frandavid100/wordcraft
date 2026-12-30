@@ -77,7 +77,7 @@ pub(crate) fn shown_story(ctx: &mut Ctx, id: u32) -> u32 {
 /// says, inside its internal margins.
 fn frame(body: &TextBody, w: f32, h: f32) -> (f32, f32) {
     let (w, h) = (wordcraft_geom::finite(w), wordcraft_geom::finite(h));
-    let [l, t, r, b] = body.insets_pt();
+    let [l, t, r, b] = body.insets_in(w, h);
     let (along, across) = match body.vert.turn() {
         TextDirection::Horizontal => (w - l - r, h - t - b),
         _ => (h - t - b, w - l - r),
@@ -156,7 +156,9 @@ pub(crate) fn fitted_height(ctx: &mut Ctx, id: u32, w: f32) -> Option<f32> {
     (ctx.counters, ctx.eq_count) = snap;
     ctx.boxes.leave();
     let [_, t, _, b] = body.insets_pt();
-    let h = extent(&items) + t + b;
+    // The part of its height the shape keeps free of text grows with it.
+    let [_, at, _, ab] = body.area.unwrap_or_default().map(|v| v.min(100_000) as f32 / 100_000.0);
+    let h = (extent(&items) + t + b) / (1.0 - at - ab).max(0.1);
     h.is_finite().then_some(h)
 }
 
@@ -170,7 +172,7 @@ fn place(mut items: Vec<Placed>, body: &TextBody, rect: Rect, across: f32) -> Ve
         VAlign::Bottom => (across - used).max(0.0),
     };
     let turn = body.vert.turn();
-    let [l, t, r, b] = body.insets_pt();
+    let [l, t, r, b] = body.insets_in(rect.w, rect.h);
     let (ox, oy) = match turn {
         TextDirection::Horizontal => (rect.x + l, rect.y + t + off),
         // Top-to-bottom lines stack from the right edge, bottom-to-top ones from the left.

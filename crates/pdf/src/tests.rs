@@ -3701,7 +3701,7 @@ fn zero_width_connector_dashes() {
                 std::sync::Arc::new(wordcraft_doc::freeform::Freeform {
                     w: 70.0,
                     h: 28.0,
-                    paths: vec![wordcraft_doc::freeform::FreePath { pts: vec![[0.0, 0.0], [70.0, 0.0], [70.0, 28.0]], closed: true }],
+                    paths: vec![wordcraft_doc::freeform::FreePath { pts: vec![[0.0, 0.0], [70.0, 0.0], [70.0, 28.0]], closed: true, ..Default::default() }],
                     ..Default::default()
                 })
             }),

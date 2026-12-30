@@ -208,7 +208,9 @@ pub(super) fn shape_draws(rect: Rect, look: &ShapeLook, opts: &DisplayOptions, o
         return;
     }
     let width = if stroke_width.is_finite() { stroke_width.clamp(0.0, 200.0) } else { 0.75 };
-    for (pts, closed) in f.placed(rect.x, rect.y, rect.w, rect.h) {
+    for (path, (pts, closed)) in f.paths.iter().zip(f.placed(rect.x, rect.y, rect.w, rect.h)) {
+        let stroke = stroke.filter(|_| !path.no_stroke);
+        let fill = fill.as_ref().filter(|_| !path.no_fill);
         if f.is_ink() || (!closed && fill.is_none()) {
             if let Some(color) = stroke {
                 let mut pts: Vec<(f32, f32)> = pts.iter().map(|[x, y]| (*x, *y)).collect();
@@ -232,10 +234,18 @@ pub(super) fn shape_draws(rect: Rect, look: &ShapeLook, opts: &DisplayOptions, o
         if closed {
             segs.push(PathSeg::Close);
         }
+        // One figure with the path before it: filled together, so a path the other way around is
+        // a hole.
+        if path.joined
+            && let Some(Draw::Path { segs: figure, .. }) = out.last_mut()
+        {
+            figure.append(&mut segs);
+            continue;
+        }
         let width = path_stroke_width(width);
         out.push(Draw::Path {
             segs,
-            fill: if closed { fill.clone() } else { None },
+            fill: if closed { fill.cloned() } else { None },
             stroke,
             stroke_width: width,
             dash: extra.dash.pattern_with_cap(width, extra.cap),
