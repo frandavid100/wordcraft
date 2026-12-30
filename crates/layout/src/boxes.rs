@@ -999,8 +999,12 @@ fn border_group(doc: &Document, a: &Paragraph, b: &Paragraph, table: Option<&wor
     if [a, b].iter().any(|p| p.section.is_some() && p.text.is_empty()) {
         return false;
     }
-    let (a, b) = (doc.styles.resolve_para_in(&a.props, table), doc.styles.resolve_para_in(&b.props, table));
-    a.borders.is_some() && a.borders == b.borders && a.indent_left == b.indent_left && a.indent_right == b.indent_right
+    let a = doc.styles.resolve_para_in(&a.props, table);
+    if a.borders.is_none() {
+        return false;
+    }
+    let b = doc.styles.resolve_para_in(&b.props, table);
+    a.borders == b.borders && a.indent_left == b.indent_left && a.indent_right == b.indent_right
 }
 
 /// Whether paragraph `i` of `blocks` and the one at `j` are of one border group.

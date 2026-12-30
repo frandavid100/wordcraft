@@ -503,6 +503,9 @@ pub(crate) fn anchor_floats(
 /// after `fit`, in order: Word draws them on the page their anchor line is on (#4250). `first`: `p`
 /// is the document's first block.
 pub(crate) fn late_floats(p: &Paragraph, pl: &ParaLayout, fit: usize, first: bool) -> Vec<usize> {
+    if !p.objects.iter().any(|o| floating(o).is_some()) {
+        return Vec::new();
+    }
     let lines = anchor_lines(p, pl, first);
     let late =
         |(oi, o): (usize, &InlineObject)| (floating(o).is_some() && lines.get(oi).copied().flatten().is_some_and(|li| li >= fit)).then_some(oi);
@@ -904,6 +907,10 @@ pub(crate) struct ObjectPlacement<'a> {
 /// worked out from `at`. Returns what goes behind the text, and what goes in front.
 pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed>, Vec<Placed>) {
     let ObjectPlacement { story, path, p, pl, lines: (l0, l1), origin: (x, y), at, floats, depth } = *req;
+    // Most paragraphs have nothing to place: don't look for it in their clusters.
+    if !p.objects.iter().any(|o| o.frame().is_some()) {
+        return (Vec::new(), Vec::new());
+    }
     // Each object's items (behind the text, in front), with its stacking order: drawn lowest
     // first once all are placed, as Word stacks floating objects by `relativeHeight`, not by
     // their order in the paragraph. Inline objects and objects without one keep their order.
