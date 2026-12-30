@@ -1119,6 +1119,33 @@ fn picture_effects_are_drawn() {
     assert!(matches!(img.pixel(150, 350), [r, g, b, 255] if r == g && g == b && r > 0 && r < 200));
 }
 
+/// A picture bullet is drawn in the place of its character, as tall as the bullet's font and in its
+/// proportions; one whose picture is missing shows the character.
+#[test]
+fn a_picture_bullet_is_drawn_in_its_characters_place() {
+    let draws = |picture: bool| {
+        let mut d = Document::from_text("Item");
+        let red = image::DynamicImage::from(image::RgbImage::from_pixel(8, 4, image::Rgb([200, 0, 0])));
+        let media = d.add_media(wordcraft_geom::picture::encode_format(&red, image::ImageFormat::Png).unwrap(), "png");
+        let media = if picture { media } else { "gone.png".into() };
+        let numbering = std::sync::Arc::make_mut(&mut d.numbering);
+        let num = numbering.try_add_list(wordcraft_doc::ListKind::Bullet).unwrap();
+        let level = &mut numbering.abstracts.last_mut().unwrap().levels[0];
+        level.picture = Some(wordcraft_doc::numbering::BulletPicture { media, w: 400.0, h: 200.0 });
+        level.chr.size = Some(20.0);
+        let p = d.para_mut(wordcraft_doc::StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap();
+        p.props.numbering = Some(wordcraft_doc::props::NumRef { num, level: 0 });
+        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
+        wordcraft_layout::display::page_display(&d, &l.pages[0], &Default::default())
+    };
+    let glyphs = |draws: &[Draw]| draws.iter().filter(|d| matches!(d, Draw::Glyphs { .. })).count();
+    let (shown, missing) = (draws(true), draws(false));
+    assert_eq!((glyphs(&shown), glyphs(&missing)), (1, 2));
+    let rect = shown.iter().find_map(|d| if let Draw::Image { rect, .. } = d { Some(*rect) } else { None }).unwrap();
+    assert_eq!((rect.w, rect.h), (40.0, 20.0));
+    assert!(!missing.iter().any(|d| matches!(d, Draw::Image { .. })));
+}
+
 /// A letterhead's page frame (a `frame` shape in the header) is drawn as a border with a hole,
 /// not a filled box over the whole page.
 #[test]

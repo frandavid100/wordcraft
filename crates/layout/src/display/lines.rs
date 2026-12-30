@@ -594,7 +594,19 @@ fn draw_label_and_hyphen(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
             }
             return draw_hyphen(ctx, out);
         }
-        for run in &label.runs {
+        if let Some((media, height)) = &label.picture {
+            out.push(Draw::Image {
+                rect: Rect::new(gx, ctx.base - height, label.width, *height),
+                media: media.clone(),
+                crop: [0.0; 4],
+                link: None,
+                alpha: ctx.alpha,
+                alt: String::new(),
+                fx: Default::default(),
+                decorative: true,
+            });
+        }
+        for run in label.runs.iter().filter(|_| label.picture.is_none()) {
             let Some(style) = ctx.pl.styles.get(run.style as usize) else { continue };
             let color = del_color.unwrap_or_else(|| ctx.ink(&style.rc.color, ctx.under));
             // Each deleted character shows as #.

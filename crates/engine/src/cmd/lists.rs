@@ -66,11 +66,16 @@ pub fn level_json(l: &Level) -> Value {
 /// `base` changed by the fields `v` gives.
 pub fn level_from(mut l: Level, i: usize, v: &Value) -> Level {
     let pt = |k: &str| p::f32(v, k).map(|x| x.clamp(-1584.0, 1584.0));
+    let label = (l.format, l.text.clone());
     if let Some(f) = p::str(v, "format") {
         l.format = NumFormat::from_ooxml(f);
     }
     if let Some(t) = p::str(v, "text") {
         l.text = t.chars().take(64).collect();
+    }
+    // Another number or character takes the place of a picture bullet.
+    if label != (l.format, l.text.clone()) {
+        l.picture = None;
     }
     if let Some(s) = p::u64(v, "start") {
         l.start = s.min(32_767) as u32;

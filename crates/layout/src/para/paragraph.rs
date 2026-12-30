@@ -706,7 +706,19 @@ fn list_label(cx: &Cx, b: &mut Builder, mark_style: u32) -> Option<Label> {
         x += c.adv;
     }
     let font_notice = b.merge_font_notices(cl.clusters.iter().map(|cluster| cluster.font_notice));
-    Some(Label { text: shown(text), ascent, style, glyphs, runs, x: 0.0, width: x, font_notice })
+    let mut label = Label { text: shown(text), ascent, style, glyphs, runs, x: 0.0, width: x, font_notice, picture: None };
+    // A picture bullet is as tall as the bullet's font. One whose picture is missing shows the
+    // level's character.
+    let size = b.styles.get(style as usize).map_or(0.0, |s| s.size);
+    if let Some(p) = lvl.picture.as_ref().filter(|p| p.w > 0.0 && p.h > 0.0 && cx.env.doc.media.contains_key(&p.media)) {
+        label.width = (size * p.w / p.h).min(size * 8.0);
+        label.picture = Some((p.media.clone(), label.width * p.h / p.w));
+        label.glyphs.clear();
+        for run in &mut label.runs {
+            run.glyphs = 0..0;
+        }
+    }
+    Some(label)
 }
 
 /// A label's clusters (in visual order) and the glyphs they index, shaped and taken back out of

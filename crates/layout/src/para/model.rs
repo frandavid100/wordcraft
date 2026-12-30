@@ -351,6 +351,8 @@ pub struct Label {
     pub runs: Vec<LabelRun>,
     pub x: f32,
     pub width: f32,
+    /// A picture in the characters' place (its media key and height), as wide as the label.
+    pub picture: Option<(String, f32)>,
 }
 
 /// Ruby text laid out over its base text's cluster.
