@@ -47,14 +47,15 @@ impl<'a> BoxInput<'a> {
 
 struct ParagraphSpacing<'a> {
     index: usize,
-    listed: bool,
+    /// The list it is an item of.
+    listed: Option<u32>,
     style: &'a str,
     contextual: bool,
     before_auto: bool,
     space_before: f32,
     allow_same_style_space: bool,
     previous_style: Option<&'a (String, bool)>,
-    previous_listed: bool,
+    previous_listed: Option<u32>,
     previous_after_auto: bool,
     previous_after: &'a mut f32,
     y: &'a mut f32,
@@ -111,7 +112,7 @@ fn paragraph_spacing(input: ParagraphSpacing<'_>) -> (bool, f32) {
             before = 0.0;
         }
     }
-    if index > 0 && previous_listed && listed {
+    if index > 0 && listed.is_some() && previous_listed == listed {
         if previous_after_auto {
             *y -= *previous_after;
             *previous_after = 0.0;
@@ -375,7 +376,7 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
     let mut y = 0.0f32;
     let mut prev_after = 0.0f32;
     let mut prev_after_auto = false;
-    let mut prev_listed = false;
+    let mut prev_listed = None;
     let mut prev_style: Option<(String, bool)> = None;
     let mut last_top = 0.0f32;
     let mut mark_top = None;
@@ -406,7 +407,7 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                 let (mark_hidden, shows_nothing, taken) = Joint::arrive(ctx, &mut joint, (i, p), (width, frames), table, cell_frame);
                 let p = taken.as_ref().map_or(p, |t| &t.para);
                 let label = ctx.next_label(p);
-                let listed = label.is_some();
+                let listed = label.as_ref().and_then(|_| ctx.list_of(p));
                 let mut pl = ctx.para_labelled(p, width, table, &[], 0.0, label.clone());
                 // A text frame (a footer's page number in a frame, say) is placed apart, like a
                 // floating object, and the text after it wraps around it; it takes no room in

@@ -19923,7 +19923,8 @@ fn automatic_paragraph_spacing_drops_at_cell_edges() {
 }
 
 /// Automatic spacing inside a list, measured in Word for Windows (`plan/word` R17, 16 cases): none
-/// between two list items, of one list or two, at any level, whichever item asks for it; the first
+/// between two items of a list, also started over, at any level, whichever item asks for it (items
+/// of lists of their own keep it, by the page breaks Word saved in eight documents); the first
 /// item keeps its automatic space before and the last its space after, a paragraph with its list
 /// switched off in between keeps both, and measured spacing stays. NIH's bulleted IND reports
 /// (each item automatic before and after) were 14 pt apart instead of touching.
@@ -19942,12 +19943,14 @@ fn automatic_spacing_drops_between_list_items() {
     let tops = |items: [ParaProps; 3], in_cell: bool| {
         let mut d = Document::new();
         let num = Arc::make_mut(&mut d.numbering).add_list(wordcraft_doc::ListKind::Numbered);
+        let again = Arc::make_mut(&mut d.numbering).restart(num).unwrap();
         let other = Arc::make_mut(&mut d.numbering).add_list(wordcraft_doc::ListKind::Numbered);
         let fix = |p: ParaProps| ParaProps {
             numbering: p.numbering.map(|n| NumRef {
                 num: match n.num {
                     0 => 0,
                     1 => num,
+                    2 => again,
                     _ => other,
                 },
                 ..n
@@ -19983,7 +19986,8 @@ fn automatic_spacing_drops_between_list_items() {
         let one = item(1, 0, &auto);
         let cases = [
             ("one list", [one.clone(), one.clone(), one.clone()], [14.0, 0.0, 0.0, 14.0]),
-            ("two lists", [one.clone(), item(2, 0, &auto), item(2, 0, &auto)], [14.0, 0.0, 0.0, 14.0]),
+            ("a list started over", [one.clone(), item(2, 0, &auto), item(2, 0, &auto)], [14.0, 0.0, 0.0, 14.0]),
+            ("two lists", [one.clone(), item(3, 0, &auto), item(3, 0, &auto)], [14.0, 14.0, 0.0, 14.0]),
             ("two levels", [one.clone(), item(1, 1, &auto), one.clone()], [14.0, 0.0, 0.0, 14.0]),
             ("a plain item between", [one.clone(), item(1, 0, &plain), one.clone()], [14.0, 0.0, 0.0, 14.0]),
             ("list off between", [one.clone(), item(0, 0, &auto), one.clone()], [14.0, 14.0, 14.0, 14.0]),

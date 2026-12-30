@@ -324,11 +324,17 @@ impl Ctx<'_> {
     /// document order (only for paragraphs that will show).
     /// Whether `p` gets a list label ([`Ctx::next_label`] is `Some`), without counting it.
     pub(crate) fn has_label(&self, p: &Paragraph) -> bool {
+        self.list_of(p).is_some()
+    }
+
+    /// The list `p` is an item of, when it gets a label: its definition, which a list started over
+    /// shares.
+    pub(crate) fn list_of(&self, p: &Paragraph) -> Option<u32> {
         p.props
             .numbering
             .or_else(|| self.doc.styles.resolve_para(&p.props).numbering)
-            .filter(|n| n.num != 0)
-            .is_some_and(|n| self.numbering.shows_label(n.num, n.level))
+            .filter(|n| n.num != 0 && self.numbering.shows_label(n.num, n.level))
+            .map(|n| self.numbering.num(n.num).map_or(n.num, |l| l.abstract_id))
     }
     pub(crate) fn next_label(&mut self, p: &Paragraph) -> Option<(String, Level)> {
         let n = p.props.numbering.or_else(|| self.doc.styles.resolve_para(&p.props).numbering).filter(|n| n.num != 0)?;
