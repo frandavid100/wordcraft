@@ -9861,6 +9861,34 @@ fn text_box_hides_text_that_does_not_fit() {
     assert_eq!(box_lines(&lay(&d3), id3).0, 1);
 }
 
+/// The last line of a box shows when its letters fit and only the room below its baseline doesn't:
+/// a form's box is often drawn that close to its text.
+#[test]
+fn text_box_shows_a_last_line_whose_letters_fit() {
+    crate::test_fonts();
+    let shown = |h: f32| {
+        let mut d = Document::from_text("Body");
+        let id = text_box(&mut d, 0, "Office:\nMobile:", 144.0, h, Default::default());
+        let l = lay(&d);
+        let lines: Vec<_> = l.pages[0]
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Placed::Lines { story, para, l0, l1, y, .. } if *story == StoryRef::Part(id) => Some((*y, para.lines[*l0..*l1].to_vec())),
+                _ => None,
+            })
+            .collect();
+        let (y0, (last_y, below)) = (lines[0].0, lines.last().map(|(y, l)| (*y, l.last().unwrap().top - l[0].top)).unwrap());
+        let last = lines[lines.len() - 1].1.last().unwrap().clone();
+        (lines.iter().map(|(_, l)| l.len()).sum::<usize>(), last_y - y0 + below + last.height - last.leading, last.text_desc)
+    };
+    let (all, text, descent) = shown(500.0);
+    assert!(all == 2 && descent > 1.0);
+    let margins = 2.0 * boxes::BOX_INSET_Y;
+    assert_eq!(shown(margins + text - descent * 0.8).0, 2, "the letters fit");
+    assert_eq!(shown(margins + text - descent * 2.0 - 1.0).0, 1, "they don't");
+}
+
 #[test]
 fn square_wrap_flows_text_on_both_sides() {
     crate::test_fonts();

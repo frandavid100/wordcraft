@@ -801,6 +801,18 @@ pub(crate) const BOX_INSET_Y: f32 = 3.6;
 /// dropped (whole lines; a line that only partly fits too) and so is anything starting below.
 /// The first line always stays, so even a tiny box shows the start of its text.
 pub(crate) fn fit_box(items: Vec<Placed>, height: f32) -> Vec<Placed> {
+    fit_lines(items, height, |_| 0.0)
+}
+
+/// [`fit_box`] for a text box that has no other to go on in: a line stays when its letters fit,
+/// though what hangs below the baseline doesn't. Boxes in published documents are drawn to their
+/// text, and the last line misses by less than that far more often than by more.
+pub(crate) fn fit_last_box(items: Vec<Placed>, height: f32) -> Vec<Placed> {
+    fit_lines(items, height, |l| l.text_desc.max(0.0) + l.leading.max(0.0))
+}
+
+/// `hang`: how much of a line may stay out.
+fn fit_lines(items: Vec<Placed>, height: f32, hang: impl Fn(&crate::para::Line) -> f32) -> Vec<Placed> {
     let limit = height + 0.5;
     let mut out = Vec::with_capacity(items.len());
     let mut kept_line = false;
@@ -818,7 +830,7 @@ pub(crate) fn fit_box(items: Vec<Placed>, height: f32) -> Vec<Placed> {
                 let mut end = l0;
                 for k in l0..l1 {
                     let Some(l) = para.lines.get(k) else { break };
-                    if y + (l.top - first.top) + l.height > limit && kept_line {
+                    if y + (l.top - first.top) + l.height - hang(l) > limit && kept_line {
                         break;
                     }
                     end = k + 1;
