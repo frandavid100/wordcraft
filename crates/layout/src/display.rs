@@ -31,7 +31,7 @@ pub use objects::{graphic_draws, seg_path};
 pub use options::{BalloonMode, ChangeBar, CommentDisplay, DeleteMark, DisplayOptions, FormattingMarks, InsertMark, MarkupOptions};
 pub(crate) use page::rule_width;
 pub use page::{CHANGE_BAR, Ground, ItemDisplay, MOVE_COLOR, ground, object_display, page_display, page_layers, revision_color};
-pub use paint::{Paint, Stroke, paint_for};
+pub use paint::{PATTERN_CELL, Paint, Stroke, paint_for};
 
 #[derive(Clone, Debug)]
 pub enum Draw {

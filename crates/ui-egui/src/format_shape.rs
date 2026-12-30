@@ -81,6 +81,7 @@ fn fill_kind_of(fill: &Option<Fill>) -> u8 {
         None => 0,
         Some(Fill::Solid { .. }) => 1,
         Some(Fill::Gradient(_)) => 2,
+        Some(Fill::Pattern(_)) => 3,
     }
 }
 
@@ -234,6 +235,10 @@ pub(crate) fn fill_tile(fill: &Fill) -> (GradientStops, GradientTile) {
             let c = srgba(*color, 1.0 - transparency / 100.0);
             (GradientStops::new(vec![ColorStop::new(0.0, c), ColorStop::new(1.0, c)]), GradientTile::Ramp)
         }
+        Fill::Pattern(p) => {
+            let c = srgba(p.fg, 1.0 - p.fg_transparency / 100.0);
+            (GradientStops::new(vec![ColorStop::new(0.0, c), ColorStop::new(1.0, c)]), GradientTile::Ramp)
+        }
         Fill::Gradient(g) => {
             let tile = match g.kind {
                 GradientKind::Linear { angle, .. } => GradientTile::style(GradientStyle::Linear, -angle),
@@ -285,7 +290,7 @@ pub fn pane(app: &mut WordApp, ui: &mut Ui) {
     match fill {
         Some(Fill::Solid { color, transparency }) => solid(app, ui, &theme, color, transparency),
         Some(Fill::Gradient(g)) => gradient(app, ui, &g),
-        None => {}
+        Some(Fill::Pattern(_)) | None => {}
     }
 
     if let Some(line) = current_line(app) {

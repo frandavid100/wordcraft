@@ -1,5 +1,5 @@
 //! Shape fills: what paints a shape's, text box's or canvas's interior, and a shape outline's
-//! gradient (DrawingML `a:solidFill` / `a:gradFill`, ECMA-376 §20.1.8.54 and §20.1.8.33; VML
+//! gradient (DrawingML `a:solidFill` / `a:gradFill` / `a:pattFill`, ECMA-376 §20.1.8.54, §20.1.8.33 and §20.1.8.47; VML
 //! `v:fill`).
 //!
 //! A gradient is kept as the file states it (stops, linear angle or path focus, tile rectangle,
@@ -21,7 +21,81 @@ use crate::wordart::{GradStop, clamp, sanitized_stops};
 pub enum Fill {
     Solid { color: Rgb, transparency: f32 },
     Gradient(Arc<Gradient>),
+    Pattern(Arc<Pattern>),
 }
+
+/// A two-colour pattern (`a:pattFill`, ECMA-376 §20.1.8.47): Word's preset `preset` in colour
+/// `fg` over `bg`, each with its transparency (percent).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pattern {
+    /// One of [`PATTERNS`].
+    pub preset: String,
+    pub fg: Rgb,
+    #[serde(default)]
+    pub fg_transparency: f32,
+    pub bg: Rgb,
+    #[serde(default)]
+    pub bg_transparency: f32,
+}
+
+/// The preset patterns (`ST_PresetPatternVal`, ECMA-376 §20.1.10.51).
+pub const PATTERNS: [&str; 54] = [
+    "pct5",
+    "pct10",
+    "pct20",
+    "pct25",
+    "pct30",
+    "pct40",
+    "pct50",
+    "pct60",
+    "pct70",
+    "pct75",
+    "pct80",
+    "pct90",
+    "horz",
+    "vert",
+    "ltHorz",
+    "ltVert",
+    "dkHorz",
+    "dkVert",
+    "narHorz",
+    "narVert",
+    "dashHorz",
+    "dashVert",
+    "cross",
+    "dnDiag",
+    "upDiag",
+    "ltDnDiag",
+    "ltUpDiag",
+    "dkDnDiag",
+    "dkUpDiag",
+    "wdDnDiag",
+    "wdUpDiag",
+    "dashDnDiag",
+    "dashUpDiag",
+    "diagCross",
+    "smCheck",
+    "lgCheck",
+    "smGrid",
+    "lgGrid",
+    "dotGrid",
+    "smConfetti",
+    "lgConfetti",
+    "horzBrick",
+    "diagBrick",
+    "solidDmnd",
+    "openDmnd",
+    "dotDmnd",
+    "plaid",
+    "sphere",
+    "weave",
+    "divot",
+    "shingle",
+    "wave",
+    "trellis",
+    "zigZag",
+];
 
 /// A gradient fill.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +111,90 @@ pub struct Gradient {
     pub rot_with_shape: bool,
     #[serde(default, skip_serializing_if = "GradientFlip::is_none")]
     pub flip: GradientFlip,
+}
+
+impl Pattern {
+    /// The pattern's 8 × 8 cells, a byte a row, the leftmost cell in the highest bit; set cells
+    /// are the foreground. `ltVert`, `dkVert`, `pct50` and `wdUpDiag` are as in the bitmaps Word
+    /// saves beside them; the others follow from their names.
+    pub fn rows(&self) -> [u8; 8] {
+        let mut rows = [0u8; 8];
+        for (y, row) in (0..).zip(rows.iter_mut()) {
+            for x in 0..8 {
+                if pattern_cell(&self.preset, x, y) {
+                    *row |= 0x80 >> x;
+                }
+            }
+        }
+        rows
+    }
+    /// The part of the area the foreground covers, 0 to 1.
+    pub fn coverage(&self) -> f32 {
+        self.rows().iter().map(|r| r.count_ones() as f32).sum::<f32>() / 64.0
+    }
+}
+
+/// Whether cell (`x`, `y`), each 0 to 7, of pattern `name` is the foreground.
+fn pattern_cell(name: &str, x: i32, y: i32) -> bool {
+    // Up (from bottom left to top right) and down diagonals.
+    let (up, down) = (x + y, x + 8 - y);
+    if let Some(pct) = name.strip_prefix("pct").and_then(|p| p.parse::<i32>().ok()) {
+        // Ordered dithering (Bayer's 8 × 8 matrix).
+        let level = (0..3).fold(0, |v, bit| {
+            let (bx, by) = (x >> bit & 1, y >> bit & 1);
+            v * 4 + (bx ^ by) * 2 + by
+        });
+        return level * 100 < pct * 64;
+    }
+    match name {
+        "horz" => y == 0,
+        "vert" => x == 0,
+        "ltHorz" => y % 4 == 0,
+        "ltVert" => x % 4 == 0,
+        "dkHorz" => y % 4 < 2,
+        "dkVert" => x % 4 < 2,
+        "narHorz" => y % 2 == 0,
+        "narVert" => x % 2 == 0,
+        "dashHorz" => y == 0 && x < 4 || y == 4 && x >= 4,
+        "dashVert" => x == 0 && y < 4 || x == 4 && y >= 4,
+        "cross" | "lgGrid" => x == 0 || y == 0,
+        "smGrid" => x % 4 == 0 || y % 4 == 0,
+        "dotGrid" => x == 0 && y % 2 == 0 || y == 0 && x % 2 == 0,
+        "upDiag" => up % 8 == 0,
+        "dnDiag" => down % 8 == 0,
+        "ltUpDiag" => up % 4 == 0,
+        "ltDnDiag" => down % 4 == 0,
+        "dkUpDiag" => up % 4 < 2,
+        "dkDnDiag" => down % 4 < 2,
+        "wdUpDiag" => (up + 2) % 8 < 3,
+        "wdDnDiag" => (down + 1) % 8 < 3,
+        "dashUpDiag" => up % 4 == 0 && y < 4,
+        "dashDnDiag" => down % 4 == 0 && y < 4,
+        "diagCross" | "openDmnd" => up % 8 == 0 || down % 8 == 0,
+        "dotDmnd" => (up % 8 == 0 || down % 8 == 0) && y % 2 == 0,
+        "solidDmnd" => x.abs_diff(4) + y.abs_diff(4) < 4,
+        "smCheck" => (x / 2 + y / 2) % 2 == 0,
+        "lgCheck" => (x / 4 + y / 4) % 2 == 0,
+        "smConfetti" => x == [0, 4, 1, 6, 3, 7, 2, 5][y as usize % 8],
+        "lgConfetti" => matches!((x / 2, y / 2), (0, 0) | (2, 1) | (1, 2) | (3, 3)),
+        "horzBrick" => y % 4 == 0 || x == y / 4 * 4,
+        "diagBrick" => up % 8 == 7 || x == y && y >= 4,
+        "plaid" => {
+            if y < 4 {
+                up % 2 == 0
+            } else {
+                x < 4
+            }
+        }
+        "sphere" => matches!(x.abs_diff(3).pow(2) + y.abs_diff(3).pow(2), 5..=9),
+        "weave" => up % 8 == 0 || down % 8 == 0 || up % 8 == 4 && x < 4,
+        "divot" => matches!((x, y), (3, 0) | (4, 1) | (3, 2) | (0, 4) | (7, 5) | (0, 6)),
+        "shingle" => up % 8 == 7 || x == y && y < 4,
+        "wave" => y % 4 == [1, 0, 0, 1, 2, 3, 3, 2][x as usize % 8],
+        "trellis" => y % 2 == 0 || (x + y / 2 * 2) % 4 < 2,
+        "zigZag" => y % 4 == x.min(7 - x),
+        _ => false,
+    }
 }
 
 /// How a gradient runs.
@@ -92,17 +250,18 @@ impl Fill {
     pub fn solid(color: Rgb) -> Fill {
         Fill::Solid { color, transparency: 0.0 }
     }
-    /// The one colour standing for the fill where only one fits: the solid colour, or a
-    /// gradient's middle stop.
+    /// The one colour standing for the fill where only one fits: the solid colour, a
+    /// gradient's middle stop, or a pattern's foreground.
     pub fn main_color(&self) -> Rgb {
         match self {
             Fill::Solid { color, .. } => *color,
             Fill::Gradient(g) => g.stops.get(g.stops.len() / 2).map_or(Rgb::BLACK, |s| s.color),
+            Fill::Pattern(p) => p.fg,
         }
     }
     /// Finite, in range: at most [`MAX_STOPS`] stops, in order, positions and transparencies
     /// 0–100%, angles 0–360°. A gradient with one stop is that stop's solid colour; with none,
-    /// no fill (`None`).
+    /// no fill (`None`). A pattern with an unknown name is its foreground colour.
     pub fn sanitized(&self) -> Option<Fill> {
         Some(match self {
             Fill::Solid { color, transparency } => Fill::Solid { color: *color, transparency: clamp(*transparency, 0.0, 100.0, 0.0) },
@@ -121,6 +280,14 @@ impl Fill {
                 };
                 Fill::Gradient(Arc::new(Gradient { stops, kind, tile: g.tile.map(rect), rot_with_shape: g.rot_with_shape, flip: g.flip }))
             }
+            Fill::Pattern(p) => {
+                let pct = |v: f32| clamp(v, 0.0, 100.0, 0.0);
+                let (fg_transparency, bg_transparency) = (pct(p.fg_transparency), pct(p.bg_transparency));
+                if !PATTERNS.contains(&p.preset.as_str()) {
+                    return Some(Fill::Solid { color: p.fg, transparency: fg_transparency });
+                }
+                Fill::Pattern(Arc::new(Pattern { fg_transparency, bg_transparency, ..Pattern::clone(p) }))
+            }
         })
     }
 }
@@ -135,6 +302,7 @@ enum Tagged {
         transparency: f32,
     },
     Gradient(Gradient),
+    Pattern(Pattern),
 }
 
 #[derive(Deserialize)]
@@ -150,6 +318,7 @@ impl Serialize for Fill {
             Fill::Solid { color, transparency: 0.0 } => color.serialize(s),
             Fill::Solid { color, transparency } => Tagged::Solid { color: *color, transparency: *transparency }.serialize(s),
             Fill::Gradient(g) => Tagged::Gradient(Gradient::clone(g)).serialize(s),
+            Fill::Pattern(p) => Tagged::Pattern(Pattern::clone(p)).serialize(s),
         }
     }
 }
@@ -160,6 +329,7 @@ impl<'de> Deserialize<'de> for Fill {
             AnyForm::Plain(color) => Fill::solid(color),
             AnyForm::Tagged(Tagged::Solid { color, transparency }) => Fill::Solid { color, transparency },
             AnyForm::Tagged(Tagged::Gradient(g)) => Fill::Gradient(Arc::new(g)),
+            AnyForm::Tagged(Tagged::Pattern(p)) => Fill::Pattern(Arc::new(p)),
         })
     }
 }
@@ -223,6 +393,26 @@ mod tests {
         );
         assert_eq!(grad(vec![], GradientKind::Linear { angle: 0.0, scaled: false }).sanitized(), None);
         assert_eq!(Fill::Solid { color: Rgb::BLACK, transparency: f32::NAN }.sanitized(), Some(Fill::solid(Rgb::BLACK)));
+    }
+
+    #[test]
+    fn patterns_load_again_have_cells_and_unknown_ones_are_a_plain_colour() {
+        let pattern = |preset: &str| Pattern { preset: preset.into(), fg: Rgb(1, 2, 3), fg_transparency: 20.0, bg: Rgb::WHITE, bg_transparency: 0.0 };
+        for name in PATTERNS {
+            let p = pattern(name);
+            assert!(p.coverage() > 0.0 && p.coverage() < 1.0, "{name}");
+            let fill = Fill::Pattern(Arc::new(p));
+            assert_eq!(fill.sanitized().as_ref(), Some(&fill));
+            let json = serde_json::to_string(&fill).unwrap_or_default();
+            assert_eq!(serde_json::from_str::<Fill>(&json).ok(), Some(fill), "{json}");
+        }
+        // As Word's own bitmaps of them.
+        assert_eq!(pattern("ltVert").rows(), [0x88; 8]);
+        assert_eq!(pattern("dkVert").rows(), [0xCC; 8]);
+        assert_eq!(pattern("pct50").rows(), [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55]);
+        assert_eq!(pattern("wdUpDiag").rows(), [0x83, 0x07, 0x0E, 0x1C, 0x38, 0x70, 0xE0, 0xC1]);
+        let unknown = Fill::Pattern(Arc::new(pattern("nope")));
+        assert_eq!(unknown.sanitized(), Some(Fill::Solid { color: Rgb(1, 2, 3), transparency: 20.0 }));
     }
 
     #[test]

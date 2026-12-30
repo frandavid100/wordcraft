@@ -149,6 +149,8 @@ pub fn params(fill: Option<&Fill>) -> Value {
             }
             json!({"gradient": out})
         }
+        // The command has no patterns: it sets the pattern's colour.
+        Some(Fill::Pattern(p)) => json!({"color": p.fg.hex(), "transparency": p.fg_transparency}),
     }
 }
 

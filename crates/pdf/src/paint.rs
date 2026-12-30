@@ -29,8 +29,9 @@ pub(crate) fn fill(c: Rgb, alpha: f32) -> Fill {
     Fill { paint: rgb::Color::new(c.0, c.1, c.2).into(), opacity: norm(alpha), rule: FillRule::NonZero }
 }
 
-/// A fill in paint `p`: a colour with its opacity, or a gradient whose stops carry theirs.
-pub(crate) fn paint_fill(p: &Paint) -> Fill {
+/// A fill in paint `p` on surface `s`: a colour with its opacity, a gradient whose stops carry
+/// theirs, or a pattern.
+pub(crate) fn paint_fill(s: &mut Surface, p: &Paint) -> Fill {
     let stops = |stops: &[(f32, Rgb, f32)]| -> Vec<krilla::paint::Stop> {
         stops
             .iter()
@@ -63,8 +64,39 @@ pub(crate) fn paint_fill(p: &Paint) -> Fill {
             anti_alias: true,
         }
         .into(),
+        Paint::Pattern { rows, fg, bg, origin } => pattern(s, rows, *fg, *bg, *origin).into(),
     };
     Fill { paint, opacity: NormalizedF32::ONE, rule: FillRule::NonZero }
+}
+
+/// A pattern's 8 × 8 cells `rows` in `fg` over `bg` as a tile repeated from `origin`.
+fn pattern(s: &mut Surface, rows: &[u8; 8], fg: (Rgb, f32), bg: (Rgb, f32), origin: (f32, f32)) -> krilla::paint::Pattern {
+    use wordcraft_layout::display::PATTERN_CELL as CELL;
+    let mut tile = s.stream_builder();
+    let mut on = tile.surface();
+    for (set, (c, a)) in [(false, bg), (true, fg)] {
+        let mut pb = PathBuilder::new();
+        for (y, row) in rows.iter().enumerate() {
+            let is = |x: usize| (row & (0x80 >> x) != 0) == set;
+            let mut x = 0;
+            while x < 8 {
+                let end = (x..8).find(|&i| !is(i)).unwrap_or(8);
+                if end > x
+                    && let Some(r) = krilla::geom::Rect::from_xywh(x as f32 * CELL, y as f32 * CELL, (end - x) as f32 * CELL, CELL)
+                {
+                    pb.push_rect(r);
+                }
+                x = end + 1;
+            }
+        }
+        if let Some(p) = pb.finish() {
+            on.set_fill(Some(fill(c, a)));
+            on.draw_path(&p);
+        }
+    }
+    on.finish();
+    let transform = Transform::from_translate(origin.0, origin.1);
+    krilla::paint::Pattern { stream: tile.finish(), transform, width: 8.0 * CELL, height: 8.0 * CELL }
 }
 
 pub(crate) fn ok(v: f32) -> bool {

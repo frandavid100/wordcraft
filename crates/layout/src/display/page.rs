@@ -376,12 +376,13 @@ pub(super) fn box_fills(items: &[Placed]) -> Vec<BoxFill> {
 }
 
 /// The colour a shape's fill counts as for its own automatic text: a solid fill's colour,
-/// whatever its transparency (as in Word), or a gradient's average colour over the shape
-/// ([`gradient_average`]).
+/// whatever its transparency (as in Word), a gradient's average colour over the shape
+/// ([`gradient_average`]), or a pattern's two colours mixed as far as each covers.
 fn fill_color(fill: &wordcraft_doc::fill::Fill) -> Option<Rgb> {
     match fill {
         wordcraft_doc::fill::Fill::Solid { color, .. } => Some(*color),
         wordcraft_doc::fill::Fill::Gradient(g) => gradient_average(&g.stops),
+        wordcraft_doc::fill::Fill::Pattern(p) => Some(super::paint::mixed(p.bg, p.fg, p.coverage())),
     }
 }
 
@@ -682,7 +683,16 @@ fn item_in(doc: &Document, it: &Placed, opts: &DisplayOptions, authors: &Authors
                 picture_draws(
                     doc,
                     *rect,
-                    Draw::Image { rect: *rect, media: media.clone(), crop: *crop, link, alpha, alt: String::new(), fx: *fx, decorative: false },
+                    Draw::Image {
+                        rect: *rect,
+                        media: media.clone(),
+                        crop: *crop,
+                        link,
+                        alpha,
+                        alt: String::new(),
+                        fx: fx.clone(),
+                        decorative: false,
+                    },
                     spin.within(outer),
                 ),
                 out,

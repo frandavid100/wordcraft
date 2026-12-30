@@ -627,8 +627,7 @@ pub(super) fn spun(spin: Spin, rect: Rect, items: Vec<Draw>, out: &mut Vec<Draw>
 pub(super) fn picture_draws(doc: &Document, rect: Rect, image: Draw, spin: Spin) -> Vec<Draw> {
     let mut out = Vec::new();
     let Draw::Image { fx, .. } = &image else { return out };
-    let fx = *fx;
-    let effects = effects_in(fx.effects(), spin);
+    let (effects, outline) = (effects_in(fx.effects(), spin), fx.outline);
     if !effects.is_empty() {
         picture_silhouettes(doc, rect, &image, &effects, &mut out);
     }
@@ -636,7 +635,7 @@ pub(super) fn picture_draws(doc: &Document, rect: Rect, image: Draw, spin: Spin)
         Some(radius) => soft_picture(rect, image, radius, &mut out),
         None => out.push(image),
     }
-    let Some(o) = fx.outline else { return out };
+    let Some(o) = outline else { return out };
     let dash = o.dash.line_dash();
     out.extend(o.compound.lines(o.points()).into_iter().map(|(offset, width)| {
         // A frame narrower than an inner line's inset shrinks to its centre line, never inside out.
@@ -716,7 +715,7 @@ fn soft_picture(rect: Rect, image: Draw, radius: f32, out: &mut Vec<Draw>) {
             link: link.take_if(|_| main),
             alpha,
             alt: if main { std::mem::take(&mut alt) } else { String::new() },
-            fx,
+            fx: fx.clone(),
             decorative: decorative || !main,
         };
         out.push(Draw::Clip { rect: Rect::new(rect.x - grow, rect.y - grow, rect.w + 2.0 * grow, rect.h + 2.0 * grow), items: vec![copy] });
@@ -753,7 +752,7 @@ pub(super) fn object_draws(
                         link: link.map(str::to_owned),
                         alpha,
                         alt: alt.clone(),
-                        fx: *fx,
+                        fx: fx.clone(),
                         decorative,
                     },
                     own.within(outer),

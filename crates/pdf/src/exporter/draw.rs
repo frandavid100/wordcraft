@@ -170,13 +170,14 @@ impl Exporter<'_> {
                 if let Some(&li) = self.picture_link_at.get(&std::ptr::from_ref(d).addr()) {
                     self.figure_links.push(li);
                 }
-                self.picture(s, rect, media, crop, *alpha, *fx);
+                self.picture(s, rect, media, crop, *alpha, fx.clone());
             }
             Draw::Path { segs, fill: f, stroke, stroke_width, dash, cap } => {
                 let mut pb = PathBuilder::new();
                 append_path(&mut pb, &wordcraft_layout::display::seg_path(segs));
                 let Some(p) = pb.finish() else { return };
-                s.set_fill(f.as_ref().map(paint_fill));
+                let fill = f.as_ref().map(|f| paint_fill(s, f));
+                s.set_fill(fill);
                 s.set_stroke(stroke.map(|c| Stroke {
                     paint: rgb::Color::new(c.0, c.1, c.2).into(),
                     // Width 0 (or none) is a hairline.
@@ -234,14 +235,16 @@ impl Exporter<'_> {
                     s.set_stroke(None);
                     for (g, paint) in c.soft_bands(rad) {
                         if let Some(p) = shape_path(*kind, &grown(rect, g, 0.0, 0.0), *corner) {
-                            s.set_fill(Some(paint_fill(&paint)));
+                            let fill = paint_fill(s, &paint);
+                            s.set_fill(Some(fill));
                             s.draw_path(&p);
                         }
                     }
                     s.set_fill(None);
                     return;
                 }
-                s.set_fill(f.as_ref().filter(|_| can_fill).map(paint_fill));
+                let fill = f.as_ref().filter(|_| can_fill).map(|f| paint_fill(s, f));
+                s.set_fill(fill);
                 s.set_stroke(stroke.map(|c| Stroke {
                     paint: rgb::Color::new(c.0, c.1, c.2).into(),
                     width: if stroke_width.is_finite() { stroke_width.clamp(0.25, 200.0) } else { 0.75 },
@@ -260,7 +263,7 @@ impl Exporter<'_> {
                     let mut pb = PathBuilder::new();
                     append_path(&mut pb, &l.path);
                     let Some(p) = pb.finish() else { continue };
-                    let Fill { paint, opacity, .. } = paint_fill(&l.paint);
+                    let Fill { paint, opacity, .. } = paint_fill(s, &l.paint);
                     match l.stroke {
                         Some(w) => {
                             s.set_fill(None);

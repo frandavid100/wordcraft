@@ -145,7 +145,31 @@ fn set_paint_inked(ctx: &mut RenderContext, p: &Paint, ink: impl Fn(Rgb) -> Rgb)
         Paint::Radial { c, r, stops: s } => {
             ctx.set_paint(peniko::Gradient::new_radial((f64::from(c.0), f64::from(c.1)), *r).with_stops(stops(s).as_slice()))
         }
+        Paint::Pattern { rows, fg, bg, origin } => set_pattern(ctx, rows, [*fg, *bg].map(|(c, a)| color(ink(c), a)), *origin),
     }
+}
+
+/// Paint a pattern's 8 × 8 cells `rows` in colours `[fg, bg]` from `origin`. Its cells are whole
+/// device pixels, so lines one cell wide are all as wide and sharp.
+fn set_pattern(ctx: &mut RenderContext, rows: &[u8; 8], [fg, bg]: [peniko::Color; 2], origin: (f32, f32)) {
+    let [on, off] = [fg, bg].map(|c| c.premultiply().to_rgba8());
+    let cells = rows.iter().flat_map(|r| (0..8).map(move |x| r & (0x80 >> x) != 0)).map(|set| if set { on } else { off }).collect();
+    let view = *ctx.transform();
+    let scale = view.determinant().abs().sqrt();
+    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let cell = (f64::from(wordcraft_layout::display::PATTERN_CELL) * scale).round().max(1.0) / scale;
+    let origin = view * kurbo::Point::new(f64::from(origin.0), f64::from(origin.1));
+    let origin = view.inverse() * kurbo::Point::new(origin.x.round(), origin.y.round());
+    ctx.set_paint(vello_cpu::Image {
+        image: vello_cpu::ImageSource::Pixmap(std::sync::Arc::new(vello_cpu::Pixmap::from_parts(cells, 8, 8))),
+        sampler: peniko::ImageSampler {
+            x_extend: peniko::Extend::Repeat,
+            y_extend: peniko::Extend::Repeat,
+            quality: peniko::ImageQuality::Low,
+            alpha: 1.0,
+        },
+    });
+    ctx.set_paint_transform(Affine::translate(origin.to_vec2()) * Affine::scale(cell));
 }
 
 fn color(c: Rgb, alpha: f32) -> peniko::Color {
@@ -1087,7 +1111,7 @@ fn draw_image(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
         draw_vector(ctx, &v, &r, &items, *alpha, view);
         return;
     }
-    let pm = match pixmap_for(doc, media, *fx, media::picture_need(&r, *crop, view)) {
+    let pm = match pixmap_for(doc, media, fx.clone(), media::picture_need(&r, *crop, view)) {
         Ok(pm) => pm,
         Err(refusal) => {
             ctx.set_transform(view);

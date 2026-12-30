@@ -2268,7 +2268,7 @@ fn shorter(items: &[Placed], by: f32) -> Vec<Placed> {
                             path: path.clone(),
                             off: *off,
                             spin: *img_spin,
-                            fx: *fx,
+                            fx: fx.clone(),
                         }]
                     }
                     _ => items.iter().filter(|it| !matches!(it, Placed::Image { rect: image, .. } if !rect.intersects(image))).cloned().collect(),

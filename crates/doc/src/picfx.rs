@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 pub const FX_MAX: i32 = 100_000;
 
 /// Brightness, contrast, transparency and outline of a picture (see the module docs).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PicFx {
     /// −100 000 (black) ..= 100 000 (white).
@@ -59,6 +59,10 @@ pub struct PicFx {
     /// A glow (`a:glow`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glow: Option<PicGlow>,
+    /// The 3D look (`a:scene3d` and `a:sp3d`: bevels, light, camera) as the file writes it, kept
+    /// for saving; the picture is drawn flat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look_3d: Option<std::sync::Arc<String>>,
 }
 
 /// A picture's outer shadow: a [`Shadow`] in whole EMUs, thousandths of a percent and 60000ths of
@@ -258,13 +262,19 @@ impl PicFx {
             recolor: Recolor::default(),
             shadow: None,
             glow: None,
+            look_3d: None,
         }
     }
 
     /// The same corrections, each clamped to its range (for values that came from anywhere).
-    pub fn clamped(self) -> PicFx {
-        PicFx { outline: self.outline, recolor: self.recolor, ..PicFx::new(self.bright, self.contrast, self.transparency) }
-            .with_effects(self.effects())
+    pub fn clamped(&self) -> PicFx {
+        PicFx {
+            outline: self.outline,
+            recolor: self.recolor,
+            look_3d: self.look_3d.clone(),
+            ..PicFx::new(self.bright, self.contrast, self.transparency)
+        }
+        .with_effects(self.effects())
     }
 
     /// The shadow, glow and soft edge, as a shape's.
@@ -386,7 +396,7 @@ mod tests {
         let shadow = Shadow { color: Rgb(1, 2, 3), distance: 11.0, blur: 23.0, ..Default::default() };
         let effects = ShapeEffects { shadow: Some(shadow), glow: Some(Glow::default()), soft_edge: Some(9.0) };
         let fx = PicFx::default().with_effects(effects);
-        assert_eq!((fx.effects(), fx.clamped()), (effects, fx));
+        assert_eq!((fx.effects(), fx.clamped()), (effects, fx.clone()));
         assert!(!fx.is_identity() && !fx.changes_pixels());
         let wild = PicFx { soft_edge_emu: Some(u32::MAX), shadow: fx.shadow.map(|s| PicShadow { blur: u32::MAX, angle: i32::MIN, ..s }), ..fx };
         assert_eq!(wild.effects(), wild.effects().sanitized());
@@ -450,16 +460,16 @@ mod tests {
         };
         let (navy, white) = (Rgb(0, 0, 128), Rgb(255, 255, 255));
         let clear = with(Recolor { clear: Some(white), ..Default::default() });
-        assert_eq!((run(clear, [255, 255, 255, 255])[3], run(clear, [254, 255, 255, 255])), (0, [254, 255, 255, 255]));
+        assert_eq!((run(clear.clone(), [255, 255, 255, 255])[3], run(clear, [254, 255, 255, 255])), (0, [254, 255, 255, 255]));
         let gray = run(with(Recolor { gray: true, ..Default::default() }), [255, 0, 0, 9]);
         assert!(gray[0] == gray[1] && gray[1] == gray[2] && gray[3] == 9);
         let duo = with(Recolor { duotone: Some((navy, white)), ..Default::default() });
-        assert_eq!((run(duo, [0, 0, 0, 255]), run(duo, [255; 4])), ([0, 0, 128, 255], [255; 4]));
+        assert_eq!((run(duo.clone(), [0, 0, 0, 255]), run(duo, [255; 4])), ([0, 0, 128, 255], [255; 4]));
         let two = Recolor { black_white: Some(75_000), ..Default::default() };
         assert_eq!((run(with(two), [180, 180, 180, 255]), run(with(two), [200, 200, 200, 255])), ([0, 0, 0, 255], [255; 4]));
         // Half the brightness off: the white it made, not the picture's own grey, is darkened.
         let dark = PicFx { recolor: two, ..PicFx::new(-50_000, 0, 0) };
-        assert_eq!(run(dark, [200, 200, 200, 255]), run(PicFx::new(-50_000, 0, 0), [255; 4]));
+        assert_eq!(run(dark.clone(), [200, 200, 200, 255]), run(PicFx::new(-50_000, 0, 0), [255; 4]));
         assert!(gray != [255, 0, 0, 9] && dark.changes_pixels() && dark.clamped() == dark);
         for from in [i32::MIN, i32::MAX] {
             let _ = run(with(Recolor { black_white: Some(from), ..Default::default() }), [1, 2, 3, 4]);

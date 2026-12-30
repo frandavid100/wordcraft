@@ -292,7 +292,7 @@ fn one_pass_premultiply_matches_rgba_then_premultiply() {
             let mut rgba = img.to_rgba8();
             fx.apply_rgba(&mut rgba);
             let want = premul_pixmap(w, h, rgba.as_raw()).unwrap();
-            assert_eq!(px(&premul_image(img.clone(), fx).unwrap()), px(&want), "{:?}", img.color());
+            assert_eq!(px(&premul_image(img.clone(), fx.clone()).unwrap()), px(&want), "{:?}", img.color());
         }
     }
 }

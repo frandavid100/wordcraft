@@ -1069,6 +1069,58 @@ fn picture_outline_is_drawn_around_its_frame() {
     assert!(top.contains(&true) && top.contains(&false));
 }
 
+/// A shape filled with a pattern shows both its colours, in whole pixels at any zoom.
+#[test]
+fn a_pattern_fill_is_drawn_in_its_two_colours() {
+    use wordcraft_doc::fill::{Fill, Pattern};
+    let (fg, bg) = ([200, 0, 0, 255], [0, 0, 200, 255]);
+    let fill = |bg_transparency| {
+        let preset = "ltVert".to_string();
+        Fill::Pattern(std::sync::Arc::new(Pattern { preset, fg: Rgb(200, 0, 0), fg_transparency: 0.0, bg: Rgb(0, 0, 200), bg_transparency }))
+    };
+    let draw = |fill: Fill, scale: f32| {
+        let mut d = Document::new();
+        let mut p = wordcraft_doc::Paragraph::new();
+        let float = wordcraft_doc::para::Float {
+            wrap: wordcraft_doc::para::Wrap::InFrontOfText,
+            h_rel: wordcraft_doc::para::Anchor::Page,
+            v_rel: wordcraft_doc::para::Anchor::Page,
+            x: 100.0,
+            y: 300.0,
+            ..Default::default()
+        };
+        let shape = wordcraft_doc::para::InlineObject::Shape {
+            kind: wordcraft_doc::para::ShapeKind::Rectangle,
+            w: 100.0,
+            h: 100.0,
+            fill: Some(fill),
+            stroke: None,
+            stroke_width: 0.0,
+            story: None,
+            float,
+            effects: Default::default(),
+            freeform: None,
+            extra: Default::default(),
+        };
+        p.insert_object(0, shape, &Default::default()).unwrap();
+        d.body = vec![wordcraft_doc::para_block(p)];
+        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
+        render_page(&d, &l.pages[0], scale, &RenderOptions::default())
+    };
+    for scale in [1.0, 2.0, 3.0] {
+        let img = draw(fill(0.0), scale);
+        let at = |x: f32| (x * scale) as u32;
+        let row: Vec<_> = (at(110.0)..at(190.0)).map(|x| img.pixel(x, at(350.0))).collect();
+        assert!(row.iter().all(|p| *p == fg || *p == bg), "{scale}: {row:?}");
+        let lines = row.iter().filter(|p| **p == fg).count();
+        assert!(lines > 0 && lines * 2 < row.len(), "{scale}: thin lines over the other colour");
+        assert_eq!(img.pixel(at(95.0), at(350.0)), [255; 4]);
+    }
+    let img = draw(fill(100.0), 1.0);
+    let row: Vec<_> = (110..190).map(|x| img.pixel(x, 350)).collect();
+    assert!(row.contains(&fg) && row.contains(&[255; 4]) && !row.contains(&bg));
+}
+
 /// A picture's shadow and glow are its silhouette's, behind it, and turn with it unless the shadow
 /// keeps the page's light; a soft edge fades it out inside its frame. Its colour changes are drawn.
 #[test]

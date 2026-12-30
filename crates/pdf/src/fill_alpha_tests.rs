@@ -1,5 +1,6 @@
 use super::*;
 use hayro_interpret::font::Glyph;
+use hayro_interpret::pattern::Pattern;
 use hayro_interpret::{
     BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image, InterpreterCache, InterpreterSettings, Paint, PathDrawMode, SoftMask, interpret_page,
 };
@@ -24,11 +25,18 @@ struct Paints {
     groups: Vec<f32>,
 }
 
-impl Device<'_> for Paints {
+impl<'a> Device<'a> for Paints {
     fn set_soft_mask(&mut self, _: Option<SoftMask<'_>>) {}
     fn set_blend_mode(&mut self, _: BlendMode) {}
-    fn draw_path(&mut self, path: &kurbo::BezPath, transform: kurbo::Affine, paint: &Paint<'_>, mode: &PathDrawMode) {
-        let Paint::Color(color) = paint else { panic!("solid fixture paint") };
+    fn draw_path(&mut self, path: &kurbo::BezPath, transform: kurbo::Affine, paint: &Paint<'a>, mode: &PathDrawMode) {
+        let color = match paint {
+            Paint::Color(color) => color,
+            // One tile of a pattern, painted like the rest.
+            Paint::Pattern(pattern) => match &**pattern {
+                Pattern::Tiling(tile) => return tile.interpret(self, tile.matrix, false).unwrap(),
+                Pattern::Shading(_) => panic!("a colour or a tile"),
+            },
+        };
         let mut color = color.to_rgba().to_rgba8();
         color[3] = (f32::from(color[3]) * self.groups.last().copied().unwrap_or(1.0)).round() as u8;
         let record = PaintedPath { path: transform * path.clone(), color };
@@ -158,4 +166,22 @@ fn soft_edge_keeps_effect_paint() {
     for (transparency, alpha) in [(0.0, 1.0), (50.0, 0.5), (100.0, 0.0)] {
         close(paints(shape(ShapeKind::Rectangle, transparency, ShapeEffects::default())).red_coverage((112.0, 112.0)), alpha);
     }
+}
+
+/// A pattern keeps both its colours in the PDF, thin lines over the rest.
+#[test]
+fn pattern_fill_has_both_colours() {
+    let mut item = shape(ShapeKind::Rectangle, 0.0, ShapeEffects::default());
+    if let InlineObject::Shape { fill, .. } = &mut item {
+        let preset = "ltVert".to_string();
+        let pattern = wordcraft_doc::fill::Pattern { preset, fg: RED, fg_transparency: 0.0, bg: GREEN, bg_transparency: 0.0 };
+        *fill = Some(wordcraft_doc::fill::Fill::Pattern(std::sync::Arc::new(pattern)));
+    }
+    let paints = paints(item);
+    let area = |c: wordcraft_doc::Rgb| {
+        let fills = paints.fills.iter().filter(|f| f.color == [c.0, c.1, c.2, 255]);
+        fills.map(|f| f.path.area().abs()).sum::<f64>()
+    };
+    let (thin, rest) = (area(RED), area(GREEN));
+    assert!(thin > 0.0 && (rest / thin - 3.0).abs() < 0.01, "{thin} {rest}");
 }

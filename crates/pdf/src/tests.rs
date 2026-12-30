@@ -3355,7 +3355,7 @@ fn picture_fx_is_baked_into_the_embedded_image() {
                 alt: "p".into(),
                 float: Default::default(),
                 crop: [0.0; 4],
-                fx: *fx,
+                fx: fx.clone(),
                 ole: None,
             };
             p.insert_object(0, pic, &CharProps::default()).unwrap();
@@ -3365,7 +3365,7 @@ fn picture_fx_is_baked_into_the_embedded_image() {
     };
     let lum = PicFx::new(80_000, -80_000, 0);
     // PNG: the embedded samples are the corrected ones, Word's 100 → 244, 0 → 224, 255 → 255.
-    let pdf = export_with(&png, "png", &[lum, lum]);
+    let pdf = export_with(&png, "png", &[lum.clone(), lum.clone()]);
     let images = pdf_images(&pdf);
     assert_eq!(images.len(), 1, "the same picture and corrections are embedded once");
     let (w, h, filters, px) = &images[0];
@@ -3377,7 +3377,7 @@ fn picture_fx_is_baked_into_the_embedded_image() {
         assert!(p.iter().zip(want(i)).all(|(a, b)| a.abs_diff(b) <= 1), "pixel {i}: {p:?}");
     }
     // The picture as it is and with corrections: two images.
-    assert_eq!(pdf_images(&export_with(&png, "png", &[lum, PicFx::default()])).len(), 2);
+    assert_eq!(pdf_images(&export_with(&png, "png", &[lum.clone(), PicFx::default()])).len(), 2);
     // JPEG: passed through without corrections, decoded and corrected with them.
     let filters = |pdf: &[u8]| pdf_images(pdf).into_iter().map(|i| i.2).collect::<Vec<_>>();
     assert_eq!(filters(&export_with(&jpeg, "jpeg", &[PicFx::default()])), vec![vec!["DCTDecode".to_string()]]);

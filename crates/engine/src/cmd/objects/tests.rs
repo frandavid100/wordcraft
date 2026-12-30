@@ -894,12 +894,12 @@ fn picture_edits_replace_the_file_corrections() {
     let set_fx = |s: &mut Session, v: PicFx| {
         with_obj(s, |o| {
             if let InlineObject::Image { fx, .. } = o {
-                *fx = v;
+                *fx = v.clone();
             }
         })
         .unwrap()
     };
-    set_fx(&mut s, imported);
+    set_fx(&mut s, imported.clone());
     let state = |s: &Session| {
         let (_, o) = selected(s).unwrap();
         let InlineObject::Image { media, fx, .. } = o else { panic!("a picture") };
@@ -924,12 +924,12 @@ fn picture_edits_replace_the_file_corrections() {
     s.run("picture.color", &json!({"mode": "washout"})).unwrap();
     assert_eq!(state(&s).1, PicFx::default());
     // Corrections bake from the original and replace the file's lum.
-    set_fx(&mut s, imported);
+    set_fx(&mut s, imported.clone());
     s.run("picture.corrections", &json!({"brightness": 0})).unwrap();
     let (_, fx, px) = state(&s);
     assert_eq!((fx, px), (PicFx::new(0, 0, 50_000), orig.clone()));
     // Reset: the imported bitmap, no corrections at all.
-    set_fx(&mut s, imported);
+    set_fx(&mut s, imported.clone());
     s.run("picture.reset", &json!({})).unwrap();
     let (media, fx, px) = state(&s);
     assert_eq!((media, fx, px), (orig_media, PicFx::default(), orig));
@@ -944,7 +944,7 @@ fn reset_never_borrows_another_pictures_corrections() {
     let media = d.add_media(png(20, 10), "png");
     let washout = PicFx::new(70_000, -70_000, 0);
     let mut p = wordcraft_doc::Paragraph::new();
-    for fx in [PicFx::default(), washout] {
+    for fx in [PicFx::default(), washout.clone()] {
         let pic = InlineObject::Image {
             media: media.clone(),
             w: 40.0,

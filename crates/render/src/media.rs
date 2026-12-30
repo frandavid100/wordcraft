@@ -798,7 +798,7 @@ pub(crate) fn draw_page_picture(ctx: &mut RenderContext, doc: &Document, page: &
 pub(crate) fn pixmap_for(doc: &Document, key: &str, fx: wordcraft_doc::picfx::PicFx, need: (f64, f64)) -> Decoded {
     let Some(bytes) = doc.media.get(key) else { return Err(Refusal::NotAPicture) };
     let fx = fx.clamped();
-    let base = base_key(key, fx);
+    let base = base_key(key, &fx);
     let level = wanted_level(bytes, need);
     if let Some(v) = PREFETCHED.with_borrow(|m| if m.is_empty() { None } else { m.get(&(level_key(&base, level), src_id(bytes))).cloned() }) {
         return v;
@@ -808,7 +808,7 @@ pub(crate) fn pixmap_for(doc: &Document, key: &str, fx: wordcraft_doc::picfx::Pi
 
 /// The cache key of a picture's pixels with `fx`: corrected pixels are cached apart from the
 /// picture's own (the same picture can be shown both ways).
-fn base_key(key: &str, fx: wordcraft_doc::picfx::PicFx) -> String {
+fn base_key(key: &str, fx: &wordcraft_doc::picfx::PicFx) -> String {
     if !fx.changes_pixels() {
         return key.to_string();
     }
@@ -1124,7 +1124,7 @@ fn prefetch_with_threads(
     let done = Mutex::new(Vec::with_capacity(jobs.len()));
     let worker = || {
         while let Some(j) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-            let v = pixmap_at(&j.src, &j.base, j.fx, j.level);
+            let v = pixmap_at(&j.src, &j.base, j.fx.clone(), j.level);
             lock(&done).push((j.key(), v));
         }
     };
@@ -1168,7 +1168,7 @@ fn wanted(doc: &Document, it: &Draw, view: Affine, visible: &kurbo::Rect, jobs: 
                 return;
             }
             let fx = fx.clamped();
-            let base = base_key(media, fx);
+            let base = base_key(media, &fx);
             let level = wanted_level(src, picture_need(&r, *crop, view));
             let job = Job { src: src.clone(), base, fx, level };
             if seen.insert(job.key()) {
