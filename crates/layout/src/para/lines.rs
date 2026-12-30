@@ -4,7 +4,7 @@ use super::justify::{HYPHENATION_ZONE, hyphen_glyph, shrink_line_spaces, space_r
 use super::model::{ClKind, Cluster, Line, LineEnd, ParaEnv};
 use super::paragraph::word_widths;
 use super::tabs::{next_tab, pl_text_at, ptab_stop, resolve_tab};
-use super::{Align, Arc, Level, LevelSuffix, LineSpacing, MathJc, ParaLayout, TabAlign, TabLeader, TabStop, VecDeque, WrapText};
+use super::{Align, Arc, Level, LevelSuffix, LineSpacing, MathJc, NumFormat, ParaLayout, TabAlign, TabLeader, TabStop, VecDeque, WrapText};
 
 /// Narrow cells and float spans must retain their usable width.
 const MIN_LINE_WIDTH: f32 = 1.0;
@@ -527,9 +527,13 @@ impl<'e> Breaker<'e> {
         };
         let end = lab.x + lab.width;
         match self.level.map(|l| l.suffix).unwrap_or(LevelSuffix::Tab) {
-            // An empty label (a "none" level with no text) that ends right at the left indent takes
-            // no tab: the text starts there, as in Word (#4985), and not at the next stop.
-            LevelSuffix::Tab if lab.width <= 0.01 && (end - self.rp.indent_left).abs() <= 0.01 => end,
+            // An empty label of a "none" level that ends right at the left indent takes no tab: the
+            // text starts there, as in Word (#4985), and not at the next stop. An empty number does.
+            LevelSuffix::Tab
+                if self.level.is_some_and(|l| l.format == NumFormat::None) && lab.width <= 0.01 && (end - self.rp.indent_left).abs() <= 0.01 =>
+            {
+                end
+            }
             LevelSuffix::Tab => {
                 let t = next_tab(end, &self.rp.tabs, self.default_tab, self.hanging_at, self.tab_origin).pos;
                 // The level's own tab stop after the number, when it comes first.

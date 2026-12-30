@@ -3373,6 +3373,7 @@ fn a_level_without_indents_leaves_the_styles() {
         let id = numbering.add_list(wordcraft_doc::ListKind::Numbered);
         for l in numbering.abstracts.iter_mut().flat_map(|a| &mut a.levels) {
             l.text.clear();
+            l.format = wordcraft_doc::section::NumFormat::None;
             (l.indent, l.hanging, l.unsaid) = (0.0, 0.0, unsaid);
         }
         let normal = Arc::make_mut(&mut d.styles).styles.iter_mut().find(|s| s.id == "Normal").unwrap();
@@ -3380,6 +3381,26 @@ fn a_level_without_indents_leaves_the_styles() {
         d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 1), &|p| p.numbering = Some(wordcraft_doc::props::NumRef { num: id, level: 0 })).unwrap();
         let x = lay(&d).caret(&Pos::body(0, 0)).unwrap().x;
         assert!((x - want).abs() < 0.5, "{unsaid:?}: {x}, not {want}");
+    }
+}
+
+/// The number of a level with a number format and no text is empty too, but its tab stays: the
+/// text starts at the next stop, unlike under a level without a number.
+#[test]
+fn an_empty_number_still_tabs_to_the_next_stop() {
+    crate::test_fonts();
+    use wordcraft_doc::section::NumFormat;
+    for (format, want) in [(NumFormat::Decimal, 108.0), (NumFormat::None, 72.0)] {
+        let mut d = Document::from_text("X");
+        let numbering = Arc::make_mut(&mut d.numbering);
+        let id = numbering.add_list(wordcraft_doc::ListKind::Numbered);
+        for l in numbering.abstracts.iter_mut().flat_map(|a| &mut a.levels) {
+            l.text.clear();
+            (l.format, l.indent, l.hanging) = (format, 0.0, 0.0);
+        }
+        d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 1), &|p| p.numbering = Some(wordcraft_doc::props::NumRef { num: id, level: 0 })).unwrap();
+        let x = lay(&d).caret(&Pos::body(0, 0)).unwrap().x;
+        assert!((x - want).abs() < 0.5, "{format:?}: {x}, not {want}");
     }
 }
 
