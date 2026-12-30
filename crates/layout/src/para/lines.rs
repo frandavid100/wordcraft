@@ -1342,6 +1342,10 @@ impl Scan {
             // Takes no room, nor does a letter joined to it: a floating object anchored after a
             // picture as wide as the page stays on its line, and so on its page.
             || (!takes_room(c) && advance <= 0.0);
+        if self.ends_control_past_edge(pl, j) {
+            self.end = LineEnd::Wrap;
+            return true;
+        }
         if !fits && pl.is_edit_boundary(c.start) {
             if (c0..j).any(|k| pl.clusters.get(k).is_some_and(takes_room)) {
                 self.wrap(bk, pl);
@@ -1375,6 +1379,16 @@ impl Scan {
         }
         self.j += 1;
         false
+    }
+
+    /// Whether the cluster at `j` ends a content control whose last spaces run past the line's edge.
+    /// Spaces hang there, but in Word the control's end counts as a character, which goes to the next
+    /// line: a cell of a form left blank with more spaces than fit is two lines tall.
+    fn ends_control_past_edge(&self, pl: &ParaLayout, j: usize) -> bool {
+        self.x > self.far_edge + 0.01
+            && j > self.c0
+            && pl.clusters.get(j - 1).is_some_and(|c| c.kind == ClKind::Space)
+            && pl.control_ends.binary_search(&j).is_ok()
     }
 
     /// The width up to the first '.' of the text after the tab at `tj`, up to cluster `j`. The

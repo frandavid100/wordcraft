@@ -4744,6 +4744,22 @@ fn a_clearing_line_break_starts_the_next_line_below_the_float() {
     }
 }
 
+/// The end of a content control counts as a character after its spaces: when they run past the edge
+/// it takes a line of its own, as in Word, where plain spaces hang.
+#[test]
+fn a_content_control_of_more_spaces_than_fit_takes_two_lines() {
+    let lines = |spaces: usize, control: bool| {
+        let mut d = Document::new();
+        d.body[0] = wordcraft_doc::para_block(Paragraph::with_text(&" ".repeat(spaces), Default::default()));
+        if control {
+            d.insert_object(&Pos::body(0, spaces), InlineObject::ControlEnd, &Default::default()).unwrap();
+            d.insert_object(&Pos::body(0, 0), InlineObject::ControlStart { control: Box::default() }, &Default::default()).unwrap();
+        }
+        lines_on(&lay(&d), 0).len()
+    };
+    assert_eq!([lines(5, true), lines(400, false), lines(400, true)], [1, 1, 2]);
+}
+
 /// A note's mark stays with the word or the full stop before it, and with the text after it, so it
 /// never goes to the next line alone.
 #[test]
@@ -10777,6 +10793,25 @@ fn body_starts_right_below_a_tall_header() {
     d.last_section.header_gap = 14.0;
     let body = body_y(&lay(&d));
     assert!((body - header_bottom - 14.0).abs() < 0.01, "body at {body}, header ends at {header_bottom}");
+}
+
+/// A header that takes most of the page doesn't push the text down: Word lays it out from the top
+/// margin, and not a few lines on each of many pages.
+#[test]
+fn a_header_of_most_of_the_page_leaves_the_text_its_room() {
+    crate::test_fonts();
+    let first_line = |height: f32| {
+        let mut d = Document::from_text("Body");
+        let mut hp = wordcraft_doc::Paragraph::with_text("", Default::default());
+        hp.insert_object(0, picture(100.0, height, Default::default()), &Default::default()).unwrap();
+        let id = d.add_part(wordcraft_doc::PartKind::Header, vec![wordcraft_doc::para_block(hp)]);
+        d.last_section.headers.default = Some(id);
+        (lay(&d).caret(&Pos::body(0, 0)).unwrap().top, d.last_section.margin_top)
+    };
+    let (below, margin) = first_line(200.0);
+    assert!(below > margin + 100.0, "a tall header pushes it: {below}");
+    let (top, margin) = first_line(700.0);
+    assert!(top < margin + 20.0, "{top}, margin {margin}");
 }
 
 #[test]

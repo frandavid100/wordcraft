@@ -80,6 +80,8 @@ struct Shaped<'a> {
     maths: Vec<(usize, Arc<crate::math::MathLayout>)>,
     check_boxes: Vec<usize>,
     break_clears: Vec<(usize, wordcraft_doc::props::BreakClear)>,
+    /// The ends of content controls (clusters).
+    control_ends: Vec<usize>,
     text_objects: Vec<usize>,
     enclosures: Vec<(usize, Enclosed)>,
     rubies: Vec<RubyLayout>,
@@ -211,6 +213,7 @@ impl<'a> Shaped<'a> {
             maths: Vec::new(),
             check_boxes: Vec::new(),
             break_clears: Vec::new(),
+            control_ends: Vec::new(),
             text_objects: Vec::new(),
             enclosures: Vec::new(),
             rubies: Vec::new(),
@@ -387,6 +390,10 @@ impl<'a> Shaped<'a> {
             InlineObject::PositionalTab { align, relative_to, leader } => {
                 self.push(slot, ClKind::Tab, 0.0, 0.0);
                 self.ptabs.push((self.b.clusters.len() - 1, *align, *relative_to, *leader));
+            }
+            InlineObject::ControlEnd => {
+                self.control_ends.push(self.b.clusters.len());
+                self.bare_marker(slot);
             }
             _ => self.bare_marker(slot),
         }
@@ -843,6 +850,7 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
         maths,
         check_boxes,
         break_clears,
+        control_ends,
         text_objects,
         enclosures,
         rubies,
@@ -875,6 +883,7 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
         maths,
         check_boxes,
         break_clears,
+        control_ends,
         text_objects,
         rubies,
         displays,

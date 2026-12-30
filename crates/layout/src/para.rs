@@ -101,6 +101,8 @@ pub struct ParaLayout {
     pub check_boxes: Vec<usize>,
     /// The line breaks that clear floats (cluster, which ones).
     pub break_clears: Vec<(usize, wordcraft_doc::props::BreakClear)>,
+    /// The ends of content controls (clusters, in order).
+    pub control_ends: Vec<usize>,
     /// Inline objects that hold text (text boxes and shapes with a story): a line of them is not
     /// a line of only pictures, and keeps its font's descent (#2454).
     pub text_objects: Vec<usize>,
