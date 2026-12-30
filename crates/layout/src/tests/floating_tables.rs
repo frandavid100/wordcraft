@@ -127,3 +127,26 @@ fn a_table_is_never_placed_above_the_paper() {
     let table = rows(&l, 0);
     assert!(table.iter().all(|(p, r)| *p == 0 && r.y >= 0.0), "{table:?}");
 }
+
+/// A table nearly as tall as a page, over the columns of a section that starts partway down one,
+/// goes whole to the next page, where the page says.
+#[test]
+fn a_tall_table_in_a_section_that_starts_low_goes_whole_to_the_next_page() {
+    use wordcraft_doc::section::{SectionProps, SectionStart};
+    let mut blocks = most_of_a_page();
+    let mut table = floating(12, 54.3, 200.0, -8.0);
+    table.props.float.as_mut().unwrap().h_rel = Anchor::Page;
+    table.props.float.as_mut().unwrap().x = 340.0;
+    blocks.extend([Arc::new(Block::Table(table)), text("Beside the table")]);
+    let mut d = Document::new();
+    d.body = blocks;
+    d.para_mut(StoryRef::Body, &Path::top(17)).unwrap().section = Some(Box::new(SectionProps::default()));
+    d.last_section.start = SectionStart::Continuous;
+    d.last_section.columns.count = 2;
+    crate::test_fonts();
+    let l = super::lay(&d);
+    let table = rows(&l, 18);
+    assert!(table.len() == 12 && table.iter().all(|(p, r)| *p == 1 && (r.x - table[0].1.x).abs() < 0.01 && r.x > 330.0), "{table:?}");
+    let (page, y) = para(&l, 19);
+    assert!(page == 1 && y < table[1].1.y, "{page} {y} {table:?}");
+}

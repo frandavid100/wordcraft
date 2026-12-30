@@ -454,13 +454,18 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
     // One too tall for a page that keeps its vertical offset, and whether it stands there.
     let mut tall: Option<TableFloat> = None;
     let mut at_offset = false;
+    // The left edge of one placed on the page or its margins, which is the same in every column.
+    let mut page_x = None;
     if let Some(f) = t.props.float.filter(|_| !pb.web) {
         // Before Word 2013 layout (compatibility mode 15) an offset places the first cell's text,
         // so the edge sits a cell margin further out (and the indent further); from it the edge,
         // half its border in.
         let legacy = table::float_offset_shift(ctx, t);
         let h: f32 = tl.rows.iter().map(|r| r.height).sum();
-        if h <= pb.uncapped_bottom() - pb.top + 0.01 {
+        // Against a whole page, though a continuous section starts partway down this one; and one
+        // raised above its paragraph stands that much higher at the top of a page too.
+        let raised = if f.v_rel == Anchor::Paragraph && f.v_align.is_none() { (-f.y).clamp(0.0, pb.page_top) } else { 0.0 };
+        if h <= pb.uncapped_bottom() - pb.page_top + raised + 0.01 {
             let Some((x, top)) = place_floating_table(ctx, pb, (t, &tl), &f, legacy, block, body_top) else { return };
             // Running on, it starts where it stands: at its own top (its vertical offset kept),
             // never above the text before it, and at the left edge clearing the floating tables
@@ -474,6 +479,7 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
             at_offset = tall.is_some_and(|f| start_tall_float(ctx, pb, (t, &tl), &f, block, body_top));
             tl.x = float_table_x(pb, tl.width, &f, legacy, ctx.mirror) - pb.col_x();
         }
+        page_x = matches!(f.h_rel, Anchor::Page | Anchor::Margin).then(|| pb.col_x() + tl.x);
     }
     // Its own space above (ODT), not at the top of a page. One at its offset has it already.
     if !at_offset && !pb.at_top() {
@@ -586,7 +592,7 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
                 } else {
                     pb.advance(block, body_top);
                 }
-                let x = pb.col_x() + tl.x;
+                let x = page_x.unwrap_or_else(|| pb.col_x() + tl.x);
                 if inline {
                     below_header_objects(ctx, pb, x, x + tl.width);
                 }
@@ -594,7 +600,7 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
                 let ((first, leading), header_bottom) = first_painted_row(row, headers);
                 let (x, bottom) =
                     if inline { inline_fragment(ctx, pb, (&tl, block), (remaining + headers).max(first), (first, leading), false) } else { None }
-                        .unwrap_or_else(|| (pb.col_x() + tl.x, f32::INFINITY));
+                        .unwrap_or_else(|| (x, f32::INFINITY));
                 let room = pb.bottom.min(bottom) - pb.y - headers;
                 // At an unobstructed region's top, retain the ordinary oversized-row fallback.
                 // If a drawing shortened or moved the band, check the content and repeated headers.
@@ -1086,7 +1092,7 @@ fn place_floating_table(
         // moves to the next page with its anchor, like Word, when it would cover the text already
         // on the page and doesn't fit below it.
         // Floating tables take no room in the text, so a page can hold some and still be at its top.
-        let moved_on = !pb.at_top() || (f.v_rel == Anchor::Paragraph && !pb.float_table_boxes.is_empty());
+        let moved_on = !pb.at_page_top() || (f.v_rel == Anchor::Paragraph && !pb.float_table_boxes.is_empty());
         if attempt == 0 && moved_on {
             if f.v_rel == Anchor::Paragraph {
                 if r.bottom() > pb.bottom + 0.01 {
@@ -1107,7 +1113,12 @@ fn place_floating_table(
                     if side_room < MIN_SPAN && !raised && starts() {
                         return Some((r.x, r.y));
                     }
-                    pb.advance(block, body_top);
+                    // No column of a section that starts too far down this page has the room.
+                    if f.y.min(0.0) + h > pb.bottom - pb.top + 0.01 {
+                        pb.new_page(block, body_top);
+                    } else {
+                        pb.advance(block, body_top);
+                    }
                     continue;
                 }
             } else if pb.y + h > pb.bottom + 0.01 && pb.page().is_some_and(|page| page.items.iter().any(|item| placed_intersects(item, &r))) {
