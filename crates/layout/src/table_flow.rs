@@ -2,7 +2,7 @@ use super::boxes::{BoxInput, clear_of_float_tables, layout_box};
 use super::ctx::{Ctx, with_pct_base};
 use super::floats::{AreaKind, WrapArea, align_in, body_wraps, rel_exclusions};
 use super::flow::again;
-use super::headers::{begins_section, header_items_cap, header_table_areas, placed_cost};
+use super::headers::{begins_section, header_areas, header_items_cap, header_table_areas, placed_cost};
 use super::merge_flow::{self, MergeFlow};
 use super::notes::{NoteBox, keep_table_notes, measure_table_notes, table_notes};
 use super::page::{PageBuilder, PageFrame, page_frame};
@@ -505,6 +505,10 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
         let mut advances_left = pb.cols.len().max(1);
         loop {
             pb.advance(block, body_top);
+            let x = pb.col_x() + tl.x;
+            if inline {
+                below_header_objects(ctx, pb, x, x + tl.width);
+            }
             let top = pb.y;
             let ((first, leading), header_bottom) = first_painted_row(row, headers);
             let (x, bottom) =
@@ -1276,6 +1280,11 @@ fn contour_fragment_edges(body: &[WrapArea], (left, right): (f32, f32)) -> (Vec<
 fn below_floats(ctx: &mut Ctx, pb: &mut PageBuilder, x0: f32, x1: f32, height: f32) {
     let height = height.min(pb.bottom - pb.y);
     pb.y = below(&body_wraps(ctx, pb), pb.y, x0, x1, height);
+}
+
+/// Move `pb.y` below the floating objects of the page's header in the way of a table there.
+fn below_header_objects(ctx: &mut Ctx, pb: &mut PageBuilder, x0: f32, x1: f32) {
+    pb.y = below(&header_areas(ctx, pb).1, pb.y, x0, x1, 0.0);
 }
 
 /// `y`, moved below the wrap areas in `excl` in the way of something spanning `x0..x1`, `height`

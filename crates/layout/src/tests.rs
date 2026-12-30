@@ -22725,6 +22725,52 @@ fn footer_table_wrap_bounds() {
     assert!(beside.iter().all(|(left, _, _, _)| *left >= TABLE_WIDTH - 0.01), "omitted cells must not open a hole in table wrapping: {beside:?}");
 }
 
+/// Word keeps the body clear of an object wrapped in the page's header: its text goes on beside
+/// one, and a table that has no room there starts below it, on every page.
+#[test]
+fn body_keeps_clear_of_a_wrapped_header_object() {
+    crate::test_fonts();
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    let laid = |wrap: Wrap, mode: u32, table: bool| {
+        let mut d = Document::from_text("Body text.");
+        d.settings.compat_mode = Some(mode);
+        let bottom = d.last_section.margin_top + 30.0;
+        // At the left margin, from the top of the page to 30 pt into the body.
+        let logo = Float { wrap, h_rel: Anchor::Margin, v_rel: Anchor::Page, x: 0.0, y: 0.0, ..Default::default() };
+        let mut hp = Paragraph::default();
+        hp.insert_object(0, rect_shape(100.0, bottom, logo), &Default::default()).unwrap();
+        let id = d.add_part(wordcraft_doc::PartKind::Header, vec![wordcraft_doc::para_block(hp)]);
+        d.last_section.headers.default = Some(id);
+        if table {
+            // Two pages of rows.
+            let mut t = Table::new(3, 1, d.last_section.text_width());
+            for row in &mut t.rows {
+                row.props.height = Some(d.last_section.text_height() * 0.6);
+            }
+            d.body.insert(0, Arc::new(Block::Table(t)));
+        }
+        let l = lay(&d);
+        let start = |items: &[Placed]| {
+            let at = |it: &Placed| match it {
+                Placed::Cell { rect, .. } if table => Some((rect.x, rect.y)),
+                Placed::Lines { para, x, y, .. } if !table => para.lines.first().and_then(|l| l.xs.first()).map(|lx| (x + lx, *y)),
+                _ => None,
+            };
+            items.iter().find_map(at)
+        };
+        let starts: Vec<_> = l.pages.iter().filter_map(|p| start(&p.items)).collect();
+        (starts, d.last_section.margin_left, bottom)
+    };
+    for (wrap, mode) in [(Wrap::Square, 15), (Wrap::Tight, 15), (Wrap::Through, 15), (Wrap::Tight, 14)] {
+        let (text, left, _) = laid(wrap, mode, false);
+        assert!(text[0].0 >= left + 100.0, "{wrap:?} {mode}: text at {text:?}");
+        let (rows, _, bottom) = laid(wrap, mode, true);
+        assert!(rows.len() > 1 && rows.iter().all(|(_, y)| *y >= bottom - 0.01), "{wrap:?} {mode}: rows at {rows:?}, object to {bottom}");
+    }
+    let (text, left, _) = laid(Wrap::BehindText, 15, false);
+    assert!(text[0].0 < left + 100.0, "text at {text:?}");
+}
+
 #[test]
 fn header_table_collision() {
     crate::test_fonts();

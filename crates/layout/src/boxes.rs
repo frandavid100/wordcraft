@@ -376,6 +376,7 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
     let legacy_footer_contours = legacy_footer && ctx.doc.settings.effective_compat_mode() == 14;
     let mut reach_above = 0.0f32;
     let mut table_areas = Vec::new();
+    let mut legacy_wraps = Vec::new();
     let mut page_table_wraps = Vec::new();
     let mut y = 0.0f32;
     let mut prev_after = 0.0f32;
@@ -491,6 +492,11 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     if keeps_legacy_text(legacy_header, legacy_header_contours, float.wrap) {
                         // These objects do not reflow the legacy header's own text in Word.
                         legacy_reach.extend(legacy_reach_of(float, r, width));
+                        // The body's text and tables do keep clear of a Tight or Through one.
+                        if matches!(float.wrap, Wrap::Tight | Wrap::Through) {
+                            let outline = ctx.wrap_outline(o, (r.w, r.h));
+                            legacy_wraps.extend(wrap_area(r, &drawing_wrap(ctx.doc, float), outline.as_deref().map(Vec::as_slice)));
+                        }
                     } else if keeps_legacy_text(legacy_footer, legacy_footer_contours, float.wrap) {
                         // Nor the legacy footer's.
                         reach_above = reach_above.max(place_legacy_footer_object(frame, float, &mut r));
@@ -604,7 +610,18 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
     let floats_bottom = float_tables.iter().map(|r| r.bottom()).fold(float_objects_bottom, f32::max);
     ctx.hide_deleted = outer_hide;
     ctx.joined = outer_joined;
-    BoxLayout { items, height: y.max(0.0), reach_above, floats_bottom, last_top: last_top.max(0.0), mark_top, table_areas, page_table_wraps }
+    excl.extend(legacy_wraps);
+    BoxLayout {
+        items,
+        height: y.max(0.0),
+        reach_above,
+        floats_bottom,
+        last_top: last_top.max(0.0),
+        mark_top,
+        table_areas,
+        page_table_wraps,
+        wraps: excl,
+    }
 }
 
 /// Where the paragraph's last line starts (the paragraph placed at `top`) when that line holds
@@ -696,6 +713,8 @@ pub(crate) struct BoxLayout {
     pub(crate) items: Vec<Placed>,
     pub(crate) table_areas: Vec<Rect>,
     pub(crate) page_table_wraps: Vec<WrapArea>,
+    /// What text wraps around: the box's own, and the body's where a header's objects reach it.
+    pub(crate) wraps: Vec<WrapArea>,
     pub(crate) height: f32,
     /// How far the box's own objects reach above its top and take room there: a legacy footer's
     /// top and bottom object set above its text (#6805). The text stays where `height` puts it.

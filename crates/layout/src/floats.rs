@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
 use super::ctx::Ctx;
+use super::headers::header_areas;
 use super::page::{PageBuilder, PageFrame, margin_y};
 use super::placed::Placed;
 use super::table_flow::footer_table_wraps;
@@ -726,6 +727,7 @@ fn anchor_floats_but(
 
 pub(crate) fn body_wraps(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<WrapArea> {
     let mut areas = footer_table_wraps(ctx, pb);
+    areas.extend(header_areas(ctx, pb).1);
     areas.extend_from_slice(&pb.excl);
     areas
 }

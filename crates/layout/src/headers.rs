@@ -1,12 +1,13 @@
 use super::boxes::{BoxInput, layout_box};
 use super::cache::{Totals, hash_of};
 use super::ctx::{Ctx, with_pct_base, with_pin};
+use super::floats::{AreaKind, WrapArea, floating};
 use super::flow::again;
 use super::page::{PageBuilder, PageFrame, page_border_rules};
 use super::placed::{HfSlot, Placed};
 use super::{
-    Arc, Document, HashMap, HashSet, HeaderSet, InlineObject, Page, Path, Rect, SectionProps, SectionStart, StoryRef, ViewMode, fields, styleref,
-    work,
+    Arc, Block, Document, HashMap, HashSet, HeaderSet, InlineObject, Page, Paragraph, Path, Rect, SectionProps, SectionStart, StoryRef, ViewMode,
+    fields, styleref, work,
 };
 
 /// Whether a section that starts on a new page needs a blank page first so it lands on the right
@@ -258,24 +259,38 @@ fn lay_header_box<T>(
 /// Header tables can displace a non-overlapping body table. Page-positioned drawings keep
 /// their own wrapping rules, so only table areas are retained from the header layout.
 pub(crate) fn header_table_areas(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<Rect> {
+    header_areas(ctx, pb).0
+}
+
+/// The areas of the header's floating tables on the page being filled, and those its floating
+/// objects keep the body's text and tables out of: Word wraps the body around them too.
+pub(crate) fn header_areas(ctx: &mut Ctx, pb: &PageBuilder) -> (Vec<Rect>, Vec<WrapArea>) {
     if pb.web || ctx.opts.view == ViewMode::Read {
-        return Vec::new();
+        return Default::default();
     }
-    let Some(page) = pb.pages.last() else { return Vec::new() };
+    let Some(page) = pb.pages.last() else { return Default::default() };
     let hf = Arc::clone(&ctx.hf);
     let first = begins_section(&hf.sections, pb.pages.iter().rev().nth(1), page);
     let key = (page.section, page.number, first);
     if let Some(areas) = ctx.header_tables.get(&key) {
         return areas.clone();
     }
-    let Some((_, sect)) = hf.sections.get(page.section) else { return Vec::new() };
+    let Some((_, sect)) = hf.sections.get(page.section) else { return Default::default() };
     if sect.text_direction.is_turned() {
-        return Vec::new();
+        return Default::default();
     }
     let set = hf.heads.set(page.section);
     let slot = header_footer_slot(sect, first, ctx.doc.settings.even_odd_headers, page.number);
-    let Some(id) = part_for_slot(set, slot) else { return Vec::new() };
-    let Some(part) = ctx.doc.parts.get(&id) else { return Vec::new() };
+    let Some(id) = part_for_slot(set, slot) else { return Default::default() };
+    let Some(part) = ctx.doc.parts.get(&id) else { return Default::default() };
+    // Most headers have nothing floating, and needn't be laid out here.
+    let story = StoryRef::Part(id);
+    let floats = |p: &Paragraph| p.objects.iter().any(|o| floating(o).is_some());
+    let tables = part.blocks.iter().any(|b| matches!(&**b, Block::Table(t) if t.props.float.is_some()));
+    if !tables && !ctx.doc.para_paths(story).iter().filter_map(|path| ctx.doc.para(story, path)).any(floats) {
+        ctx.header_tables.insert(key, Default::default());
+        return Default::default();
+    }
     let blocks = part.blocks.clone();
     let header_measured = measured_for_body(sect, set, slot, id);
     let x = sect.margin_left + sect.gutter;
@@ -290,11 +305,12 @@ pub(crate) fn header_table_areas(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<Rect> {
     let track = std::mem::replace(&mut ctx.track_totals, false);
     ctx.fields.page_format = sect.page_num_format;
     ctx.fields.page = page.number;
+    let body = page.body;
     let mut areas = lay_header_box(ctx, frame, sect.header, page.body.y, header_measured, |ctx, frame| {
         let res = again(ctx, 0, |ctx| {
             with_pct_base(ctx, base, |ctx| layout_box(ctx, BoxInput::other(StoryRef::Part(id), &blocks, sect.text_width(), 0, Some(frame))))
         });
-        (res.height, res.table_areas)
+        (res.height, (res.table_areas, res.wraps))
     });
     ctx.counters = counters;
     ctx.boxes = boxes;
@@ -302,10 +318,18 @@ pub(crate) fn header_table_areas(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<Rect> {
     ctx.fields = fields;
     ctx.grid = grid;
     ctx.track_totals = track;
-    for r in &mut areas {
+    let wraps = areas.1.iter_mut().map(|(r, ..)| r);
+    for r in areas.0.iter_mut().chain(wraps) {
         r.x += x;
         r.y += sect.header;
     }
+    let (left, right) = (x, x + sect.text_width());
+    areas.1.retain(|(r, _, _, _, kind)| {
+        // One that covers the text's whole width and most of its height is a background left
+        // wrapped: the body would get a line or none on each page.
+        let background = r.x <= left && r.right() >= right && r.bottom().min(body.bottom()) - r.y.max(body.y) > body.h / 2.0;
+        matches!(kind, AreaKind::Object | AreaKind::Tight) && r.bottom() > body.y && !background
+    });
     ctx.header_tables.insert(key, areas.clone());
     areas
 }
