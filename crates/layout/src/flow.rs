@@ -8,7 +8,7 @@ use super::floats::{
 use super::notes::{DECOR_STORY, NoteBox, para_notes};
 use super::page::{FrameColumn, PageBuilder, PageFrame, item_bottom};
 use super::placed::Placed;
-use super::table_flow::table_start_need;
+use super::table_flow::{StartNeed, table_start_need};
 use super::{
     Arc, Block, Counters, Document, HashMap, InlineObject, Level, LineEnd, Page, ParaLayout, Paragraph, Path, Rect, StoryRef, TextDirection,
     ViewMode, WrapText, outline, para,
@@ -721,16 +721,19 @@ impl<'a> Flow<'a> {
         let kept_next = keep_next && !closes_page && !break_mark;
         // (Against the whole column: balanced columns grow to hold it.)
         let room = pb.next_room(self.body_top);
-        let mut need = height
-            + if kept_next {
-                let prev = PrevGap::of(rp, self.list(ctx));
-                // The whole chain, not just its next eight paragraphs: one that fits on a page
-                // moves over whole rather than leaving its first paragraph at the bottom (#6593
-                // review).
-                next_first_line(ctx, self.block, self.laid_width, prev, pb.next_starts_page, &mut ctx.counters.clone(), room)
-            } else {
-                0.0
-            };
+        let ahead = if kept_next {
+            let prev = PrevGap::of(rp, self.list(ctx));
+            // The whole chain, not just its next eight paragraphs: one that fits on a page
+            // moves over whole rather than leaving its first paragraph at the bottom (#6593
+            // review).
+            next_first_line(ctx, self.block, self.laid_width, prev, pb.next_starts_page, &mut ctx.counters.clone(), room)
+        } else {
+            same(0.0)
+        };
+        // The rows of a table that keep with the next go with the chain that leads to them, also
+        // where a page can't hold it all.
+        let least = height + ahead.least;
+        let mut need = if least <= room + 0.01 { (height + ahead.whole).min(room.max(least)) } else { least };
         // A chain too long for any page is not carried over: it breaks at the page bottom, and
         // only keep lines together still moves the paragraph (#6593). One that needs more than a
         // whole page from here is that long, without walking back to where it starts.
@@ -972,7 +975,7 @@ impl<'a> Flow<'a> {
         let (Some(first), Some(last)) = (self.pl.lines.get(l0), self.pl.lines.last()) else { return fit.l1 };
         let tail = last.top + last.height - first.top + rooms.bottom;
         let prev = PrevGap::of(rp, self.list(ctx));
-        let need = tail + next_first_line(ctx, self.block, self.laid_width, prev, pb.next_starts_page, &mut ctx.counters.clone(), column);
+        let need = tail + next_first_line(ctx, self.block, self.laid_width, prev, pb.next_starts_page, &mut ctx.counters.clone(), column).whole;
         // A need no column can hold is left alone, as `keep_together` leaves it.
         if pb.y + need <= pb.bottom + 0.01 || need > column + 0.01 {
             return fit.l1;
@@ -1712,7 +1715,7 @@ fn settle_gap(prev: &PrevGap, mut before: f32, rp: &wordcraft_doc::resolve::Reso
 /// The chain stops at a paragraph that starts a new page anyway: nothing after it needs room
 /// here (#6593). `new_page`: the next section starts on a new page, so the chain ends at the
 /// paragraph closing this one.
-fn next_first_line(ctx: &mut Ctx, block: usize, width: f32, prev: PrevGap, new_page: bool, counters: &mut Counters, room: f32) -> f32 {
+fn next_first_line(ctx: &mut Ctx, block: usize, width: f32, prev: PrevGap, new_page: bool, counters: &mut Counters, room: f32) -> StartNeed {
     // Where the paragraph at `block` ends a section, the lists that start over after a section
     // break do before the next one counts, as when it is placed (#7382).
     if let Some(Block::Para(p)) = ctx.doc.body.get(block).map(|b| &**b)
@@ -1721,9 +1724,17 @@ fn next_first_line(ctx: &mut Ctx, block: usize, width: f32, prev: PrevGap, new_p
         counters.section_break(&ctx.doc.numbering);
     }
     match ctx.doc.body.get(block + 1).map(|b| &**b) {
-        Some(Block::Para(p)) if !in_page_frame(ctx, p) && ctx.doc.styles.resolve_para(&p.props).page_break_before => 0.0,
-        _ => chain_room(ctx, block + 1, width, Some(prev), new_page, counters, room).unwrap_or(room),
+        Some(Block::Para(p)) if !in_page_frame(ctx, p) && ctx.doc.styles.resolve_para(&p.props).page_break_before => same(0.0),
+        _ => chain_room(ctx, block + 1, width, Some(prev), new_page, counters, room).unwrap_or(same(room)),
     }
+}
+
+/// The room what follows the table at `block` needs under its last row, when that row keeps with
+/// the next.
+pub(crate) fn room_below_table(ctx: &mut Ctx, block: usize, width: f32, pb: &PageBuilder) -> f32 {
+    let room = pb.bottom - pb.top;
+    let prev = PrevGap { style: String::new(), contextual: false, after: 0.0, after_auto: false, listed: None };
+    next_first_line(ctx, block, width, prev, pb.next_starts_page, &mut ctx.counters.clone(), room).whole
 }
 
 /// Most paragraphs of a keep-with-next chain measured to tell whether it fits on a page; a longer
@@ -1738,6 +1749,10 @@ const MAX_CHAIN: usize = 512;
 /// chain ends early at a paragraph that starts a new page, after one that ends in a page break,
 /// and (with `new_page`) at the paragraph closing the section. Stops adding once past `limit`.
 /// `None` when [`MAX_CHAIN`] kept paragraphs were not enough to reach the chain's end.
+///
+/// Where the chain ends at a table whose first rows keep with the next, `least` counts only the
+/// start of its first one: those rows move together, but they break where the page ends when the
+/// chain leaves them no page to fit whole on, which still takes the chain to the next page.
 fn chain_room(
     ctx: &mut Ctx,
     first: usize,
@@ -1746,7 +1761,7 @@ fn chain_room(
     new_page: bool,
     counters: &mut Counters,
     limit: f32,
-) -> Option<f32> {
+) -> Option<StartNeed> {
     let mut total = 0.0;
     let mut block = first;
     for n in 0..=MAX_CHAIN {
@@ -1765,7 +1780,7 @@ fn chain_room(
                 // Keep list indents and label metrics without consuming the document counters.
                 let rp = ctx.doc.styles.resolve_para(&p.props);
                 if block > first && rp.page_break_before {
-                    return Some(total);
+                    return Some(same(total));
                 }
                 let label = p
                     .props
@@ -1791,7 +1806,7 @@ fn chain_room(
                 // One ending in a page break and its mark: nothing after it is on this page, and
                 // it has no bottom border or space after here (`Flow::keep_together`).
                 if keeps && !web_view(ctx) && !ctx.doc.settings.split_page_break_mark && ends_in_break_mark(p, &pl) {
-                    return Some(total + gap + top + pl.height);
+                    return Some(same(total + gap + top + pl.height));
                 }
                 // One holding a page or column break isn't kept with the next (#6919).
                 let kept = keeps && (web_view(ctx) || !holds_break(&pl));
@@ -1799,7 +1814,7 @@ fn chain_room(
                 if kept && n < MAX_CHAIN {
                     total += gap + top + pl.height + bottom;
                     if total > limit {
-                        return Some(total);
+                        return Some(same(total));
                     }
                     prev = Some(PrevGap::of(&pl.rp, listed));
                     if p.section.is_some() {
@@ -1815,7 +1830,7 @@ fn chain_room(
                 // full page anyway: it needs no room, unless it keeps its lines together, which
                 // moves it (#3934).
                 if new_page && p.section.is_some() && !pl.rp.keep_lines && p.text.is_empty() {
-                    return Some(total);
+                    return Some(same(total));
                 }
                 // The room this one needs to start on the page with the kept paragraph before
                 // it (#966).
@@ -1823,7 +1838,7 @@ fn chain_room(
                     (Some(first), Some(last)) => last.top + last.height - first.top,
                     _ => 0.0,
                 };
-                return Some(
+                return Some(same(
                     total
                         + gap
                         + top
@@ -1837,7 +1852,7 @@ fn chain_room(
                         } else {
                             to(0)
                         },
-                );
+                ));
             }
             Some(Block::Table(t)) => {
                 // A table starts below the space after the paragraph before it.
@@ -1852,21 +1867,25 @@ fn chain_room(
                             // Measured with the look-ahead's counters (a list that started over
                             // at a section break), the live ones put back after.
                             let live = std::mem::replace(&mut ctx.counters, counters.clone());
-                            let need = table_start_need(ctx, t, block, width);
+                            let need = table_start_need(ctx, t, block, width, limit);
                             ctx.counters = live;
                             ctx.chain_table = Some((block, width.to_bits(), counters.clone(), (ctx.eq_count, ctx.fields.page_key()), need));
                             need
                         }
                     }
                 } else {
-                    24.0
+                    same(24.0)
                 };
-                return Some(total + after + need);
+                return Some(StartNeed { least: total + after + need.least, whole: total + after + need.whole });
             }
-            None => return Some(total),
+            None => return Some(same(total)),
         }
     }
-    Some(total)
+    Some(same(total))
+}
+
+fn same(need: f32) -> StartNeed {
+    StartNeed { least: need, whole: need }
 }
 
 /// Whether the whole keep-with-next chain `block` is in, from the paragraph that starts it, needs
@@ -1882,7 +1901,7 @@ fn chain_overflows(ctx: &mut Ctx, block: usize, width: f32, new_page: bool, room
                 Some((at, counters)) if *at == start => counters.clone(),
                 _ => ctx.counters.clone(),
             };
-            return chain_room(ctx, start, width, None, new_page, &mut counters, room + 0.01).is_none_or(|h| h > room + 0.01);
+            return chain_room(ctx, start, width, None, new_page, &mut counters, room + 0.01).is_none_or(|h| h.least > room + 0.01);
         }
         start -= 1;
     }
@@ -1991,7 +2010,7 @@ mod tests {
             let mut reserved = None;
             crate::pass::with_flow_page(&doc, |ctx, pb| {
                 ctx.grid = crate::para::Grid::of(ctx.doc, &doc.last_section);
-                reserved = Some(next_first_line(ctx, 0, pb.col_w(), prev_of(ctx, 0), false, &mut ctx.counters.clone(), f32::INFINITY));
+                reserved = Some(next_first_line(ctx, 0, pb.col_w(), prev_of(ctx, 0), false, &mut ctx.counters.clone(), f32::INFINITY).whole);
             });
             reserved.expect("the flow page was measured")
         };

@@ -37,7 +37,7 @@ pub(crate) struct Ctx<'a> {
     /// The room the table ending that chain needs to start, measured once for all its paragraphs:
     /// the table's block, the width, the look-ahead's list counters, and the equation count and
     /// page-field state it was measured with, and the room.
-    pub(crate) chain_table: Option<(usize, u32, Counters, (u32, PageKey), f32)>,
+    pub(crate) chain_table: Option<(usize, u32, Counters, (u32, PageKey), crate::table_flow::StartNeed)>,
     /// List `num` ids touched while laying out a turned cell, to keep only their counter state.
     pub(crate) num_log: Option<Vec<u32>>,
     pub(crate) fields: FieldCtx,
