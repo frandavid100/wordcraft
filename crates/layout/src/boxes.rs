@@ -311,13 +311,16 @@ fn place_legacy_footer_object(frame: Option<PageFrame>, float: &wordcraft_doc::p
     reach
 }
 
-/// Where a top and bottom object at `r` starts and ends for such a header.
+/// Where a top and bottom object at `r` starts and ends for such a header, or one of another wrap
+/// that covers all of its text's `width`: a banner across the page has no room beside it, and the
+/// page breaks Word saved put the body below it (one that starts 31.6 pt in moves nothing).
 /// The distance below it counts (Word: 14.4 pt more for 14.4 pt); the one above neither moves it
 /// nor makes the header taller.
-fn legacy_reach_of(float: &wordcraft_doc::para::Float, r: Rect) -> Option<(f32, f32)> {
+fn legacy_reach_of(float: &wordcraft_doc::para::Float, r: Rect, width: f32) -> Option<(f32, f32)> {
     let below = if float.dist_bottom.is_finite() { float.dist_bottom.clamp(0.0, 1584.0) } else { 0.0 };
     let bounds = float.spin().bounds(r);
-    (float.wrap == Wrap::TopAndBottom).then_some((bounds.y, bounds.bottom() + below))
+    let banner = bounds.x <= 0.0 && bounds.right() >= width;
+    (float.wrap == Wrap::TopAndBottom || banner).then_some((bounds.y, bounds.bottom() + below))
 }
 
 /// The bottom of the lowest top and bottom object (`reach`) that starts above `text_bottom`, the
@@ -359,7 +362,8 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
     let mut float_objects_bottom = 0.0f32;
     // A header in a document of Word 2010's layout or older (compatibility mode below 15): its
     // text keeps its place beside its own objects, which wrap nothing, and only a top and bottom
-    // object reaching down from the text makes the header taller (#6805). Not in a table cell.
+    // object, or one across the whole text, reaching down from the text makes the header taller
+    // (#6805). Not in a table cell.
     let legacy_header = !in_cell && is_legacy_header(ctx, story);
     // Contour wraps were measured in mode 14; earlier modes keep using their existing rule.
     let legacy_header_contours = legacy_header && ctx.doc.settings.effective_compat_mode() == 14;
@@ -486,7 +490,7 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     }
                     if keeps_legacy_text(legacy_header, legacy_header_contours, float.wrap) {
                         // These objects do not reflow the legacy header's own text in Word.
-                        legacy_reach.extend(legacy_reach_of(float, r));
+                        legacy_reach.extend(legacy_reach_of(float, r, width));
                     } else if keeps_legacy_text(legacy_footer, legacy_footer_contours, float.wrap) {
                         // Nor the legacy footer's.
                         reach_above = reach_above.max(place_legacy_footer_object(frame, float, &mut r));

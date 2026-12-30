@@ -88,6 +88,28 @@ fn mode_14_square_object_leaves_header_text_and_height() {
     assert!((body_top(&sq) - body_top(&none)).abs() < 0.5, "body at {}, {} without", body_top(&sq), body_top(&none));
 }
 
+/// A banner wider than the text has no room beside it: the body starts below it, whatever its wrap.
+#[test]
+fn mode_14_square_banner_across_the_page_makes_the_header_taller() {
+    crate::test_fonts();
+    let top = |wrap: Wrap| {
+        let mut d = Document::from_text("Body text.");
+        d.settings.compat_mode = Some(14);
+        d.last_section.header = HEADER_TOP;
+        d.last_section.margin_top = 20.0;
+        let mut p = Paragraph::with_text("", Default::default());
+        let float = Float { wrap, h_rel: Anchor::Page, v_rel: Anchor::Paragraph, x: 0.0, y: -10.0, ..Default::default() };
+        p.insert_object(0, rect_shape(d.last_section.page_w, 100.0, float), &Default::default()).unwrap();
+        let id = d.add_part(PartKind::Header, vec![para_block(p)]);
+        d.last_section.headers.default = Some(id);
+        body_top(&lay(&d))
+    };
+    for wrap in [Wrap::Square, Wrap::TopAndBottom] {
+        assert!((top(wrap) - (HEADER_TOP + 90.0)).abs() < 0.5, "{wrap:?}: body at {}", top(wrap));
+    }
+    assert!(top(Wrap::BehindText) < HEADER_TOP + 40.0);
+}
+
 #[test]
 fn mode_14_header_text_ignores_a_narrow_logo_with_square_tight_or_through_wrap() {
     crate::test_fonts();
