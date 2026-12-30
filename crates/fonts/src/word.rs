@@ -284,11 +284,13 @@ fn is_mono_name(family: &str) -> bool {
 /// Ascent and descent (em) of Word's symbol fonts, which aren't open fonts. Their characters are
 /// drawn from other faces (`wordcraft_doc::symbol_fonts`), but Word sizes a line by the font
 /// itself: a Symbol bullet makes its line taller than the text alone. The values are those Word's
-/// PDFs give the fonts (`/Ascent`, `/Descent`).
+/// PDFs give the fonts (`/Ascent`, `/Descent`), and for Segoe UI Symbol, which draws many check boxes,
+/// those of Segoe UI: 10 of 82 documents with it have more of the page breaks Word saved, 2 fewer.
 pub fn symbol_font_metrics(family: &str) -> Option<(f64, f64)> {
     family.split(';').map(str::trim).filter(|f| !f.is_empty()).find_map(|f| match f.to_ascii_lowercase().as_str() {
         "symbol" | "symbol (pcl6)" => Some((1.005, 0.216)),
         "wingdings" => Some((0.899, 0.205)),
+        "segoe ui symbol" => Some((1.079, 0.251)),
         _ => None,
     })
 }
