@@ -305,6 +305,35 @@ pub fn corner_radius(corner: Option<u32>, w: f32, h: f32) -> f32 {
     side * corner.map_or(DEFAULT_CORNER, |c| c.min(MAX_CORNER) as f32 / 100_000.0)
 }
 
+/// The [`ShapeExtra::corner`] that gives a rounded rectangle `w` by `h` corners of `radius`,
+/// points; a half-circle end at most.
+pub fn corner_for(radius: f32, w: f32, h: f32) -> u32 {
+    let side = wordcraft_geom::finite(w).min(wordcraft_geom::finite(h));
+    if side <= 0.0 { 0 } else { (radius.max(0.0) / side * 100_000.0).min(MAX_CORNER as f32).round() as u32 }
+}
+
+/// The outline of `kind` and `corner` in a frame `w` by `h` grown by `grow` points on every side
+/// as a band of a shadow or a glow, where square corners are rounded by `round` points and round
+/// ones keep their centre. Other shapes grow as they are.
+pub fn grown_outline(kind: ShapeKind, corner: Option<u32>, (w, h): (f32, f32), grow: f32, round: f32) -> (ShapeKind, Option<u32>) {
+    let own = match kind {
+        ShapeKind::Rectangle | ShapeKind::TextBox | ShapeKind::Freeform => 0.0,
+        // As far as the innermost band, `round` points inside this one, leaves of it.
+        ShapeKind::RoundedRectangle => (corner_radius(corner, w, h) + grow - round).max(0.0),
+        _ => return (kind, corner),
+    };
+    if own + round <= 0.0 {
+        return (ShapeKind::Rectangle, None);
+    }
+    (ShapeKind::RoundedRectangle, Some(corner_for(own + round, w + 2.0 * grow, h + 2.0 * grow)))
+}
+
+/// Whether [`grown_outline`] keeps the outline of `kind` as far from the shape everywhere. The
+/// points of the others would stick out, so their shadows are blurred by copies side by side.
+pub fn grows_evenly(kind: ShapeKind) -> bool {
+    matches!(kind, ShapeKind::Rectangle | ShapeKind::TextBox | ShapeKind::Freeform | ShapeKind::RoundedRectangle | ShapeKind::Ellipse)
+}
+
 /// One glued end of a connector: the drawing id of the shape and its connection site index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

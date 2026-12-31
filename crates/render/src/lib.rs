@@ -1329,17 +1329,19 @@ struct ShapeGeom {
     stroked: bool,
 }
 
-/// A shape's shadow and glow, behind it: bands of its silhouette grown by `g` points and moved
-/// by `d`, in the current paint. `sw` is the outline's width.
+/// A shape's shadow and glow, behind it: bands of its silhouette moved by `d`, in `c`. `sw` is the outline's width.
 fn shape_shadow_and_glow(ctx: &mut RenderContext, fr: &Frame, (geom, sw): (&ShapeGeom, f64), fx: &wordcraft_doc::effects::ShapeEffects) {
     let r = geom.r;
-    let silhouette = |ctx: &mut RenderContext, g: f32, d: kurbo::Vec2| {
-        let g = g as f64;
+    let silhouette = |ctx: &mut RenderContext, c: Rgb, band: wordcraft_doc::effects::OuterBand, d: kurbo::Vec2| {
+        ctx.set_paint(color(fr.opts.ink(c), band.alpha));
+        let g = band.grow as f64;
         if geom.can_fill {
             let grow = g + if geom.stroked { sw / 2.0 } else { 0.0 };
             let rr = r.inflate(grow, grow) + d;
             if rr.width() > 0.0 && rr.height() > 0.0 {
-                ctx.fill_path(&shape_path(geom.kind, rr, geom.corner));
+                let size = (r.width() as f32, r.height() as f32);
+                let (kind, corner) = wordcraft_doc::connector::grown_outline(geom.kind, geom.corner, size, grow as f32, band.round);
+                ctx.fill_path(&shape_path(kind, rr, corner));
             }
         } else if sw + 2.0 * g > 0.05 {
             ctx.set_stroke(kurbo::Stroke::new(sw + 2.0 * g));
@@ -1348,15 +1350,13 @@ fn shape_shadow_and_glow(ctx: &mut RenderContext, fr: &Frame, (geom, sw): (&Shap
     };
     if let Some(sh) = fx.shadow {
         let (dx, dy) = sh.offset();
-        for (g, a) in wordcraft_doc::effects::bands(-sh.blur / 2.0, sh.blur / 2.0, sh.opacity()) {
-            ctx.set_paint(color(fr.opts.ink(sh.color), a));
-            silhouette(ctx, g, kurbo::Vec2::new(dx as f64, dy as f64));
+        for (band, (x, y)) in sh.silhouettes(geom.can_fill && !wordcraft_doc::connector::grows_evenly(geom.kind)) {
+            silhouette(ctx, sh.color, band, kurbo::Vec2::new(f64::from(dx + x), f64::from(dy + y)));
         }
     }
     if let Some(gl) = fx.glow {
-        for (g, a) in wordcraft_doc::effects::bands(0.0, gl.size, gl.opacity()) {
-            ctx.set_paint(color(fr.opts.ink(gl.color), a));
-            silhouette(ctx, g, kurbo::Vec2::ZERO);
+        for band in wordcraft_doc::effects::outer_bands(0.0, gl.size, gl.opacity()) {
+            silhouette(ctx, gl.color, band, kurbo::Vec2::ZERO);
         }
     }
 }
@@ -1375,6 +1375,10 @@ fn shape_soft_edges(ctx: &mut RenderContext, fr: &Frame, geom: &ShapeGeom, (rad,
 fn draw_shape(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
     let Draw::Shape { rect, kind, fill, stroke, stroke_width, effects, corner, dash, cap } = it else { return };
     let r = kurbo_rect(rect);
+    // Such as the bands of a picture's shadow, when only a part of the page is drawn.
+    if stroke.is_none() && effects.is_empty() && !r.overlaps(*fr.visible) {
+        return;
+    }
     let path = shape_path(*kind, r, *corner);
     ctx.set_transform(fr.view);
     let fx = effects.sanitized();
