@@ -155,10 +155,16 @@ fn start_need_from_layout(
         // With the border below the last of them, as `place_table` places them.
         return same(head + tl.rows.get(headers - 1).map_or(0.0, |r| r.edge));
     }
+    // The header rows go with a first body row that starts a page.
+    if row_page_break_before(doc, t, headers) {
+        return same(0.0);
+    }
     let least = head + row_start_need(doc, t, tl, headers);
     // The rows that keep with the next move together, as `place_table` moves them.
     let (mut end, mut kept) = (headers, 0.0);
-    while let Some(row) = tl.rows.get(end).filter(|r| end + 1 < t.rows.len() && row_keeps_next(doc, t, end, r)) {
+    while let Some(row) =
+        tl.rows.get(end).filter(|r| end + 1 < t.rows.len() && row_keeps_next(doc, t, end, r) && !row_page_break_before(doc, t, end + 1))
+    {
         kept += row.height;
         end += 1;
     }
@@ -512,7 +518,8 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
     let mut kept: Vec<(usize, f32)> = (0..tl.rows.len()).map(|i| (i, 0.0)).collect();
     for i in (0..tl.rows.len().saturating_sub(1)).rev() {
         let Some(row) = tl.rows.get(i) else { continue };
-        if i < header_rows.len() || !row_keeps_next(ctx.doc, t, i, row) {
+        // A row that starts a page can't be kept with.
+        if i < header_rows.len() || !row_keeps_next(ctx.doc, t, i, row) || row_page_break_before(ctx.doc, t, i + 1) {
             continue;
         }
         let Some((end, height)) = kept.get(i + 1).copied() else { continue };
