@@ -1375,6 +1375,10 @@ fn shape_soft_edges(ctx: &mut RenderContext, fr: &Frame, geom: &ShapeGeom, (rad,
 fn draw_shape(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
     let Draw::Shape { rect, kind, fill, stroke, stroke_width, effects, corner, dash, cap } = it else { return };
     let r = kurbo_rect(rect);
+    // Such as the bands of a picture's shadow, when only a part of the page is drawn.
+    if stroke.is_none() && effects.is_empty() && !r.overlaps(*fr.visible) {
+        return;
+    }
     let path = shape_path(*kind, r, *corner);
     ctx.set_transform(fr.view);
     let fx = effects.sanitized();
