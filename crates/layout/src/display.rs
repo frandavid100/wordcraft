@@ -31,7 +31,7 @@ pub use objects::{graphic_draws, seg_path};
 pub use options::{BalloonMode, ChangeBar, CommentDisplay, DeleteMark, DisplayOptions, FormattingMarks, InsertMark, MarkupOptions};
 pub(crate) use page::rule_width;
 pub use page::{CHANGE_BAR, Ground, ItemDisplay, MOVE_COLOR, ground, object_display, page_display, page_layers, revision_color};
-pub use paint::{PATTERN_CELL, Paint, Stroke, paint_for};
+pub use paint::{PATTERN_CELL, Paint, Stroke, grown, paint_for, soft_mask};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Draw {
@@ -103,7 +103,7 @@ pub enum Draw {
         /// Alternating dash/space lengths in page points; empty means solid.
         dash: Vec<f32>,
         cap: wordcraft_doc::connector::LineCap,
-        /// Shadow, glow and soft edges (drawn with [`wordcraft_doc::effects::bands`]).
+        /// Shadow, glow and soft edges (drawn with [`wordcraft_doc::effects::edge_bands`]).
         effects: wordcraft_doc::effects::ShapeEffects,
         /// A rounded rectangle's corner ([`wordcraft_doc::connector::ShapeExtra::corner`]).
         corner: Option<u32>,

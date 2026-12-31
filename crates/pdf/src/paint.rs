@@ -118,7 +118,7 @@ pub(crate) fn grown(r: &Rect, g: f32, dx: f32, dy: f32) -> Rect {
 }
 
 /// A shape's shadow and glow, behind it: bands of its silhouette (the same approximation of a
-/// blur as the raster renderer, see [`wordcraft_doc::effects::outer_bands`]).
+/// blur as the raster renderer, see [`wordcraft_doc::effects::edge_bands`]).
 pub(crate) fn shape_effects(
     s: &mut Surface,
     (kind, corner): (ShapeKind, Option<u32>),
@@ -127,7 +127,7 @@ pub(crate) fn shape_effects(
     (filled, stroked, sw): (bool, bool, f32),
 ) {
     let sw = if sw.is_finite() { sw.clamp(0.25, 200.0) } else { 0.75 };
-    let silhouette = |s: &mut Surface, c: Rgb, band: wordcraft_doc::effects::OuterBand, dx: f32, dy: f32| {
+    let silhouette = |s: &mut Surface, c: Rgb, band: wordcraft_doc::effects::EdgeBand, dx: f32, dy: f32| {
         let (g, a) = (band.grow, band.alpha);
         if filled {
             let grow = g + if stroked { sw / 2.0 } else { 0.0 };
@@ -152,7 +152,7 @@ pub(crate) fn shape_effects(
         }
     }
     if let Some(gl) = fx.glow {
-        for band in wordcraft_doc::effects::outer_bands(0.0, gl.size, gl.opacity()) {
+        for band in wordcraft_doc::effects::edge_bands(0.0, gl.size, gl.opacity()) {
             silhouette(s, gl.color, band, 0.0, 0.0);
         }
     }

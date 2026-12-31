@@ -1,7 +1,7 @@
 //! Shape effects (DrawingML `a:effectLst`, ECMA-376 Part 1 §20.1.8): an outer shadow, a glow and
 //! soft edges. Lengths are points, angles degrees, transparencies percent (0 = opaque).
 //!
-//! Renderers approximate the blurs with [`bands`] and [`outer_bands`]: copies of the shape's
+//! Renderers approximate the blurs with [`edge_bands`]: copies of the shape's
 //! silhouette, grown or shrunk by steps and overlaid with partial opacity, so the screen and PDF
 //! output (which has no blur filter) match.
 
@@ -130,13 +130,13 @@ impl Shadow {
     /// The silhouettes that make the shadow, each with how far it is moved besides
     /// [`Self::offset`]: grown by steps, or as many copies side by side where `copies` says that
     /// it can't grow evenly.
-    pub fn silhouettes(&self, copies: bool) -> Vec<(OuterBand, (f32, f32))> {
+    pub fn silhouettes(&self, copies: bool) -> Vec<(EdgeBand, (f32, f32))> {
         let blur = self.sanitized().blur;
         if copies {
-            let copy = |(moved, alpha)| (OuterBand { grow: 0.0, alpha, round: 0.0 }, moved);
+            let copy = |(moved, alpha)| (EdgeBand { grow: 0.0, alpha, round: 0.0 }, moved);
             blurred_copies(blur, self.opacity()).into_iter().map(copy).collect()
         } else {
-            outer_bands(-blur / 2.0, blur / 2.0, self.opacity()).into_iter().map(|band| (band, (0.0, 0.0))).collect()
+            edge_bands(-blur / 2.0, blur / 2.0, self.opacity()).into_iter().map(|band| (band, (0.0, 0.0))).collect()
         }
     }
 }
@@ -184,48 +184,22 @@ impl ShapeEffects {
     }
 }
 
-/// Bands approximating a blurred edge: `(grow, alpha)` pairs. Each is a copy of the silhouette
-/// grown outward by `grow` points (negative shrinks it), filled with opacity `alpha`; overlaid in
-/// any order, in one colour, they ramp linearly from `opacity` at `from` to nothing at `to`.
-pub fn bands(from: f32, to: f32, opacity: f32) -> Vec<(f32, f32)> {
-    let (from, to) = (clamp(from, -1000.0, 1000.0, 0.0), clamp(to, -1000.0, 1000.0, 0.0));
-    let opacity = clamp(opacity, 0.0, 1.0, 0.0);
-    if opacity <= 0.0 {
-        return Vec::new();
-    }
-    let span = (to - from).max(0.0);
-    if span < 0.25 {
-        return vec![((from + to) / 2.0, opacity)];
-    }
-    let n = ((span / 1.5).ceil() as usize).clamp(3, 12);
-    let nf = n as f32;
-    (1..=n)
-        .map(|m| {
-            // The m-th band from the outside: after it, coverage is opacity·m/n.
-            let grow = to - span * (m as f32 - 0.5) / nf;
-            let before = 1.0 - opacity * (m as f32 - 1.0) / nf;
-            let after = 1.0 - opacity * m as f32 / nf;
-            let alpha = if before > 0.0 { 1.0 - after / before } else { 1.0 };
-            (grow, alpha.clamp(0.0, 1.0))
-        })
-        .collect()
-}
-
-/// A band of a shadow or a glow: the silhouette grown outward by `grow` points, in opacity
+/// A band of a shadow, a glow or a soft edge: the silhouette grown outward by `grow` points, in opacity
 /// `alpha`, with its square corners rounded by `round` points.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct OuterBand {
+pub struct EdgeBand {
     pub grow: f32,
     pub alpha: f32,
     pub round: f32,
 }
 
-/// Like [`bands`], for what lies outside a shape, where nothing hides the steps: about half a
-/// point wide, fading slowly at both ends as a blur does. All cover alike, so none is so faint
-/// that it is lost in the 256 levels of a screen. Corners stay sharp at `from` and are rounded
+/// Bands approximating a blurred edge: overlaid in any order, in one colour, they go from
+/// `opacity` at `from` to nothing at `to`. They are about half a point wide, so no step is seen,
+/// and fade slowly at both ends as a blur does. All cover alike, so none is so faint that it is
+/// lost in the 256 levels of a screen. Corners stay sharp at `from` and are rounded
 /// by as much as each band grows from there, so the colour at a point only depends on how far it
 /// is from the innermost band and no crease runs out of the corners.
-pub fn outer_bands(from: f32, to: f32, opacity: f32) -> Vec<OuterBand> {
+pub fn edge_bands(from: f32, to: f32, opacity: f32) -> Vec<EdgeBand> {
     let (from, to) = (clamp(from, -1000.0, 1000.0, 0.0), clamp(to, -1000.0, 1000.0, 0.0));
     let opacity = clamp(opacity, 0.0, 1.0, 0.0);
     if opacity <= 0.0 {
@@ -233,7 +207,7 @@ pub fn outer_bands(from: f32, to: f32, opacity: f32) -> Vec<OuterBand> {
     }
     let span = (to - from).max(0.0);
     if span < 0.25 {
-        return vec![OuterBand { grow: (from + to) / 2.0, alpha: opacity, round: 0.0 }];
+        return vec![EdgeBand { grow: (from + to) / 2.0, alpha: opacity, round: 0.0 }];
     }
     let n = ((span / 0.5).ceil() as usize).clamp(8, 40);
     let covered = |m: usize| opacity * m as f32 / n as f32;
@@ -245,7 +219,7 @@ pub fn outer_bands(from: f32, to: f32, opacity: f32) -> Vec<OuterBand> {
             let round = span * (1.0 - t);
             let (before, after) = (1.0 - covered(m - 1), 1.0 - covered(m));
             let alpha = if before > 0.0 { (1.0 - after / before).clamp(0.0, 1.0) } else { 1.0 };
-            OuterBand { grow: from + round, alpha, round }
+            EdgeBand { grow: from + round, alpha, round }
         })
         .collect()
 }
@@ -280,9 +254,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn outer_bands_fade_evenly_to_the_requested_opacity() {
+    fn edge_bands_fade_evenly_to_the_requested_opacity() {
         for (from, to, o) in [(-2.0, 2.0, 0.4), (-50.0, 50.0, 1.0), (0.0, 8.0, 0.6)] {
-            let b = outer_bands(from, to, o);
+            let b = edge_bands(from, to, o);
             assert!(b.iter().all(|b| b.grow > from && b.grow < to && (b.grow - b.round - from).abs() < 1e-3));
             let mut covered = 0.0;
             for band in &b {
@@ -292,8 +266,8 @@ mod tests {
             }
             assert!((covered - o).abs() < 1e-3, "{covered} vs {o}");
         }
-        assert_eq!(outer_bands(0.0, 0.0, 0.5), vec![OuterBand { grow: 0.0, alpha: 0.5, round: 0.0 }]);
-        assert!(outer_bands(f32::NAN, f32::INFINITY, f32::NAN).is_empty());
+        assert_eq!(edge_bands(0.0, 0.0, 0.5), vec![EdgeBand { grow: 0.0, alpha: 0.5, round: 0.0 }]);
+        assert!(edge_bands(f32::NAN, f32::INFINITY, f32::NAN).is_empty());
     }
 
     #[test]
@@ -306,18 +280,6 @@ mod tests {
         }
         assert_eq!(blurred_copies(0.0, 1.0), vec![((0.0, 0.0), 1.0)]);
         assert!(blurred_copies(f32::NAN, 0.0).is_empty());
-    }
-
-    #[test]
-    fn bands_ramp_to_the_requested_opacity() {
-        for (from, to, o) in [(-2.0, 2.0, 0.4), (-5.0, 0.0, 1.0), (0.0, 8.0, 0.6)] {
-            let b = bands(from, to, o);
-            assert!(b.iter().all(|(g, a)| *g > from && *g < to && (0.0..=1.0).contains(a)));
-            let covered = 1.0 - b.iter().map(|(_, a)| 1.0 - a).product::<f32>();
-            assert!((covered - o).abs() < 1e-4, "{covered} vs {o}");
-        }
-        assert_eq!(bands(0.0, 0.0, 0.5), vec![(0.0, 0.5)]);
-        assert!(bands(f32::NAN, f32::INFINITY, f32::NAN).is_empty());
     }
 
     #[test]
