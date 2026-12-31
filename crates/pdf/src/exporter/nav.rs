@@ -15,7 +15,7 @@ pub(super) fn first_heading_line(para: &wordcraft_layout::para::ParaLayout) -> u
                 && para
                     .clusters
                     .get(line.c0..line.c1)
-                    .is_some_and(|cs| cs.iter().all(|c| matches!(c.kind, ClKind::PageBreak | ClKind::ColumnBreak | ClKind::Marker)))
+                    .is_some_and(|cs| cs.iter().all(|c| matches!(c.kind(), ClKind::PageBreak | ClKind::ColumnBreak | ClKind::Marker)))
         })
         .count()
 }
@@ -44,7 +44,7 @@ impl Exporter<'_> {
                 .into_iter()
                 .flatten()
                 .filter(|(pi, _)| *pi == c.page)
-                .find_map(|(pi, ii)| match self.lay.pages.get(*pi).and_then(|p| p.items.get(*ii)) {
+                .find_map(|(pi, ii)| match self.lay.pages.get(pi).and_then(|p| p.items.get(ii)) {
                     Some(Placed::Lines { x, .. }) => Some(*x),
                     _ => None,
                 })
@@ -59,9 +59,9 @@ impl Exporter<'_> {
     fn locate(&self, story: StoryRef, path: &DocPath) -> Option<(usize, f32, f32)> {
         let places = self.lay.index.get(&(story, path.clone()))?;
         for (pi, ii) in places {
-            let Some((out, fit)) = self.out_index.get(pi) else { continue };
-            let Some(page) = self.lay.pages.get(*pi) else { continue };
-            let (x, y) = match page.items.get(*ii) {
+            let Some((out, fit)) = self.out_index.get(&pi) else { continue };
+            let Some(page) = self.lay.pages.get(pi) else { continue };
+            let (x, y) = match page.items.get(ii) {
                 Some(Placed::Lines { x, y, .. }) => fit.point(*x, *y),
                 _ => (0.0, 0.0),
             };

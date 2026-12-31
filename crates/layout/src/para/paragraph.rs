@@ -1,10 +1,11 @@
 use super::bidi::{Dir, bidi_levels, visual_order};
 use super::builder::{Builder, left_out, overstrike};
 use super::chars::caps_char;
+use super::cluster::{Cluster, ClusterParts};
 use super::grid::{auto_space, snap_chars};
 use super::justify::hyphenation_points;
 use super::lines::{break_lines, break_lines_from};
-use super::model::{ClKind, Cluster, Enclosed, Glyph, Label, LabelRun, ParaEnv, RubyLayout, StyleRun, undrawable_bullet};
+use super::model::{ClKind, Enclosed, Glyph, Label, LabelRun, ParaEnv, RubyLayout, StyleRun, undrawable_bullet};
 use super::proof::{ProofRun, is_list_item, proof_issues};
 use wordcraft_fonts::ShapeContext;
 
@@ -50,7 +51,7 @@ struct Slot {
 
 impl Slot {
     fn cluster(self, kind: ClKind, adv: f32, (obj_h, obj_d): (f32, f32)) -> Cluster {
-        Cluster {
+        Cluster::from(ClusterParts {
             start: self.start,
             end: self.end,
             adv,
@@ -65,7 +66,7 @@ impl Slot {
             dot: false,
             kern: 0.0,
             font_notice: 0,
-        }
+        })
     }
 }
 
@@ -600,7 +601,7 @@ fn with_note_marks(text: &str, at: impl Iterator<Item = (usize, char)>) -> std::
 /// the letters and punctuation it touches. East Asian characters do break apart.
 fn field_words<'a>(shown: &'a [(usize, String, Vec<std::ops::Range<usize>>)], clusters: &'a [Cluster]) -> impl Iterator<Item = usize> + 'a {
     let word = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace() && !super::grid::east_asian(c) && c != OBJ);
-    let start = |s: &(usize, String, _)| clusters.get(s.0).map(|c| c.start);
+    let start = |s: &(usize, String, _)| clusters.get(s.0).map(|c| c.start());
     shown.chunk_by(move |a, b| start(a) == start(b)).filter_map(move |pieces| {
         let (first, last) = (pieces.first()?, pieces.last()?);
         (word(first.1.chars().next()) && word(last.1.chars().next_back())).then_some(first.0)
@@ -613,8 +614,8 @@ fn mark_break_opportunities(clusters: &mut [Cluster], bt: &BreakText, rp: &Resol
     // Word breaks around those as around Thai.
     let cs_slashes: std::collections::HashSet<usize> = clusters
         .iter()
-        .filter(|c| source.get(c.start..c.end) == Some("/") && styles.get(c.style as usize).is_some_and(|s| s.rc.cs || s.rc.rtl))
-        .map(|c| c.start)
+        .filter(|c| source.get(c.start()..c.end()) == Some("/") && styles.get(c.style as usize).is_some_and(|s| s.rc.cs || s.rc.rtl))
+        .map(|c| c.start())
         .collect();
     let cs_slash = |i: usize| !cs_slashes.is_empty() && bt.to_para(i + 1).is_some_and(|end| cs_slashes.contains(&(end - 1)));
     // A note's mark never starts a line: Word keeps it with the word or punctuation before it.
@@ -623,9 +624,9 @@ fn mark_break_opportunities(clusters: &mut [Cluster], bt: &BreakText, rp: &Resol
     let opps: std::collections::HashSet<usize> =
         break_positions(&bt.text, rp, &cs_slash).into_iter().filter(|i| !before_mark(*i)).filter_map(|i| bt.to_para(i)).collect();
     // Inside a field's result the breaks are its own text's ([`Builder::shape_field`]).
-    let inner: Vec<bool> = clusters.windows(2).map(|w| matches!(w, [a, b] if a.start == b.start && a.end > a.start)).collect();
+    let inner: Vec<bool> = clusters.windows(2).map(|w| matches!(w, [a, b] if a.start() == b.start() && a.end() > a.start())).collect();
     for (c, _) in clusters.iter_mut().zip(inner.into_iter().chain([false])).filter(|(_, inner)| !inner) {
-        c.break_after = opps.contains(&c.end) || matches!(c.kind, ClKind::Object(_) | ClKind::Tab);
+        c.break_after = opps.contains(&c.end()) || matches!(c.kind(), ClKind::Object(_) | ClKind::Tab);
     }
     glue_objects(clusters);
 }
@@ -641,7 +642,7 @@ fn mark_break_opportunities(clusters: &mut [Cluster], bt: &BreakText, rp: &Resol
 pub(crate) fn glue_objects(clusters: &mut [Cluster]) {
     let mut glue: Option<usize> = None;
     for i in 0..clusters.len() {
-        let Some(kind) = clusters.get(i).map(|c| (c.kind, c.adv > 0.0 || c.obj_h > 0.0)) else { break };
+        let Some(kind) = clusters.get(i).map(|c| (c.kind(), c.adv > 0.0 || c.obj_h() > 0.0)) else { break };
         match kind {
             (ClKind::Marker, _) => {}
             (ClKind::Text, _) => {
@@ -662,7 +663,7 @@ pub(crate) fn glue_objects(clusters: &mut [Cluster]) {
 fn list_label(cx: &Cx, b: &mut Builder, mark_style: u32) -> Option<Label> {
     let (p, rp) = (cx.p, cx.rp);
     let break_only =
-        b.clusters.iter().any(|c| c.kind == ClKind::PageBreak) && b.clusters.iter().all(|c| matches!(c.kind, ClKind::PageBreak | ClKind::Marker));
+        b.clusters.iter().any(|c| c.kind() == ClKind::PageBreak) && b.clusters.iter().all(|c| matches!(c.kind(), ClKind::PageBreak | ClKind::Marker));
     let (text, lvl) = cx.env.label.as_ref().filter(|_| !break_only && !cx.env.joined)?;
     let mut rc = cx.res.char(&p.mark.clone().overlaid(&lvl.chr));
     // Word never kerns a list number, whatever the kerning of the paragraph mark or the level
@@ -691,11 +692,11 @@ fn list_label(cx: &Cx, b: &mut Builder, mark_style: u32) -> Option<Label> {
             ascent = ascent.max(st.ascent + st.shift.max(0.0));
         }
         let g0 = glyphs.len();
-        for g in cl.glyphs.get(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+        for g in cl.glyphs.get(c.g0 as usize..c.g1() as usize).into_iter().flatten() {
             glyphs.push(Glyph { dx: g.dx + x, ..*g });
         }
         // A label in an All Caps paragraph reads as the capitals drawn (#1473).
-        let chars: String = shown(text.get(c.start..c.end).unwrap_or("")).chars().map(|ch| caps_char(&rc, ch)).collect();
+        let chars: String = shown(text.get(c.start()..c.end()).unwrap_or("")).chars().map(|ch| caps_char(&rc, ch)).collect();
         match runs.last_mut() {
             Some(r) if r.style == c.style => {
                 r.glyphs.end = glyphs.len();
@@ -705,7 +706,7 @@ fn list_label(cx: &Cx, b: &mut Builder, mark_style: u32) -> Option<Label> {
         }
         x += c.adv;
     }
-    let font_notice = b.merge_font_notices(cl.clusters.iter().map(|cluster| cluster.font_notice));
+    let font_notice = b.merge_font_notices(cl.clusters.iter().map(|cluster| cluster.font_notice()));
     let mut label = Label { text: shown(text), ascent, style, glyphs, runs, x: 0.0, width: x, font_notice, picture: None };
     // A picture bullet is as tall as the bullet's font. One whose picture is missing shows the
     // level's character.
@@ -738,7 +739,7 @@ fn shape_label(b: &mut Builder, text: &str, rc: &Arc<ResolvedChar>, bidi: bool) 
     b.shape_with(text, 0, rc, None, if lv.is_empty() { Dir::Guess } else { Dir::Own(&lv) });
     let mut clusters: Vec<Cluster> = b.clusters.drain(before_c..).collect();
     if !lv.is_empty() {
-        let cl_lv: Vec<u8> = clusters.iter().map(|c| lv.get(c.start).copied().unwrap_or(1)).collect();
+        let cl_lv: Vec<u8> = clusters.iter().map(|c| lv.get(c.start()).copied().unwrap_or(1)).collect();
         let order = visual_order(&cl_lv);
         clusters = order.iter().filter_map(|&i| clusters.get(i).cloned()).collect();
     }
@@ -746,7 +747,6 @@ fn shape_label(b: &mut Builder, text: &str, rc: &Arc<ResolvedChar>, bidi: bool) 
     let glyphs: Vec<Glyph> = b.glyphs.get(before_g..).map(<[Glyph]>::to_vec).unwrap_or_default();
     for c in &mut clusters {
         c.g0 = c.g0.saturating_sub(before_g as u32);
-        c.g1 = c.g1.saturating_sub(before_g as u32);
     }
     b.glyphs.truncate(before_g);
     LabelShape { clusters, glyphs }
@@ -762,7 +762,7 @@ fn joined_cluster_starts(p: &Paragraph, clusters: &[Cluster]) -> Vec<usize> {
     }
     let boundaries = wordcraft_doc::cluster::cluster_starts(&p.text);
     let mut joined: Vec<usize> =
-        clusters.iter().filter_map(|c| (c.start < p.text.len() && boundaries.binary_search(&c.start).is_err()).then_some(c.start)).collect();
+        clusters.iter().filter_map(|c| (c.start() < p.text.len() && boundaries.binary_search(&c.start()).is_err()).then_some(c.start())).collect();
     joined.sort_unstable();
     joined.dedup();
     joined
@@ -870,7 +870,7 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
     };
     let mut skip = sh.left.clone();
     skip.extend(sh.bare.iter().cloned());
-    let start_of = |k: usize| sh.b.clusters.get(k).filter(|c| c.adv > 0.0).map(|c| c.start);
+    let start_of = |k: usize| sh.b.clusters.get(k).filter(|c| c.adv > 0.0).map(|c| c.start());
     let fields = field_words(&sh.b.shown, &sh.b.clusters).filter_map(|k| start_of(k).map(|i| (i, FIELD_MARK)));
     let notes = sh.notes.iter().filter_map(|(k, _)| start_of(*k).map(|i| (i, NOTE_MARK)));
     let source = with_note_marks(&p.text, fields.chain(notes));
@@ -902,7 +902,7 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
         substituted: b.substituted,
         font_notices: b.font_notices.sets,
         styles: b.styles,
-        glyphs: b.glyphs,
+        glyphs: b.glyphs.into(),
         clusters: b.clusters,
         shown: b.shown,
         lines: Vec::new(),
@@ -952,16 +952,15 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
     // Laid-out paragraphs are kept for the whole document, one cluster a letter: don't keep
     // the room these grew into as well.
     pl.clusters.shrink_to_fit();
-    pl.glyphs.shrink_to_fit();
     pl
 }
 
 /// Neither ordinary nor hyphenated wrapping may split a drawing group inside a grapheme.
 fn keep_graphemes_whole(pl: &mut ParaLayout) {
     for c in &mut pl.clusters {
-        c.break_after &= pl.joined_cluster_starts.binary_search(&c.end).is_err();
+        c.break_after &= pl.joined_cluster_starts.binary_search(&c.end()).is_err();
     }
-    pl.hyph_after.retain(|&k| pl.clusters.get(k as usize).is_some_and(|c| pl.joined_cluster_starts.binary_search(&c.end).is_err()));
+    pl.hyph_after.retain(|&k| pl.clusters.get(k as usize).is_some_and(|c| pl.joined_cluster_starts.binary_search(&c.end()).is_err()));
     for k in pl.hyph_after.clone() {
         if let Some(c) = pl.clusters.get_mut(k as usize) {
             c.break_after = true;
@@ -993,7 +992,7 @@ pub(crate) fn word_widths(clusters: &[Cluster], hyph_after: &[u32]) -> Vec<f32> 
     let mut width = vec![0.0f32; n + 1];
     for k in (0..n).rev() {
         let c = &clusters[k];
-        let adv = if c.kind == ClKind::Space { 0.0 } else { c.adv };
+        let adv = if c.kind() == ClKind::Space { 0.0 } else { c.adv };
         // The word ends at a break opportunity. A hyphenation point isn't one: the break there
         // is optional, so the word runs on to the next.
         width[k] = if c.break_after && hyph_after.binary_search(&(k as u32)).is_err() { adv } else { adv + width[k + 1] };

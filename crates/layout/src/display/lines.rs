@@ -135,9 +135,9 @@ fn collect_glyph_run(
     let (n_glyphs, n_bytes) = run
         .iter()
         .take_while(|cluster| cluster.style == si)
-        .filter(|cluster| matches!(cluster.kind, ClKind::Text | ClKind::Space))
+        .filter(|cluster| matches!(cluster.kind(), ClKind::Text | ClKind::Space))
         .fold((0usize, 0usize), |(glyphs, bytes), cluster| {
-            (glyphs + cluster.g1.saturating_sub(cluster.g0) as usize, bytes + cluster.end.saturating_sub(cluster.start))
+            (glyphs + cluster.g1().saturating_sub(cluster.g0) as usize, bytes + cluster.end().saturating_sub(cluster.start()))
         });
     let mut glyphs = Vec::with_capacity(n_glyphs);
     let mut text = String::with_capacity(n_bytes);
@@ -151,7 +151,7 @@ fn collect_glyph_run(
             break;
         }
         let cx = x + line.cl_left(k).unwrap_or(0.0);
-        if matches!(c.kind, ClKind::Text | ClKind::Space) {
+        if matches!(c.kind(), ClKind::Text | ClKind::Space) {
             let a = text.len();
             // An object's cluster (a field, a note number) stands for the text it shows.
             let mut shown = None;
@@ -167,7 +167,7 @@ fn collect_glyph_run(
                 }));
                 shown = Some(r);
             } else if let Some(p) = para {
-                let t = p.text.get(c.start..c.end).unwrap_or("");
+                let t = p.text.get(c.start()..c.end()).unwrap_or("");
                 // Symbol-font characters (Wingdings…) read as the Unicode symbols drawn.
                 if symbol_font {
                     text.push_str(&wordcraft_doc::symbol_fonts::map_text(&st.rc.font, t));
@@ -182,21 +182,22 @@ fn collect_glyph_run(
                 }
             }
             let b = text.len();
-            let cg = pl.glyphs.get(c.g0 as usize..c.g1 as usize).unwrap_or(&[]);
+            let cg = pl.glyphs.of(c);
+            let count = cg.len();
             if let Some(shown) = shown
-                && cg.len() > 1
+                && count > 1
             {
                 // A whole field result is one cluster of many glyphs: each glyph gets the
                 // text it was shaped from (a ligature its letters), not the whole text as
                 // one ligature. Without that, a character each (the last takes any remainder).
                 let bounds: Vec<usize> = text.get(a..b).unwrap_or("").char_indices().map(|(i, _)| a + i).collect();
-                let known = shown.len() == cg.len();
-                for (n, g) in cg.iter().enumerate() {
+                let known = shown.len() == count;
+                for (n, g) in cg.enumerate() {
                     let r = match shown.get(n).filter(|_| known) {
                         Some(r) => (a + r.start).min(b)..(a + r.end).min(b),
                         None => {
                             let from = bounds.get(n).or(bounds.last()).copied().unwrap_or(a);
-                            let to = if n + 1 == cg.len() { b } else { bounds.get(n + 1).copied().unwrap_or(b) };
+                            let to = if n + 1 == count { b } else { bounds.get(n + 1).copied().unwrap_or(b) };
                             from..to
                         }
                     };
@@ -206,7 +207,7 @@ fn collect_glyph_run(
                 k += 1;
                 continue;
             }
-            if cg.is_empty() {
+            if count == 0 {
                 // No glyph of its own (the second letter of a ligature such as لا): its
                 // text belongs to the glyphs before it.
                 let from = ranges.last().map(|r| r.start);
@@ -343,7 +344,7 @@ fn draw_glyph_runs(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
         // text inside a run can split it into several visual spans.
         let mut end_k = run_end;
         while end_k > run_start
-            && pl.clusters.get(end_k - 1).is_some_and(|c| matches!(c.kind, ClKind::Space | ClKind::Marker | ClKind::LineBreak))
+            && pl.clusters.get(end_k - 1).is_some_and(|c| matches!(c.kind(), ClKind::Space | ClKind::Marker | ClKind::LineBreak))
             && end_k == line.c1
         {
             end_k -= 1;
@@ -376,7 +377,7 @@ fn draw_glyph_runs(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
         // Emphasis marks (Font › Emphasis mark): one over (or under) each character.
         if rc.emphasis != wordcraft_doc::props::EmphasisMark::None {
             for kk in run_start..end_k {
-                if pl.clusters.get(kk).is_none_or(|c| c.kind != ClKind::Text) {
+                if pl.clusters.get(kk).is_none_or(|c| c.kind() != ClKind::Text) {
                     continue;
                 }
                 let a = x + line.cl_left(kk).unwrap_or(0.0);
@@ -437,10 +438,10 @@ fn word_spans(pl: &ParaLayout, line: &crate::para::Line, (k0, k1): (usize, usize
     for k in k0..k1 {
         let Some(c) = pl.clusters.get(k) else { continue };
         // A bookmark or comment anchor inside a word takes no room and doesn't part it.
-        if c.kind == ClKind::Marker {
+        if c.kind() == ClKind::Marker {
             continue;
         }
-        if c.kind != ClKind::Text {
+        if c.kind() != ClKind::Text {
             apart = true;
             continue;
         }
@@ -497,7 +498,7 @@ fn character_backgrounds(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
     for k in ctx.line.c0..ctx.line.c1 {
         let (Some(cluster), Some(left), Some(right)) = (ctx.pl.clusters.get(k), ctx.line.cl_left(k), ctx.line.cl_right(k)) else { continue };
         let Some(style) = ctx.pl.styles.get(cluster.style as usize) else { continue };
-        if cluster.kind == ClKind::Marker {
+        if cluster.kind() == ClKind::Marker {
             continue;
         }
         let border = style.rc.border;
@@ -537,7 +538,7 @@ fn character_fills(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
         let (Some(cluster), Some(left), Some(right)) = (ctx.pl.clusters.get(k), ctx.line.cl_left(k), ctx.line.cl_right(k)) else { continue };
         let Some(style) = ctx.pl.styles.get(cluster.style as usize) else { continue };
         // A zero-width letter paints nothing, and must not split the fill around it.
-        if cluster.kind == ClKind::Marker || right <= left {
+        if cluster.kind() == ClKind::Marker || right <= left {
             continue;
         }
         if let Some(color) = style.rc.highlight.or(style.rc.shading) {
@@ -686,7 +687,7 @@ fn formatting_marks(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
             let nx = x + line.cl_right(k).unwrap_or(cx - x);
             let size = pl.styles.get(c.style as usize).map(|s| s.size).unwrap_or(msize);
             let arrow = if line.rtl { '←' } else { '→' };
-            match c.kind {
+            match c.kind() {
                 ClKind::Space if marks.spaces => {
                     out.push(Draw::Mark { x: (cx + nx) / 2.0 - size * 0.12, baseline: base - size * 0.08, size, ch: '·', color: None, font: None })
                 }
@@ -697,7 +698,7 @@ fn formatting_marks(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
                     out.push(Draw::Mark { x: cx + 1.0, baseline: base, size, ch: '↵', color: None, font: None })
                 }
                 ClKind::PageBreak | ClKind::ColumnBreak if marks.paragraphs => {
-                    let label = if c.kind == ClKind::PageBreak { '⤓' } else { '⇥' };
+                    let label = if c.kind() == ClKind::PageBreak { '⤓' } else { '⇥' };
                     out.push(Draw::Line {
                         x0: cx + 2.0,
                         y0: base - size * 0.3,
@@ -791,19 +792,19 @@ fn inline_objects(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
         (ctx.doc, ctx.story, ctx.path, ctx.pl, ctx.para, ctx.line, ctx.x, ctx.base, ctx.opts, ctx.alpha);
     for k in line.c0..line.c1 {
         let Some(c) = pl.clusters.get(k) else { continue };
-        let ClKind::Object(oi) = c.kind else { continue };
-        if c.obj_h + c.obj_d <= 0.0 {
+        let ClKind::Object(oi) = c.kind() else { continue };
+        if c.obj_h() + c.obj_d() <= 0.0 {
             continue;
         }
         // A dragged inline object is left out too: its preview stands in for it.
-        if opts.hide_object.as_ref().is_some_and(|p| p.story == story && p.path == *path && p.off == c.start) {
+        if opts.hide_object.as_ref().is_some_and(|p| p.story == story && p.path == *path && p.off == c.start()) {
             continue;
         }
         let cx = x + line.cl_left(k).unwrap_or(0.0);
         let obj = para.and_then(|p| p.objects.get(oi));
         let link = pl.styles.get(c.style as usize).and_then(|style| style.rc.link.as_deref());
         let modern = doc.settings.effective_compat_mode() >= wordcraft_doc::COMPAT_MODE_CURRENT;
-        let rect = inline_rect(obj, cx, base, c.adv, (c.obj_h, c.obj_d), pl.rule_room(line, k), modern);
+        let rect = inline_rect(obj, cx, base, c.adv, (c.obj_h(), c.obj_d()), pl.rule_room(line, k), modern);
         let spin = obj.and_then(InlineObject::frame).map(|(_, _, f)| f.spin()).unwrap_or_default();
         match obj {
             // A turn its line keeps no room for overhangs the line; Word cuts it at the line's top
@@ -832,7 +833,7 @@ fn inline_objects(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
             Some(o @ InlineObject::Field { .. }) => {
                 if let Some(wordcraft_doc::legacy_form::LegacyForm::CheckBox { checked, .. }) = o.legacy_form() {
                     let color = pl.styles.get(c.style as usize).map_or(Rgb::BLACK, |st| text_color(&st.rc.color, ctx.under));
-                    let frame = Rect::new(cx, base - c.obj_h.max(0.0), c.adv, c.obj_h + c.obj_d);
+                    let frame = Rect::new(cx, base - c.obj_h().max(0.0), c.adv, c.obj_h() + c.obj_d());
                     check_box(frame, checked, color, alpha, out);
                 }
             }

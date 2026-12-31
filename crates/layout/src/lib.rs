@@ -49,6 +49,7 @@ use wordcraft_geom::{Point, Rect, Spin};
 
 pub use fields::FieldCtx;
 pub use hit::VisualStep;
+pub use line_index::LineIndex;
 pub use missing::{MetafileTextLayout, layout_metafile_text};
 pub use para::{LineEnd, ParaLayout};
 pub use table::{
@@ -61,6 +62,7 @@ mod ctx;
 mod floats;
 mod flow;
 mod headers;
+mod line_index;
 mod merge_flow;
 mod metafile;
 mod missing;
@@ -68,6 +70,7 @@ mod notes;
 mod page;
 mod pass;
 mod placed;
+mod reuse;
 mod strict;
 mod substituted;
 mod table_flow;
@@ -97,9 +100,9 @@ use notes::{MAX_NOTE_PASSES, footnote_pages};
 #[cfg(test)]
 use notes::{NOTE_SEP, note_numbers};
 use page::item_bottom;
-use pass::layout_pass;
 pub use pass::now_ms;
 pub use pass::share_base_on;
+use pass::{layout_again, layout_pass};
 pub use placed::{HfSlot, Placed, turn_point, turn_rect, unturn_point};
 pub use strict::{MAX_PDF_PICTURE_SIDE, MAX_PNG_PICTURE_SIDE, StrictOutput, media_check, undecodable_pictures};
 pub use substituted::MAX_SUBSTITUTED;
@@ -341,12 +344,13 @@ pub struct Page {
 /// The whole layout.
 #[derive(Clone, Debug, Default)]
 pub struct DocLayout {
-    pub pages: Vec<Page>,
+    /// Shared with the layouts before and after, for the pages an edit leaves alone.
+    pub pages: Vec<Arc<Page>>,
     /// Index: (story, paragraph path) → (page, item index) of each placed piece, in order.
-    pub index: HashMap<(StoryRef, Path), Vec<(usize, usize)>>,
+    pub index: LineIndex,
     /// Layout time, milliseconds.
     pub ms: f64,
-    /// Text box stories laid out (each time a box's text was).
+    /// Text box stories laid out (each time a box's text was) in the last whole layout.
     pub text_boxes: usize,
 }
 
@@ -355,6 +359,10 @@ pub fn layout(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions) -> 
     #[cfg(test)]
     crate::test_fonts();
     let t0 = now_ms();
+    if let Some(mut l) = layout_again(doc, cache, opts) {
+        l.ms = now_ms() - t0;
+        return l;
+    }
     // Page totals shown in the body (`NUMPAGES`, `SECTIONPAGES`) are known only after
     // paginating: lay out again with the totals found until they hold (bounded). Footnotes
     // numbered again on each page likewise settle over a few more passes.

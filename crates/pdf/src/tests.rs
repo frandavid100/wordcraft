@@ -1041,12 +1041,14 @@ fn glyph_id_above_u16_exports() {
     let (want, _) = count_glyphs_and_paths(&export_layout(&d, &lay, &opts).unwrap());
     assert!(want > 0);
     let mut wide = 0;
-    for item in lay.pages.iter_mut().flat_map(|p| p.items.iter_mut()) {
-        if let Placed::Lines { para, .. } = item
-            && let Some(g) = Arc::make_mut(para).glyphs.first_mut()
-        {
-            g.gid = 70_000;
-            wide += 1;
+    for item in lay.pages.iter_mut().flat_map(|p| Arc::make_mut(p).items.iter_mut()) {
+        if let Placed::Lines { para, .. } = item {
+            let mut glyphs = para.glyphs.to_vec();
+            if let Some(g) = glyphs.first_mut() {
+                g.gid = 70_000;
+                wide += 1;
+            }
+            Arc::make_mut(para).glyphs = glyphs.into();
         }
     }
     assert_eq!(wide, 1, "one glyph id is out of range");
@@ -4358,7 +4360,7 @@ fn figure_tag_lookups_do_not_rescan_long_paragraphs() {
         p.runs = vec![Run { len: p.len(), props: CharProps::default() }];
         // Reuse a real empty page to isolate PDF export from pagination cost.
         let mut lay = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
-        lay.pages[0].items = items;
+        Arc::make_mut(&mut lay.pages[0]).items = items;
         d.body = vec![para_block(p)];
         (d, lay)
     };
@@ -4429,7 +4431,7 @@ fn figure_tags_keep_story_paths_and_reordered_pages() {
         off,
         spin: Spin::default(),
     };
-    lay.pages[0].items = vec![
+    Arc::make_mut(&mut lay.pages[0]).items = vec![
         placed(StoryRef::Body, DocPath::top(0), 5),
         Placed::Graphic {
             rect: Rect::new(80.0, 72.0, 5.0, 5.0),
@@ -4442,7 +4444,7 @@ fn figure_tags_keep_story_paths_and_reordered_pages() {
         placed(StoryRef::Body, DocPath::top(0), 2),
     ];
     let mut second = lay.pages[0].clone();
-    second.items = vec![placed(StoryRef::Part(7), DocPath::top(0), 2), placed(StoryRef::Body, DocPath::top(0), 2)];
+    Arc::make_mut(&mut second).items = vec![placed(StoryRef::Part(7), DocPath::top(0), 2), placed(StoryRef::Body, DocPath::top(0), 2)];
     lay.pages.push(second);
     use hayro_syntax::content::ops::TypedInstruction;
     use hayro_syntax::object::{Array, Dict, Name, String as PdfString};

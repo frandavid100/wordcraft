@@ -741,7 +741,7 @@ fn mark_line_top(pl: &ParaLayout, top: f32) -> Option<f32> {
 pub(crate) fn mark_alone(pl: &ParaLayout, k: usize) -> bool {
     k + 1 == pl.lines.len()
         && k.checked_sub(1).and_then(|p| pl.lines.get(p)).is_some_and(|p| p.end == para::LineEnd::LineBreak)
-        && pl.lines.get(k).and_then(|l| pl.clusters.get(l.c0..l.c1)).is_some_and(|cs| cs.iter().all(|c| c.kind == para::ClKind::Marker))
+        && pl.lines.get(k).and_then(|l| pl.clusters.get(l.c0..l.c1)).is_some_and(|cs| cs.iter().all(|c| c.kind() == para::ClKind::Marker))
 }
 
 /// The width a text frame without one takes: its widest line, with the paragraph's indents.
@@ -1066,7 +1066,7 @@ impl Edges {
 /// Where a paragraph whose mark is hidden ends (#3986). Word shows it on one line with the next
 /// paragraph: that one's text goes on from where this one's ends, beside it on its last line.
 /// Paragraphs that show nothing (an empty one with a hidden mark, say) pass the place on.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Joint {
     /// The block that goes on from here.
     pub(crate) next: usize,

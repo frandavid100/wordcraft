@@ -131,7 +131,7 @@ fn a_ligatures_kerning_pair_sits_on_its_last_cluster() {
     };
     let l = lay(&doc(0.0));
     let para = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para.clone()) } else { None }).unwrap();
-    assert!(para.clusters[0].g1 > para.clusters[0].g0 && para.clusters[1].g1 == para.clusters[1].g0, "fixture forms an \"fl\" ligature");
+    assert!(para.clusters[0].g1() > para.clusters[0].g0 && para.clusters[1].g1() == para.clusters[1].g0, "fixture forms an \"fl\" ligature");
     assert_eq!(para.clusters[0].kern, 0.0, "the ligature's head cluster carries no kerning pair");
     assert!(para.clusters[1].kern < -0.3, "the ligature's last cluster carries its pair with \"Y\": {}", para.clusters[1].kern);
     assert_eq!(para.clusters[3].kern, 0.0);
@@ -153,14 +153,14 @@ fn a_ligatures_kerning_pair_sits_on_its_last_cluster() {
     st3.default_chr.kern = Some(1.0);
     let l3 = lay(&d3);
     let p3 = l3.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para.clone()) } else { None }).unwrap();
-    assert!(p3.clusters[0].g1 > p3.clusters[0].g0 && p3.clusters[1].g1 == p3.clusters[1].g0 && p3.clusters[2].g1 == p3.clusters[2].g0);
+    assert!(p3.clusters[0].g1() > p3.clusters[0].g0 && p3.clusters[1].g1() == p3.clusters[1].g0 && p3.clusters[2].g1() == p3.clusters[2].g0);
     assert_eq!(p3.clusters[0].kern, 0.0);
     assert_eq!(p3.clusters[1].kern, 0.0);
     assert!(p3.clusters[2].kern < -0.2, "last cluster of \"ffi\" carries pair with \"V\": {}", p3.clusters[2].kern);
 }
 
 fn first_para(d: &Document) -> Arc<ParaLayout> {
-    lay(d).pages.into_iter().flat_map(|p| p.items).find_map(|it| if let Placed::Lines { para, .. } = it { Some(para) } else { None }).unwrap()
+    lay(d).pages.iter().flat_map(|p| &p.items).find_map(|it| if let Placed::Lines { para, .. } = it { Some(para.clone()) } else { None }).unwrap()
 }
 
 #[test]
@@ -356,8 +356,8 @@ fn auto_hyphenation_uses_the_unkerned_width_before_a_negative_pair() {
         .iter()
         .find(|&&k| {
             let i = k as usize;
-            text.get(base.clusters[i].start..base.clusters[i].end) == Some("n")
-                && base.clusters.get(i + 1).and_then(|c| text.get(c.start..c.end)) == Some("s")
+            text.get(base.clusters[i].start()..base.clusters[i].end()) == Some("n")
+                && base.clusters.get(i + 1).and_then(|c| text.get(c.start()..c.end())) == Some("s")
         })
         .expect("expected automatic hyphenation point at \"con-sideration\"");
     let k = k as usize;
@@ -397,12 +397,12 @@ fn kerning_applies_to_single_glyph_text_clusters_across_segments() {
     let l = lay(&d);
     let para = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para.clone()) } else { None }).unwrap();
     // Space and multi-glyph (letter + combining mark) clusters never store kerning.
-    let space = para.clusters.iter().find(|c| c.kind == crate::para::ClKind::Space).unwrap();
+    let space = para.clusters.iter().find(|c| c.kind() == crate::para::ClKind::Space).unwrap();
     assert_eq!(space.kern, 0.0);
-    let combining = para.clusters.iter().find(|c| c.g1 > c.g0 + 1).unwrap();
+    let combining = para.clusters.iter().find(|c| c.g1() > c.g0 + 1).unwrap();
     assert_eq!(combining.kern, 0.0);
     // In the second segment ("AVAV"), the single-glyph 'A' before 'V' keeps its kerning pair.
-    let second_a = para.clusters.iter().find(|c| &text[c.start..c.end] == "A" && c.start >= 7).unwrap();
+    let second_a = para.clusters.iter().find(|c| &text[c.start()..c.end()] == "A" && c.start() >= 7).unwrap();
     assert!(second_a.g0 > 0, "second segment starts after earlier glyphs");
     assert!(second_a.kern < -0.1, "expected kerning on 'AV' in later segment, got {}", second_a.kern);
 }

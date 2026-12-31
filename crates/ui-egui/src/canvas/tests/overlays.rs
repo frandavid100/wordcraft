@@ -355,7 +355,7 @@ fn drawing_grid_starts_at_the_margins_and_stays_inside_them() {
     let body = wordcraft_geom::Rect::new(72.0, 72.0, 468.0, 648.0);
     let mut app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
     app.session.view.gridlines = true;
-    let mut page = app.session.layout().pages[0].clone();
+    let mut page = wordcraft_layout::Page::clone(&app.session.layout().pages[0]);
     page.body = body;
     // The page hands the framework's `CanvasGrid` its origin, bounds and steps; the grid draws the lines from the
     // origin inside the bounds, one step apart (its own tests).

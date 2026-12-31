@@ -8,13 +8,15 @@ use super::flow::{OutlinePass, place_outline_para, place_para};
 use super::headers::{
     HfLinks, bookmark_names, bookmark_pages, headers_footers, headers_footers_refer_to_pages, marks_key, mirror_even_pages, section_side, start_after,
 };
+use super::line_index::{LineIndex, PageLines};
 use super::notes::{MAX_NOTE_PAGES, NoteSeps, note_info, place_endnotes};
 use super::page::{PageBuilder, body_top_for, foot_top_for, item_bottom};
 use super::placed::Placed;
+use super::reuse::{Previous, Recorder, Start};
 use super::table_flow::place_table;
 use super::{
-    Arc, Block, Counters, DocLayout, Document, FieldCtx, HashMap, InlineObject, LayoutOptions, Page, Paragraph, Path, SectionProps, SectionStart,
-    StoryRef, TextDirection, ViewMode, balloons, boxes, para, textbox, vertical,
+    Arc, Block, Counters, DocLayout, Document, FieldCtx, HashMap, InlineObject, LayoutOptions, Page, Paragraph, SectionProps, SectionStart, StoryRef,
+    TextDirection, ViewMode, balloons, boxes, para, textbox, vertical,
 };
 use wordcraft_doc::legacy_form::LegacyForm;
 
@@ -492,15 +494,20 @@ fn after_block(ctx: &mut Ctx, block: usize) {
 
 /// Place the blocks from `block` to `last`, balancing the columns of the last page if asked.
 /// Returns the block after them and the text boxes laid out in the balancing attempts thrown away.
+/// It stops early where `rec` meets the layout before.
 fn place_section_blocks<'p>(
     ctx: &mut Ctx,
     pb: &mut PageBuilder<'p>,
     outline: &Option<OutlinePass>,
     (mut block, last): (usize, usize),
     (balance, body_top): (bool, f32),
+    (rec, endnotes): (&mut Recorder, &VecDeque<(u32, usize)>),
 ) -> (usize, usize) {
     let mut from = balance.then(|| (block, Snap::take(pb, ctx)));
     while block <= last && ctx.doc.body.get(block).is_some() {
+        if !balance && rec.at_block(ctx, pb, (block, pb.sect_idx, body_top), endnotes) {
+            break;
+        }
         let before = balance.then(|| (pb.pages.len(), Snap::take(pb, ctx)));
         pb.mark_block();
         place_block(ctx, pb, outline, block, body_top);
@@ -535,11 +542,9 @@ fn section_endnotes(
     noted
 }
 
-/// Finish the pages: vertical alignment, the footnotes still continuing after the last page
-/// (each page takes at least a line of the first note, so this ends; the cap is a backstop), and
-/// the turned pages of vertical sections.
-fn finish_pages(pb: PageBuilder, doc: &Document, sections: &[(usize, &SectionProps)], web: bool) -> Vec<Page> {
-    let mut pb = pb;
+/// Finish the last page: its vertical alignment, and the footnotes still continuing after it (each
+/// page takes at least a line of the first note, so this ends; the cap is a backstop).
+fn finish_pages(pb: &mut PageBuilder, doc: &Document) {
     // Each page is aligned once, before its notes go on it: `finish_page` leaves the page
     // top-aligned after, so a page of continued notes isn't moved down again past the bottom
     // margin when the next one starts.
@@ -554,8 +559,13 @@ fn finish_pages(pb: PageBuilder, doc: &Document, sections: &[(usize, &SectionPro
         pb.finish_page();
     }
     pb.carry.clear();
+}
+
+/// The pages from `from` on, with all their text laid out: their floating objects over it, their
+/// shading joined and those of vertical sections turned.
+fn complete_pages(mut pb: PageBuilder, sections: &[(usize, &SectionProps)], web: bool, from: usize) -> Vec<Page> {
     pb.raise_front();
-    let mut pages = pb.pages;
+    let mut pages = pb.pages.split_off(from.min(pb.pages.len()));
     for p in &mut pages {
         boxes::join_shading(&mut p.items, &mut p.reading);
     }
@@ -613,16 +623,31 @@ fn fill_headers_footers(
         // The pages are known now: output shows a reference to a missing bookmark as Word does.
         ctx.fields.output = ctx.opts.output_page_refs;
     }
-    headers_footers(ctx, pages, sections, &found);
+    let total = pages.len();
+    decorate_pages(ctx, pages, (None, total), sections, &found);
+    None
+}
+
+/// Lay out the headers and footers of `pages`, which follow page `before` among `total`, and
+/// mirror their margins.
+fn decorate_pages(ctx: &mut Ctx, pages: &mut [Page], (before, total): (Option<&Page>, usize), sections: &[(usize, &SectionProps)], totals: &Totals) {
+    headers_footers(ctx, pages, (before, total), sections, totals);
     if ctx.doc.settings.mirror_margins {
         mirror_even_pages(pages, sections);
     }
-    None
+}
+
+/// Join the shading of the headers' and footers' paragraphs.
+fn join_header_shading(pages: &mut [Page]) {
+    for p in pages {
+        boxes::join_shading(&mut p.header, &mut Vec::new());
+        boxes::join_shading(&mut p.footer, &mut Vec::new());
+    }
 }
 
 /// Evict paragraph layouts that weren't used this pass if the cache accumulated too many stale entries.
 fn evict_unused(cache: &mut LayoutCache) {
-    if cache.paras.len() + cache.measures.len() > cache.used.len() + cache.used.len().clamp(512, 1024) {
+    if std::mem::take(&mut cache.stale) || cache.paras.len() + cache.measures.len() > cache.used.len() + cache.used.len().clamp(512, 1024) {
         let used = std::mem::take(&mut cache.used);
         cache.paras.retain(|k, _| used.contains(k));
         cache.measures.retain(|k, _| used.contains(k));
@@ -636,16 +661,141 @@ fn evict_unused(cache: &mut LayoutCache) {
     }
 }
 
-fn index_lines(pages: &[Page]) -> HashMap<(StoryRef, Path), Vec<(usize, usize)>> {
-    let mut index: HashMap<(StoryRef, Path), Vec<(usize, usize)>> = HashMap::new();
-    for (pi, p) in pages.iter().enumerate() {
-        for (ii, it) in p.items.iter().enumerate() {
-            if let Placed::Lines { story, path, .. } = it {
-                index.entry((*story, path.clone())).or_default().push((pi, ii));
+/// The sections laid out by [`place_sections`]: their properties turned for vertical text, how
+/// the view shows them and the page totals assumed.
+struct Sections<'p> {
+    hf: &'p HfLinks<'p>,
+    turned: &'p [Option<SectionProps>],
+    /// The section all are laid out with in the continuous and reading views.
+    reflowed: &'p SectionProps,
+    mode: Mode,
+    outline: &'p Option<OutlinePass>,
+    totals: &'p Totals,
+}
+
+/// Where [`place_sections`] ended: the block after the last one, the endnotes left for the end of
+/// the document and the text boxes laid out in balancing attempts that were thrown away.
+struct Placement {
+    block: usize,
+    endnotes: VecDeque<(u32, usize)>,
+    boxes_discarded: usize,
+}
+
+/// Place the document's sections, from the start or from a checkpoint of an earlier layout, until
+/// the end or until `rec` meets that layout.
+fn place_sections<'p>(ctx: &mut Ctx, pb: &mut PageBuilder<'p>, all: &Sections<'p>, from: Option<&Start>, rec: &mut Recorder) -> Placement {
+    let Sections { hf, turned, reflowed, mode, outline, totals } = *all;
+    let sections = &hf.sections;
+    let doc = ctx.doc;
+    let mut endnotes = from.map_or_else(|| endnote_queue(ctx), |s| s.mark.endnotes.clone());
+    let mut boxes_discarded = 0usize;
+    let mut block = 0usize;
+    let mut prev_turn = TextDirection::Horizontal;
+    // The section before ended with its endnotes, below its last paragraph.
+    let mut noted = false;
+    for (si, (end, sect)) in sections.iter().enumerate().skip(from.map_or(0, |s| s.mark.section)) {
+        let page_format = sect.page_num_format;
+        let turn = if mode.reflow { TextDirection::Horizontal } else { sect.text_direction };
+        let sect: &SectionProps = match turned.get(si) {
+            Some(Some(t)) => t,
+            _ if mode.reflow => reflowed,
+            _ => sect,
+        };
+        let last = (*end).min(doc.body.len().saturating_sub(1));
+        let (balance, body_top) = if let Some(s) = from.filter(|s| s.mark.section == si) {
+            pb.sect = sect;
+            s.mark.restore(ctx, pb, s.before);
+            block = s.mark.block;
+            (false, s.mark.body_top)
+        } else {
+            let start = match si.checked_sub(1) {
+                None => SectionStart::NextPage,
+                Some(before) if !mode.reflow => start_after(sections.get(before).map(|(_, s)| *s), sections.get(si).map_or(sect, |(_, s)| *s)),
+                Some(_) => sect.start,
+            };
+            if !mode.web && !pb.pages.is_empty() && (start != SectionStart::Continuous || turn != prev_turn) {
+                // The page the section before ends on is finished with its own margins and footnote
+                // separators, before this section's replace them: the footnotes pending on it
+                // belong to the section whose page it is (#5289).
+                pb.finish_page();
             }
+            // This section's fields and separators, without the previous section's grid, before its
+            // header and footer room is measured; its own grid once that room is known (#4501).
+            begin_section_state(ctx, pb, (si, sect, page_format), totals, mode.web);
+            let tops = section_tops(ctx, hf, (si, sect), mode.reflow || turn.is_turned());
+            // Measuring the room took the (reflow) section's own number format; the body keeps the
+            // document section's.
+            ctx.fields.page_format = page_format;
+            apply_section_grid(ctx, pb, sect);
+            let sec = Sec { si, sect, page_format, start, tops };
+            if mode.web && si > 0 {
+                // one long page
+            } else if pb.pages.is_empty() || start != SectionStart::Continuous || turn != prev_turn {
+                start_section_page(ctx, pb, hf, &sec, (mode, block), totals);
+            } else {
+                continue_page(pb, sect, (block, noted));
+            }
+            pb.foot_top = sec.tops.foot;
+            (prepare_section_end(pb, sections, (si, mode.web)), sec.tops.body)
+        };
+        prev_turn = turn;
+        let (next, discarded) = place_section_blocks(ctx, pb, outline, (block, last), (balance, body_top), (rec, &endnotes));
+        (block, boxes_discarded) = (next, boxes_discarded + discarded);
+        if rec.met.is_some() {
+            break;
         }
+        noted = section_endnotes(ctx, pb, &mut endnotes, (sect, si, block));
     }
-    index
+    Placement { block, endnotes, boxes_discarded }
+}
+
+/// The document laid out as [`layout_pass`] would, making again only the pages its changes since
+/// the last layout reach. `None` when it has to be laid out whole.
+pub(crate) fn layout_again(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions) -> Option<DocLayout> {
+    let previous = cache.previous.take()?;
+    if previous.is_old(cache) {
+        cache.stale = true;
+        return None;
+    }
+    if !Previous::covers(opts) || env_hash(doc, cache, opts) != cache.env || !previous.fits(doc, cache) {
+        return None;
+    }
+    let mut ctx = new_ctx(doc, cache, opts, (&HashMap::new(), None, &Totals::first_guess(1)));
+    let hf = Arc::clone(&ctx.hf);
+    let sections = &hf.sections;
+    let mode = Mode::of(opts.view);
+    ctx.mirror = doc.settings.mirror_margins;
+    (ctx.stacked_marks, ctx.quiet_marks) = section_marks(doc, opts, sections);
+    let mut start = previous.start(&ctx)?;
+    let turned = turned_sections(&mut ctx, sections, mode.web);
+    let (reflowed, early, totals) = (SectionProps::default(), EarlyFloats::new(), Totals::first_guess(sections.len()));
+    let mut pb = new_page_builder(&reflowed, reflowed.page_num_format, &early, mode.web, false);
+    let all = Sections { hf: &hf, turned: &turned, reflowed: &reflowed, mode, outline: &None, totals: &totals };
+    let mut rec = std::mem::take(&mut start.recorder);
+    let placed = place_sections(&mut ctx, &mut pb, &all, Some(&start), &mut rec);
+    let met = rec.met.is_some();
+    start.recorder = rec;
+    let redone = start.done();
+    if met {
+        // The page the layouts meet on is the one before's.
+        pb.pages.pop();
+    } else {
+        let rest: Vec<u32> = placed.endnotes.into_iter().map(|(id, _)| id).collect();
+        place_endnotes(&mut ctx, &mut pb, rest, placed.block);
+        finish_pages(&mut pb, doc);
+    }
+    let mut pages = complete_pages(pb, sections, mode.web, redone.from);
+    ctx.grid = para::Grid::default();
+    if ctx.uses_totals || uncovered_floats(&mut ctx, &early).is_some() {
+        return None;
+    }
+    ctx.track_totals = false;
+    let total = if met { previous.pages() } else { redone.from + pages.len() };
+    decorate_pages(&mut ctx, &mut pages, (previous.page_before(redone.from), total), sections, previous.totals());
+    join_header_shading(&mut pages);
+    let (layout, previous) = previous.join(&ctx, pages, redone, sections)?;
+    cache.previous = Some(Box::new(previous));
+    Some(layout)
 }
 
 /// One layout pass, numbering footnotes restarted on each page by `note_pages` ([`note_info`]),
@@ -678,64 +828,18 @@ pub(crate) fn layout_pass(
     let sect_ref = web_sect.as_ref().unwrap_or(first_sect);
     let mut pb = new_page_builder(sect_ref, first_sect.page_num_format, early, mode.web, !may_rewrap && !mode.reflow);
     pb.split_break_mark = ctx.doc.settings.split_page_break_mark;
-    let mut endnotes = endnote_queue(&ctx);
-    // Text boxes laid out in balancing attempts that were thrown away.
-    let mut boxes_discarded = 0usize;
-    let mut block = 0usize;
     let turned = turned_sections(&mut ctx, sections, mode.web);
-    let mut prev_turn = TextDirection::Horizontal;
-    // The section before ended with its endnotes, below its last paragraph.
-    let mut noted = false;
-    for (si, (end, sect)) in sections.iter().enumerate() {
-        let page_format = sect.page_num_format;
-        let turn = if mode.reflow { TextDirection::Horizontal } else { sect.text_direction };
-        let sect: &SectionProps = match turned.get(si) {
-            Some(Some(t)) => t,
-            _ if mode.reflow => sect_ref,
-            _ => sect,
-        };
-        let start = match si.checked_sub(1) {
-            None => SectionStart::NextPage,
-            Some(before) if !mode.reflow => start_after(sections.get(before).map(|(_, s)| *s), sections.get(si).map_or(sect, |(_, s)| *s)),
-            Some(_) => sect.start,
-        };
-        if !mode.web && !pb.pages.is_empty() && (start != SectionStart::Continuous || turn != prev_turn) {
-            // The page the section before ends on is finished with its own margins and footnote
-            // separators, before this section's replace them: the footnotes pending on it
-            // belong to the section whose page it is (#5289).
-            pb.finish_page();
-        }
-        // This section's fields and separators, without the previous section's grid, before its
-        // header and footer room is measured; its own grid once that room is known (#4501).
-        begin_section_state(&mut ctx, &mut pb, (si, sect, page_format), totals, mode.web);
-        let tops = section_tops(&mut ctx, &hf, (si, sect), mode.reflow || turn.is_turned());
-        // Measuring the room took the (reflow) section's own number format; the body keeps the
-        // document section's.
-        ctx.fields.page_format = page_format;
-        apply_section_grid(&mut ctx, &mut pb, sect);
-        let sec = Sec { si, sect, page_format, start, tops };
-        if mode.web && si > 0 {
-            // one long page
-        } else if pb.pages.is_empty() || start != SectionStart::Continuous || turn != prev_turn {
-            start_section_page(&mut ctx, &mut pb, &hf, &sec, (mode, block), totals);
-        } else {
-            continue_page(&mut pb, sect, (block, noted));
-        }
-        prev_turn = turn;
-        pb.foot_top = sec.tops.foot;
-        let last = (*end).min(doc.body.len().saturating_sub(1));
-        let balance = prepare_section_end(&mut pb, sections, (si, mode.web));
-        let (next, discarded) = place_section_blocks(&mut ctx, &mut pb, &outline, (block, last), (balance, sec.tops.body));
-        (block, boxes_discarded) = (next, boxes_discarded + discarded);
-        noted = section_endnotes(&mut ctx, &mut pb, &mut endnotes, (sect, si, block));
-    }
+    let all = Sections { hf: &hf, turned: &turned, reflowed: sect_ref, mode, outline: &outline, totals };
+    let mut rec = Recorder::whole(Previous::covers(opts) && early.is_empty() && note_pages.is_empty());
+    let Placement { block, endnotes, boxes_discarded } = place_sections(&mut ctx, &mut pb, &all, None, &mut rec);
     if pb.pages.is_empty() {
         pb.new_page(0, sect_ref.margin_top.abs());
     }
     // The rest of the endnotes after the last paragraph.
     let rest: Vec<u32> = endnotes.into_iter().map(|(id, _)| id).collect();
     place_endnotes(&mut ctx, &mut pb, rest, block);
-    let mut pages = finish_pages(pb, doc, sections, mode.web);
+    finish_pages(&mut pb, doc);
+    let mut pages = complete_pages(pb, sections, mode.web, 0);
     if mode.web {
         fit_web_page(&mut pages);
     }
@@ -751,16 +855,16 @@ pub(crate) fn layout_pass(
     {
         return Pass::Again(found);
     }
-    for p in &mut pages {
-        boxes::join_shading(&mut p.header, &mut Vec::new());
-        boxes::join_shading(&mut p.footer, &mut Vec::new());
-    }
+    join_header_shading(&mut pages);
     evict_unused(ctx.cache);
-    let mut lay = DocLayout { index: index_lines(&pages), pages, ms: 0.0, text_boxes: 0 };
+    let index = LineIndex::of(pages.iter().map(|p| Arc::new(PageLines::of(p))).collect());
+    let mut lay = DocLayout { index, pages: pages.into_iter().map(Arc::new).collect(), ms: 0.0, text_boxes: 0 };
     if opts.comment_balloons && !mode.web {
         balloons::add(&mut ctx, &mut lay);
     }
     lay.text_boxes = ctx.boxes.total().saturating_sub(boxes_discarded);
+    let kept = Previous::keep(&ctx, &lay, Totals::of(&lay.pages, sections), rec);
+    ctx.cache.previous = kept.map(Box::new);
     Pass::Done(lay)
 }
 

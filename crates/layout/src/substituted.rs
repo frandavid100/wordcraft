@@ -3,6 +3,7 @@
 //! ([`ParaLayout::substituted`](crate::ParaLayout::substituted)).
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use wordcraft_fonts::{FaceRef, word::CORE_METRIC_FONTS};
 
@@ -97,7 +98,7 @@ fn substituted_mask_at(sets: &[FontNotices], index: u32) -> u64 {
 
 impl DocLayout {
     /// Non-metric core substitutes actually used by the supplied page pieces.
-    pub fn metric_font_notices_on(pages: &[Page]) -> Vec<(&'static str, FaceRef)> {
+    pub fn metric_font_notices_on(pages: &[Arc<Page>]) -> Vec<(&'static str, FaceRef)> {
         let mut notices = MetricNotices::default();
         for page in pages {
             for items in [&page.items, &page.header, &page.footer] {
@@ -119,7 +120,7 @@ impl DocLayout {
     }
 
     /// As [Self::substituted_fonts], for the selected output pages.
-    pub fn substituted_fonts_on(pages: &[Page]) -> Vec<(String, FaceRef)> {
+    pub fn substituted_fonts_on(pages: &[Arc<Page>]) -> Vec<(String, FaceRef)> {
         let mut w = Walk { pairs: HashSet::new(), out: Vec::new() };
         for p in pages {
             for items in [&p.items, &p.header, &p.footer] {
@@ -142,7 +143,7 @@ fn walk_metric_notices(items: &[Placed], notices: &mut MetricNotices) {
                         notices.merge(entry.metric);
                     }
                     for cluster in para.clusters.get(line.c0..line.c1).into_iter().flatten() {
-                        if let Some(entry) = table_notices(&para.font_notices, cluster.font_notice) {
+                        if let Some(entry) = table_notices(&para.font_notices, cluster.font_notice()) {
                             notices.merge(entry.metric);
                         }
                     }
@@ -173,7 +174,7 @@ impl<'a> Walk<'a> {
                             mask |= substituted_mask_at(&para.font_notices, label.font_notice);
                         }
                         for cluster in para.clusters.get(line.c0..line.c1).into_iter().flatten() {
-                            mask |= substituted_mask_at(&para.font_notices, cluster.font_notice);
+                            mask |= substituted_mask_at(&para.font_notices, cluster.font_notice());
                         }
                         if mask == 0 {
                             continue;

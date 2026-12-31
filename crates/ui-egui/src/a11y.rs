@@ -244,15 +244,15 @@ impl<'a, 'o> Walk<'a, 'o> {
             for k in line.c0..line.c1 {
                 let Some(cl) = para.clusters.get(k) else { break };
                 let shown = para.shown.binary_search_by_key(&k, |s| s.0).ok().and_then(|i| para.shown.get(i)).map(|s| s.1.as_str());
-                let text = match (cl.kind, shown) {
+                let text = match (cl.kind(), shown) {
                     (_, Some(s)) => s,
-                    (ClKind::Text | ClKind::Space, None) => dp.text.get(cl.start..cl.end).unwrap_or(""),
+                    (ClKind::Text | ClKind::Space, None) => dp.text.get(cl.start()..cl.end()).unwrap_or(""),
                     (ClKind::Tab, None) => "\t",
                     (ClKind::LineBreak, None) => "\n",
                     (ClKind::Object(_), None) => {
-                        if let Some(InlineObject::Image { alt, .. } | InlineObject::Graphic { alt, .. }) = dp.object_at(cl.start) {
+                        if let Some(InlineObject::Image { alt, .. } | InlineObject::Graphic { alt, .. }) = dp.object_at(cl.start()) {
                             flush(&mut cur, &mut pieces, &mut runs, false);
-                            let rect = pictures.get(&(path.0.clone(), cl.start)).copied().or_else(|| {
+                            let rect = pictures.get(&(path.0.clone(), cl.start())).copied().or_else(|| {
                                 let (x0, x1) = (line.cl_left(k)?, line.cl_right(k)?);
                                 Some(at.rect(wordcraft_geom::Rect::new(x0.min(x1), top, (x1 - x0).abs(), line.height)))
                             });
@@ -263,21 +263,21 @@ impl<'a, 'o> Walk<'a, 'o> {
                     (ClKind::PageBreak | ClKind::ColumnBreak | ClKind::Marker, None) => "",
                 };
                 if text.is_empty() {
-                    map.push((cl.start, runs, cur.chars.len()));
+                    map.push((cl.start(), runs, cur.chars.len()));
                     continue;
                 }
                 // Every run has a node of its own, so `position` can name any character in it: the limit
                 // splits runs here rather than leaving it to the builder.
                 let text: String = text.chars().take(MAX_RUN).collect();
                 let count = text.chars().count();
-                let link = links.iter().find(|(r, _)| r.contains(&cl.start)).map(|(_, u)| u.clone());
+                let link = links.iter().find(|(r, _)| r.contains(&cl.start())).map(|(_, u)| u.clone());
                 if (link != cur.link || cur.chars.len() + count > MAX_RUN) && !cur.chars.is_empty() {
                     flush(&mut cur, &mut pieces, &mut runs, false);
                 }
                 cur.link = link;
-                map.push((cl.start, runs, cur.chars.len()));
+                map.push((cl.start(), runs, cur.chars.len()));
                 // A line break ends its line as the paragraph mark does, and takes the same room.
-                let (x, w) = if cl.kind == ClKind::LineBreak {
+                let (x, w) = if cl.kind() == ClKind::LineBreak {
                     line.mark_box()
                 } else {
                     let (x0, x1) = (line.cl_left(k).unwrap_or(0.0), line.cl_right(k).unwrap_or(0.0));

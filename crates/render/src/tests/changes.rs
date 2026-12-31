@@ -1,7 +1,7 @@
 use super::*;
 
 /// The page of `text` and what it draws.
-fn drawn(text: &str, tinted: bool) -> (Document, Page, PageDraws) {
+fn drawn(text: &str, tinted: bool) -> (Document, std::sync::Arc<Page>, PageDraws) {
     let mut doc = Document::from_text(text);
     if tinted {
         doc.settings.page_color = Some(Rgb(0xF0, 0xF0, 0xE0));
@@ -11,24 +11,27 @@ fn drawn(text: &str, tinted: bool) -> (Document, Page, PageDraws) {
     (doc, page, draws)
 }
 
-/// The old raster with only the changed rows drawn again is the new raster, at sizes where lines
+/// The old raster with only the changed part drawn again is the new raster, at sizes where lines
 /// fall between pixels, and typing one letter redraws a small part of the page.
 #[test]
-fn changed_rows_over_the_old_raster_make_the_new_one() {
+fn the_changed_part_over_the_old_raster_make_the_new_one() {
     let lines = |word: &str| format!("First, Ñandú jÿ\nSecond {word} gjpq\nThird line\nFourth ÁÉ");
     let opts = RenderOptions::default();
     for scale in [0.31_f32, 1.0, 1.337, 2.0] {
         let (old_doc, old_page, old) = drawn(&lines("word"), false);
         for word in ["words", "Áwordy", "", "one more\nand another"] {
             let (doc, page, new) = drawn(&lines(word), false);
-            let PageChange::Rows(top, bottom) = new.changed_since(&old) else { panic!("{word}: only some rows change") };
-            let rows = pixel_rows(&page, scale, top, bottom);
+            let PageChange::Part(part) = new.changed_since(&old) else { panic!("{word}: only a part changes") };
+            let (columns, rows) = pixel_part(&page, scale, &part);
             let mut pixels = render_page(&old_doc, &old_page, scale, &opts);
             let whole = render_page(&doc, &page, scale, &opts);
-            let part = render_rows(&doc, &page, &new, scale, rows.clone(), &opts).unwrap();
-            assert_eq!((part.width, part.height), (whole.width, rows.end - rows.start));
-            let at = rows.start as usize * whole.width as usize * 4;
-            pixels.pixels[at..at + part.pixels.len()].copy_from_slice(&part.pixels);
+            let part = render_part(&doc, &page, &new, scale, (columns.clone(), rows.clone()), &opts).unwrap();
+            assert_eq!((part.width, part.height), (columns.end - columns.start, rows.end - rows.start));
+            let stride = whole.width as usize * 4;
+            let old_rows = pixels.pixels.chunks_exact_mut(stride).skip(rows.start as usize);
+            for (old, new) in old_rows.zip(part.pixels.chunks_exact(part.width as usize * 4)) {
+                old[columns.start as usize * 4..columns.end as usize * 4].copy_from_slice(new);
+            }
             // The rasteriser's own rounding may move a value by one: rows count from another place.
             let same = pixels.pixels.iter().zip(&whole.pixels).all(|(a, b)| a.abs_diff(*b) <= 1);
             assert!(same, "{word} at {scale}");
@@ -42,6 +45,16 @@ fn the_same_page_has_no_changes_and_another_paper_changes_all_of_it() {
     let (_, _, a) = drawn("Some text", false);
     assert_eq!(a.changed_since(&drawn("Some text", false).2), PageChange::None);
     assert_eq!(a.changed_since(&drawn("Some text", true).2), PageChange::All);
+}
+
+/// Typing at the end of a line leaves what is before the letter out of the part to draw.
+#[test]
+fn letters_before_the_edit_are_not_drawn_again() {
+    let (_, _, old) = drawn("A line of some length wor", false);
+    let (_, page, new) = drawn("A line of some length word", false);
+    let PageChange::Part(part) = new.changed_since(&old) else { panic!("only a part changes") };
+    let line = page.body;
+    assert!(part.x > line.x + part.w && part.right() < line.right(), "{part:?} in {line:?}");
 }
 
 /// A rule halfway between two pixel rows, the first of them where the changed rows start, is
@@ -61,8 +74,8 @@ fn a_rule_on_the_edge_of_the_changed_rows_stays_in_its_row() {
         alpha: 1.0,
         text_bg: None,
     });
-    let whole = render_rows(&doc, &page, &draws, 1.0, 0..64, &opts).unwrap();
-    let part = render_rows(&doc, &page, &draws, 1.0, 40..64, &opts).unwrap();
+    let whole = render_part(&doc, &page, &draws, 1.0, (0..u32::MAX, 0..64), &opts).unwrap();
+    let part = render_part(&doc, &page, &draws, 1.0, (0..u32::MAX, 40..64), &opts).unwrap();
     assert_eq!(part.height, 24);
     assert!(part.pixels == whole.pixels[whole.pixels.len() - part.pixels.len()..]);
 }

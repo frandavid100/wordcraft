@@ -1,5 +1,6 @@
 use super::ctx::Outlines;
 use super::placed::Placed;
+use super::reuse::Previous;
 use super::{
     Arc, Blocks, Document, Hash, HashMap, HashSet, Hasher, HideDeleted, InlineObject, LayoutOptions, Page, ParaLayout, Paragraph, SectionProps,
     StoryRef, ViewMode, fields, styleref,
@@ -62,6 +63,10 @@ pub struct LayoutCache {
     /// (shared, so an edited block is a different pointer) and `env` (styles and numbering). Kept
     /// while both are unchanged, so headers using STYLEREF don't rebuild it on every pass.
     pub(crate) styleref: Option<(Blocks, u64, Arc<styleref::StyleIndex>)>,
+    /// The last layout, for the next one to lay out again only what changed.
+    pub(crate) previous: Option<Box<Previous>>,
+    /// The next whole layout drops the paragraphs it doesn't use, however few.
+    pub(crate) stale: bool,
     pub hits: u64,
     pub misses: u64,
 }
@@ -82,6 +87,7 @@ impl LayoutCache {
         self.outlines.clear();
         self.styles_env = None;
         self.styleref = None;
+        self.previous = None;
     }
 
     /// The STYLEREF style index for `doc`, rebuilt only when the body or the styles changed.
@@ -223,9 +229,9 @@ impl Totals {
     }
     /// Count each section on every page containing its body, including a shared continuous
     /// start page. The page owner still selects headers and footers; empty sections count one.
-    pub(crate) fn of(pages: &[Page], sections: &[(usize, &SectionProps)]) -> Totals {
+    pub(crate) fn of<P: std::borrow::Borrow<Page>>(pages: &[P], sections: &[(usize, &SectionProps)]) -> Totals {
         let mut per = vec![0u32; sections.len()];
-        for page in pages {
+        for page in pages.iter().map(std::borrow::Borrow::borrow) {
             let mut present = HashSet::from([page.section]);
             for item in &page.items {
                 let path = match item {

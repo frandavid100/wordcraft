@@ -18,7 +18,7 @@ use wordcraft_layout::display::{DisplayOptions, Draw, Stroke, page_layers};
 
 mod media;
 
-pub use changes::{PageChange, PageDraws, pixel_rows, render_rows};
+pub use changes::{PageChange, PageDraws, pixel_part, render_part};
 #[cfg(test)]
 use media::{CACHE_BYTES, MediaCache, OVERSIZED_GLYPHS_NOTED, cacheable, decode_pixmap_within, note_oversized_glyphs, shrink};
 pub use media::{decode_pixmap, decode_pixmap_fx, image_size, metafile_size};
@@ -453,6 +453,13 @@ fn raster_page(
     }
     context_pool::CONTEXTS.give_back(ctx);
     pixels
+}
+
+/// Give back what rendering keeps for the next page: the threads that draw and their buffers,
+/// some megabytes. For an app that has had nothing whole to draw for a while; the next render
+/// starts them again.
+pub fn release_kept() {
+    context_pool::CONTEXTS.release();
 }
 
 /// The on-screen colour behind page point (`x`, `y`): the paper (page colour), then any

@@ -43,7 +43,7 @@ pub(super) fn shrink_line_spaces(pl: &ParaLayout, xs: &mut [f32], (c0, from): (u
     let from = from.max(c0);
     let spaces: Vec<(usize, f32)> = (from..c1)
         .filter_map(|k| {
-            let c = pl.clusters.get(k).filter(|c| c.kind == ClKind::Space)?;
+            let c = pl.clusters.get(k).filter(|c| c.kind() == ClKind::Space)?;
             (xs.get(k - c0).copied().unwrap_or(f32::MAX) < content_end - 0.01).then_some((k, c.adv))
         })
         .collect();
@@ -143,7 +143,7 @@ pub(super) fn hyphenation_points(
         .clusters
         .iter()
         .enumerate()
-        .filter(|(_, c)| matches!(c.kind, ClKind::Text | ClKind::Marker) && bytes.binary_search(&c.end).is_ok())
+        .filter(|(_, c)| matches!(c.kind(), ClKind::Text | ClKind::Marker) && bytes.binary_search(&c.end()).is_ok())
         .map(|(i, _)| i as u32)
         .collect();
     out.dedup();
