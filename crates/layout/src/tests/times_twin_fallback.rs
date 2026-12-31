@@ -196,7 +196,11 @@ fn a_twin_fallback_keeps_the_twins_line_height() {
     assert!((covered_cluster.lines[0].height - plain).abs() < 0.01, "covered base+mark keeps twin height");
     let mixed_cluster = para_layout(&db, "AϷ\u{1DCD}a", tinos);
     assert!(mixed_cluster.lines[0].height > plain + 1.0, "covered base + uncovered mark takes fallback height");
-    assert_eq!(mixed_cluster.clusters.iter().filter(|c| c.start == 1 && c.end == "AϷ\u{1DCD}".len()).count(), 1, "base and mark stay in one cluster");
+    assert_eq!(
+        mixed_cluster.clusters.iter().filter(|c| c.start() == 1 && c.end() == "AϷ\u{1DCD}".len()).count(),
+        1,
+        "base and mark stay in one cluster"
+    );
 
     // Atomic field results keep twin height when covered-only and retain taller fallback metrics
     // when any component is uncovered.

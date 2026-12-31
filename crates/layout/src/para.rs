@@ -19,6 +19,7 @@ use crate::fields::{FIELD_SHADING, FieldCtx, field_code_text, field_text_on, ref
 mod bidi;
 mod builder;
 mod chars;
+mod cluster;
 mod grid;
 mod justify;
 mod lines;
@@ -39,11 +40,14 @@ pub(crate) use chars::{caps_char, push_caps};
 pub use chars::{draws_something, east_asian_substitute_face, reported_font_name, substitute_face};
 #[cfg(test)]
 pub(crate) use chars::{ligature_features, remap_range, thai_run_face};
+#[cfg(test)]
+pub(crate) use cluster::ClusterParts;
+pub use cluster::{Cluster, Glyphs};
 pub use grid::{Exclusion, Grid, is_east_asian};
 #[cfg(test)]
 use lines::break_lines;
 pub(crate) use lines::{MIN_SPAN, block_spans, takes_room};
-pub use model::{CellText, ClKind, Cluster, Enclosed, Glyph, Label, LabelRun, Line, LineEnd, PARA_MARK_WIDTH, ParaEnv, RubyLayout, StyleRun, VisCl};
+pub use model::{CellText, ClKind, Enclosed, Glyph, Label, LabelRun, Line, LineEnd, PARA_MARK_WIDTH, ParaEnv, RubyLayout, StyleRun, VisCl};
 #[cfg(test)]
 pub(crate) use paragraph::glue_objects;
 pub use paragraph::layout_para;
@@ -69,7 +73,7 @@ pub struct ParaLayout {
     pub substituted: Vec<(String, FaceRef)>,
     pub(crate) font_notices: Vec<crate::substituted::FontNotices>,
     pub styles: Vec<StyleRun>,
-    pub glyphs: Vec<Glyph>,
+    pub glyphs: Glyphs,
     pub clusters: Vec<Cluster>,
     pub lines: Vec<Line>,
     pub label: Option<Label>,
@@ -172,11 +176,11 @@ impl ParaLayout {
     fn atomic_advance(&self, k: usize) -> f32 {
         let Some(c) = self.clusters.get(k) else { return 0.0 };
         let mut advance = c.adv;
-        if self.joined_cluster_starts.is_empty() || !self.is_edit_boundary(c.start) {
+        if self.joined_cluster_starts.is_empty() || !self.is_edit_boundary(c.start()) {
             return advance;
         }
         for next in self.clusters.get(k + 1..).into_iter().flatten() {
-            if self.is_edit_boundary(next.start) {
+            if self.is_edit_boundary(next.start()) {
                 break;
             }
             advance += next.adv;
@@ -190,13 +194,13 @@ impl ParaLayout {
     }
     /// What each object of [`Self::shown`] shows, whole: a field's result can be several clusters.
     pub fn shown_objects(&self) -> Vec<String> {
-        let start = |s: &(usize, String, _)| self.clusters.get(s.0).map(|c| c.start);
+        let start = |s: &(usize, String, _)| self.clusters.get(s.0).map(|c| c.start());
         self.shown.chunk_by(|a, b| start(a) == start(b)).map(|pieces| pieces.iter().map(|s| s.1.as_str()).collect()).collect()
     }
     /// Where line `li` starts: what a paragraph going on in another column or page is broken again from.
     pub(crate) fn resume_at(&self, li: usize) -> Option<Resume> {
         let l = self.lines.get(li)?;
-        let first = self.clusters.partition_point(|c| c.start < l.start);
+        let first = self.clusters.partition_point(|c| c.start() < l.start);
         Some(Resume { off: l.start, inner: if self.goes_on(li) { l.c0.saturating_sub(first) } else { 0 }, top: l.top })
     }
     /// The line that starts at `from`, as [`Self::resume_at`] gave it for another layout of the paragraph.
@@ -204,13 +208,13 @@ impl ParaLayout {
         if from.inner == 0 {
             return self.lines.iter().position(|l| l.start == from.off);
         }
-        let c0 = self.clusters.partition_point(|c| c.start < from.off) + from.inner;
+        let c0 = self.clusters.partition_point(|c| c.start() < from.off) + from.inner;
         self.lines.iter().position(|l| l.c0 == c0)
     }
     /// Whether line `li` starts inside an object the line before has the start of: a field's
     /// result, one character of the text, can take several lines.
     fn goes_on(&self, li: usize) -> bool {
-        let at = |k: usize| self.clusters.get(k).filter(|c| c.end > c.start).map(|c| c.start);
+        let at = |k: usize| self.clusters.get(k).filter(|c| c.end() > c.start()).map(|c| c.start());
         self.lines.get(li).is_some_and(|l| l.c0 > 0 && at(l.c0).is_some() && at(l.c0) == at(l.c0 - 1))
     }
     /// `off` as reached from `pos` by going to line `li` (`down` or up). On a line inside a long
@@ -222,7 +226,7 @@ impl ParaLayout {
             return off;
         }
         let Some(l) = self.lines.get(li).filter(|_| self.goes_on(li) || self.goes_on(li + 1)) else { return off };
-        let ends = self.clusters.get(l.c0..l.c1).into_iter().flatten().map(|c| if down { c.end } else { c.start });
+        let ends = self.clusters.get(l.c0..l.c1).into_iter().flatten().map(|c| if down { c.end() } else { c.start() });
         if down { ends.filter(|e| *e > pos).min() } else { ends.filter(|e| *e < pos).max() }.unwrap_or(off)
     }
     /// The line the list label is drawn on: the first, unless the paragraph opens with a page
@@ -231,7 +235,7 @@ impl ParaLayout {
         let opens_with_break = self.lines.len() > 1
             && self.lines.first().is_some_and(|l| {
                 l.end == LineEnd::PageBreak
-                    && self.clusters.get(l.c0..l.c1).is_some_and(|cs| cs.iter().all(|c| matches!(c.kind, ClKind::PageBreak | ClKind::Marker)))
+                    && self.clusters.get(l.c0..l.c1).is_some_and(|cs| cs.iter().all(|c| matches!(c.kind(), ClKind::PageBreak | ClKind::Marker)))
             });
         usize::from(opens_with_break)
     }
@@ -242,8 +246,8 @@ impl ParaLayout {
             off
         } else {
             // Explicit offsets at a font boundary inside a grapheme use its leading edge too.
-            let k = self.clusters.partition_point(|c| c.start < off);
-            self.clusters.get(..k).into_iter().flatten().rev().find(|c| self.is_edit_boundary(c.start)).map_or(0, |c| c.start)
+            let k = self.clusters.partition_point(|c| c.start() < off);
+            self.clusters.get(..k).into_iter().flatten().rev().find(|c| self.is_edit_boundary(c.start())).map_or(0, |c| c.start())
         };
         let mut from = l.c0;
         self.x_from(l, off, &mut from)
@@ -259,7 +263,7 @@ impl ParaLayout {
         for k in *from..l.c1 {
             crate::work::steps(1);
             let c = self.clusters.get(k)?;
-            if off <= c.start || off < c.end {
+            if off <= c.start() || off < c.end() {
                 *from = k;
                 return l.xs.get(k - l.c0).copied();
             }
@@ -291,7 +295,7 @@ impl ParaLayout {
         if !l.vis.is_empty() {
             return None;
         }
-        let hangs = |c: &Cluster| matches!(c.kind, ClKind::Space | ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak) || !takes_room(c);
+        let hangs = |c: &Cluster| matches!(c.kind(), ClKind::Space | ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak) || !takes_room(c);
         let ink = (l.c0..l.c1).rev().find(|&k| self.clusters.get(k).is_some_and(|c| !hangs(c)));
         let end = match ink {
             Some(k) => l.xs.get(k + 1 - l.c0).copied(),
@@ -321,13 +325,13 @@ impl ParaLayout {
     fn x_of_bidi(&self, l: &Line, off: usize, from: &mut usize) -> Option<f32> {
         let k = (*from..l.c1).find(|&k| {
             crate::work::steps(1);
-            self.clusters.get(k).is_some_and(|c| off < c.end || off <= c.start)
+            self.clusters.get(k).is_some_and(|c| off < c.end() || off <= c.start())
         });
         *from = k.unwrap_or(l.c1);
         let Some(k) = k else { return Some(l.end_x()) };
         let c = self.clusters.get(k)?;
         let here = l.vis.get(k - l.c0)?;
-        if off > c.start || k == l.c0 {
+        if off > c.start() || k == l.c0 {
             return Some(here.leading());
         }
         let prev = l.vis.get(k - 1 - l.c0)?;
@@ -344,7 +348,7 @@ impl ParaLayout {
                 _ => Vec::new(),
             };
         }
-        let ks: Vec<usize> = (l.c0..l.c1).filter(|&k| self.clusters.get(k).is_some_and(|c| c.start < to && c.end > from)).collect();
+        let ks: Vec<usize> = (l.c0..l.c1).filter(|&k| self.clusters.get(k).is_some_and(|c| c.start() < to && c.end() > from)).collect();
         match (ks.first(), ks.last()) {
             (Some(&a), Some(&b)) => l.spans(a, b + 1),
             _ => Vec::new(),
@@ -356,9 +360,9 @@ impl ParaLayout {
     pub fn line_offsets(&self, li: usize) -> Vec<usize> {
         let Some(l) = self.lines.get(li) else { return Vec::new() };
         let mut v: Vec<usize> =
-            (l.c0..l.c1).filter_map(|k| self.clusters.get(k).filter(|c| self.is_edit_boundary(c.start)).map(|c| c.start)).collect();
-        let last_break =
-            l.c1 > l.c0 && self.clusters.get(l.c1 - 1).is_some_and(|c| matches!(c.kind, ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak));
+            (l.c0..l.c1).filter_map(|k| self.clusters.get(k).filter(|c| self.is_edit_boundary(c.start())).map(|c| c.start())).collect();
+        let last_break = l.c1 > l.c0
+            && self.clusters.get(l.c1 - 1).is_some_and(|c| matches!(c.kind(), ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak));
         let wrapped = l.c1 > l.c0 && l.end == LineEnd::Wrap && self.lines.get(li + 1).is_some();
         if !last_break && !wrapped || l.c1 == l.c0 {
             v.push(l.stop);
@@ -384,14 +388,14 @@ impl ParaLayout {
         let mut bestd = f32::MAX;
         for k in l.c0..=l.c1 {
             let Some(cx) = l.xs.get(k - l.c0) else { break };
-            let off = if k < l.c1 { self.clusters.get(k).map(|c| c.start).unwrap_or(l.stop) } else { l.stop };
+            let off = if k < l.c1 { self.clusters.get(k).map(|c| c.start()).unwrap_or(l.stop) } else { l.stop };
             if !self.is_edit_boundary(off) {
                 continue;
             }
             // Don't place the caret after a line-ending break or wrap-trailing space on a wrapped line.
             if k == l.c1 && k > l.c0 {
                 let lastc = self.clusters.get(k - 1);
-                if lastc.is_some_and(|c| matches!(c.kind, ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak)) {
+                if lastc.is_some_and(|c| matches!(c.kind(), ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak)) {
                     continue;
                 }
                 if l.end == LineEnd::Wrap && self.lines.get(li + 1).is_some() {
@@ -675,10 +679,10 @@ mod tests {
         break_lines(&mut pl, &env, mark_style, None, &p.text);
         let c0 = pl.lines[0].c0;
         let c1 = pl.lines[0].c1;
-        let last_tab = (c0..c1).rev().find(|k| pl.clusters.get(*k).is_some_and(|c| c.kind == ClKind::Tab)).unwrap();
+        let last_tab = (c0..c1).rev().find(|k| pl.clusters.get(*k).is_some_and(|c| c.kind() == ClKind::Tab)).unwrap();
         let from = last_tab + 1;
 
-        let spaces_after = (from..c1).filter(|k| pl.clusters.get(*k).is_some_and(|c| c.kind == ClKind::Space)).count();
+        let spaces_after = (from..c1).filter(|k| pl.clusters.get(*k).is_some_and(|c| c.kind() == ClKind::Space)).count();
         assert_eq!(spaces_after, 0);
 
         let orig_xs = pl.lines[0].xs.clone();

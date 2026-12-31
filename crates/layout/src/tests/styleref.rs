@@ -288,7 +288,7 @@ fn field_char_xs(d: &Document) -> Vec<(String, Vec<f32>)> {
         let Placed::Lines { para, .. } = it else { continue };
         for (k, text, ranges) in &para.shown {
             let cl = &para.clusters[*k];
-            let glyphs = &para.glyphs[cl.g0 as usize..cl.g1 as usize];
+            let glyphs = para.glyphs.of(cl).collect::<Vec<_>>();
             let xs = text
                 .char_indices()
                 .map(|(i, _)| glyphs.iter().zip(ranges).find(|(_, r)| r.start == i).map(|(g, _)| g.dx).unwrap_or(f32::NAN))
@@ -344,7 +344,7 @@ fn field_drawn(d: &Document, opts: &LayoutOptions) -> Vec<String> {
             let gids = |ch: char| -> Vec<Option<u32>> {
                 para.styles.iter().map(|st| wordcraft_fonts::shape_run(&st.face, &ch.to_string(), &[], |c| c, false).first().map(|g| g.gid)).collect()
             };
-            let glyphs = &para.glyphs[cl.g0 as usize..cl.g1 as usize];
+            let glyphs = para.glyphs.of(cl).collect::<Vec<_>>();
             let mut drawn: Vec<(f32, char)> = glyphs
                 .iter()
                 .zip(ranges)

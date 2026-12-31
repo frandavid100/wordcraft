@@ -391,7 +391,11 @@ pub(crate) fn bookmark_names(doc: &Document) -> HashSet<String> {
 /// them, starts: the number and number format of the page it is placed on (with two of the same
 /// name, the first found). A bookmark in a text box is on the page of the box's anchor (measured
 /// in Word for Windows); one in a note, on the page that shows that part of the note.
-pub(crate) fn bookmark_pages(doc: &Document, pages: &[Page], sections: &[(usize, &SectionProps)]) -> fields::BookmarkPages {
+pub(crate) fn bookmark_pages<P: std::borrow::Borrow<Page>>(
+    doc: &Document,
+    pages: &[P],
+    sections: &[(usize, &SectionProps)],
+) -> fields::BookmarkPages {
     use wordcraft_doc::PartKind;
     // Each paragraph's bookmarks: name, offset, and its line in the paragraph layout last looked
     // up (the pieces of a paragraph usually share one).
@@ -431,7 +435,7 @@ pub(crate) fn bookmark_pages(doc: &Document, pages: &[Page], sections: &[(usize,
         }
     }
     let mut out = fields::BookmarkPages::new();
-    for page in pages {
+    for page in pages.iter().map(std::borrow::Borrow::borrow) {
         if wanted.is_empty() {
             break;
         }
@@ -514,13 +518,21 @@ pub(crate) fn marks_key(marks: Option<&fields::BookmarkPages>) -> u64 {
     hash_of(&v).max(1)
 }
 
-pub(crate) fn headers_footers(ctx: &mut Ctx, pages: &mut [Page], sections: &[(usize, &SectionProps)], totals: &Totals) {
-    let total = pages.len() as u32;
+/// `before`: the page before the first of `pages`, when they aren't all of them; `total`: how
+/// many there are.
+pub(crate) fn headers_footers(
+    ctx: &mut Ctx,
+    pages: &mut [Page],
+    (before, total): (Option<&Page>, usize),
+    sections: &[(usize, &SectionProps)],
+    totals: &Totals,
+) {
+    let total = total as u32;
     let hf = Arc::clone(&ctx.hf);
     let even_odd = ctx.doc.settings.even_odd_headers;
     let styles = styleref::headers_use_styleref(ctx.doc).then(|| ctx.cache.style_index(ctx.doc));
     let first_of_section: HashSet<usize> = (0..pages.len())
-        .filter(|&i| pages.get(i).is_some_and(|p| begins_section(sections, i.checked_sub(1).and_then(|k| pages.get(k)), p)))
+        .filter(|&i| pages.get(i).is_some_and(|p| begins_section(sections, i.checked_sub(1).map_or(before, |k| pages.get(k)), p)))
         .collect();
     for (i, page) in pages.iter_mut().enumerate() {
         let Some((_, sect)) = sections.get(page.section) else { continue };

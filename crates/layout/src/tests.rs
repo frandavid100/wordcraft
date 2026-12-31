@@ -36,6 +36,7 @@ mod numeral;
 mod pages;
 mod picture_glue;
 mod picture_glue_touching;
+mod reuse;
 mod styleref;
 mod table_contact;
 mod table_first_line;
@@ -1614,7 +1615,7 @@ fn deleted_text_adds_no_line_break_opportunity_without_markup() {
     let line_starts = |hide_deleted: bool| {
         let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { hide_deleted, ..Default::default() });
         let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-        para.lines.iter().map(|l| para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start)).collect::<Vec<_>>()
+        para.lines.iter().map(|l| para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start())).collect::<Vec<_>>()
     };
     // With markup the word breaks at the (deleted) soft hyphen.
     assert_eq!(line_starts(false), vec![0, 7]);
@@ -1654,7 +1655,7 @@ fn hidden_text_adds_no_line_break_opportunity_when_not_shown() {
         let line_starts = |show_hidden: bool| {
             let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { show_hidden, ..Default::default() });
             let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-            para.lines.iter().map(|l| para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start)).collect::<Vec<_>>()
+            para.lines.iter().map(|l| para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start())).collect::<Vec<_>>()
         };
         // Shown, the word breaks at the hidden soft hyphen or space.
         assert_eq!(line_starts(true), vec![0, end], "{hidden:?}");
@@ -1747,7 +1748,7 @@ fn a_megabyte_long_word_lays_out_quickly() {
 
 /// A cluster with the given advance and kind, for the tests that measure a word by hand.
 fn word_cluster(kind: para::ClKind, adv: f32, break_after: bool) -> para::Cluster {
-    para::Cluster {
+    para::Cluster::from(para::ClusterParts {
         start: 0,
         end: 1,
         adv,
@@ -1762,7 +1763,7 @@ fn word_cluster(kind: para::ClKind, adv: f32, break_after: bool) -> para::Cluste
         dot: false,
         kern: 0.0,
         font_notice: 0,
-    }
+    })
 }
 
 /// A word that a negative advance makes narrower still fits beside a float: the width of a word
@@ -1901,7 +1902,7 @@ fn a_word_is_measured_by_the_sum_of_its_advances() {
                 break;
             }
             done = end;
-            if c.kind != para::ClKind::Space {
+            if c.kind() != para::ClKind::Space {
                 word += c.adv;
             }
         }
@@ -2111,8 +2112,8 @@ fn fragmented_hidden_text_lays_out_like_the_visible_text() {
             .filter_map(|i| if let Placed::Lines { para, .. } = i { Some(para.clone()) } else { None })
             .collect();
         let para = &paras[0];
-        let starts: Vec<usize> = para.lines.iter().map(|l| para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start)).collect();
-        let hyph: Vec<usize> = para.hyph_after.iter().map(|k| para.clusters[*k as usize].end).collect();
+        let starts: Vec<usize> = para.lines.iter().map(|l| para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start())).collect();
+        let hyph: Vec<usize> = para.hyph_after.iter().map(|k| para.clusters[*k as usize].end()).collect();
         (starts, hyph)
     };
     let (starts, hyph) = shape(&plain);
@@ -2131,7 +2132,7 @@ fn automatic_hyphenation_sees_only_the_text_laid_out() {
     let hyph_ends = |d: &Document, opts: &LayoutOptions| {
         let l = layout(d, &mut LayoutCache::new(), opts);
         let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-        para.hyph_after.iter().map(|k| para.clusters[*k as usize].end).collect::<Vec<_>>()
+        para.hyph_after.iter().map(|k| para.clusters[*k as usize].end()).collect::<Vec<_>>()
     };
     let doc = |text: &str| {
         let mut d = Document::from_text(text);
@@ -3118,7 +3119,7 @@ fn a_left_tab_behind_a_float_keeps_its_text_on_the_row() {
         let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { story: StoryRef::Body, .. })) else {
             panic!()
         };
-        let text = |ln: &para::Line| (ln.c0..ln.c1).position(|k| para.clusters[k].kind == para::ClKind::Text);
+        let text = |ln: &para::Line| (ln.c0..ln.c1).position(|k| para.clusters[k].kind() == para::ClKind::Text);
         para.lines.iter().map(|ln| (ln.top, ln.beside, text(ln).and_then(|k| ln.xs.get(k).copied()).unwrap_or(-1.0))).collect::<Vec<_>>()
     };
     let lines = |lead: &str, tabs: usize, x: f32, compat: u32| spaced(lead, tabs, 0, x, compat);
@@ -3171,7 +3172,7 @@ fn text_after_tabs_behind_floats_skips_a_span_that_ends_before_it() {
     let right: Vec<_> = para
         .lines
         .iter()
-        .filter_map(|ln| (ln.c0..ln.c1).position(|k| para.clusters[k].kind == para::ClKind::Text).filter(|_| ln.c0 > 0).map(|k| (ln.top, ln.xs[k])))
+        .filter_map(|ln| (ln.c0..ln.c1).position(|k| para.clusters[k].kind() == para::ClKind::Text).filter(|_| ln.c0 > 0).map(|k| (ln.top, ln.xs[k])))
         .collect();
     let top = para.lines.first().map_or(-1.0, |ln| ln.top);
     assert!(right.iter().any(|&(t, x)| t == top && (x - 360.0).abs() < 0.5), "{right:?}");
@@ -3196,7 +3197,7 @@ fn a_left_tab_past_the_row_beside_a_float_wraps_with_its_text() {
         panic!()
     };
     let text =
-        |ln: &para::Line| (ln.c0..ln.c1).filter(|&k| para.clusters[k].kind == para::ClKind::Text).map(|k| ln.xs[k - ln.c0]).collect::<Vec<_>>();
+        |ln: &para::Line| (ln.c0..ln.c1).filter(|&k| para.clusters[k].kind() == para::ClKind::Text).map(|k| ln.xs[k - ln.c0]).collect::<Vec<_>>();
     let lines: Vec<_> = para.lines.iter().map(text).collect();
     assert!(lines.len() == 2 && lines.iter().all(|t| !t.is_empty() && t.iter().all(|x| *x < 468.0)), "{lines:?}");
 }
@@ -3310,7 +3311,7 @@ fn a_bookmark_is_no_line_break_opportunity() {
         };
         para.lines
             .iter()
-            .map(|l| para.clusters.get(l.c0..l.c1).map_or(0, |cs| cs.iter().filter(|c| c.kind != para::ClKind::Marker).count()))
+            .map(|l| para.clusters.get(l.c0..l.c1).map_or(0, |cs| cs.iter().filter(|c| c.kind() != para::ClKind::Marker).count()))
             .collect::<Vec<_>>()
     };
     let plain = lines(&[]);
@@ -5626,7 +5627,7 @@ fn a_click_by_a_floating_table_with_no_upright_text_beside_it_prefers_turned_tex
     };
     let lay_bare = |d: &Document| {
         let mut l = lay(d);
-        l.pages[0].items.retain(|it| !matches!(it, Placed::Lines { path, .. } if path.0.len() == 1));
+        Arc::make_mut(&mut l.pages[0]).items.retain(|it| !matches!(it, Placed::Lines { path, .. } if path.0.len() == 1));
         l
     };
     let cell_area = |l: &DocLayout, t: u32| {
@@ -7354,7 +7355,7 @@ fn a_mid_line_tab_that_wraps_takes_the_first_stop() {
 fn tab_lines(d: &Document) -> Vec<(usize, usize)> {
     let l = lay(d);
     let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-    para.lines.iter().map(|l| (para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start), l.leaders.len())).collect()
+    para.lines.iter().map(|l| (para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start()), l.leaders.len())).collect()
 }
 
 /// A leading tab has nothing to move with: the line breaks after it, and a word that fits a
@@ -7529,7 +7530,7 @@ fn deleted_note_anchors_take_no_number_and_print_no_note() {
             if let Placed::Lines { story: StoryRef::Body, para, .. } = it {
                 for (ci, id) in &para.notes {
                     let c = &para.clusters[*ci];
-                    marks.insert(*id, para.glyphs[c.g0 as usize..c.g1 as usize].iter().map(|g| g.gid).collect::<Vec<_>>());
+                    marks.insert(*id, para.glyphs.of(c).map(|g| g.gid).collect::<Vec<_>>());
                 }
             }
         }
@@ -7577,7 +7578,7 @@ fn hidden_note_anchors_keep_their_number_and_their_note() {
             if let Placed::Lines { story: StoryRef::Body, para, .. } = it {
                 for (ci, id) in &para.notes {
                     let c = &para.clusters[*ci];
-                    marks.insert(*id, para.glyphs[c.g0 as usize..c.g1 as usize].iter().map(|g| g.gid).collect::<Vec<_>>());
+                    marks.insert(*id, para.glyphs.of(c).map(|g| g.gid).collect::<Vec<_>>());
                 }
             }
         }
@@ -8159,7 +8160,7 @@ fn grouped_text_box_areas_turn_with_the_group_and_work_in_headers() {
     assert_eq!(wordcraft_geom::Rect::new(rect.x + r.x, rect.y + r.y, r.w, r.h), want);
     // A header's group: its box is where a click in the header edits text.
     let page = Page { header: vec![group(wordcraft_geom::Rect::new(100.0, 30.0, 200.0, 100.0))], ..Default::default() };
-    let l = DocLayout { pages: vec![page], ..Default::default() };
+    let l = DocLayout { pages: vec![Arc::new(page)], ..Default::default() };
     assert_eq!(l.header_footer_text_box_at(0, 150.0, 100.0), Some(id));
     assert_eq!(l.header_footer_text_box_at(0, 150.0, 40.0), None, "the group's bar is not text");
 }
@@ -8185,7 +8186,7 @@ fn click_in_overlapping_grouped_text_boxes_enters_the_top_one() {
         header: vec![group(wordcraft_geom::Rect::new(100.0, 100.0, 150.0, 150.0))],
         ..Default::default()
     };
-    let l = DocLayout { pages: vec![page], ..Default::default() };
+    let l = DocLayout { pages: vec![Arc::new(page)], ..Default::default() };
     // Overlap (page 175, 175 is inside both boxes): the top box takes the click, and typing.
     assert_eq!(l.story_at(0, 175.0, 175.0), Some(StoryRef::Part(top)));
     assert_eq!(l.header_footer_text_box_at(0, 175.0, 175.0), Some(top));
@@ -9386,7 +9387,7 @@ fn drop_cap_indents_its_lines() {
         }
     }
     // The letter's glyphs are lowered toward the third line's baseline.
-    let g = pl.glyphs.first().map(|g| g.dy).unwrap_or(0.0);
+    let g = pl.glyphs.get(0).map(|g| g.dy).unwrap_or(0.0);
     assert!(g < -20.0, "dy {g}");
 }
 
@@ -9481,7 +9482,7 @@ fn drop_cap_layout(set: impl Fn(&mut wordcraft_doc::props::ParaProps)) -> std::s
 fn drop_cap_options_place_the_letter() {
     crate::test_fonts();
     let x0 = |pl: &crate::para::ParaLayout, k: usize| pl.lines.get(k).and_then(|l| l.xs.first().copied()).unwrap_or(f32::NAN);
-    let letter_x = |pl: &crate::para::ParaLayout| x0(pl, 0) + pl.glyphs.first().map(|g| g.dx).unwrap_or(f32::NAN);
+    let letter_x = |pl: &crate::para::ParaLayout| x0(pl, 0) + pl.glyphs.get(0).map(|g| g.dx).unwrap_or(f32::NAN);
 
     let plain = drop_cap_layout(|_| {});
     let w = plain.drop_cap_w;
@@ -9503,7 +9504,7 @@ fn drop_cap_options_place_the_letter() {
         assert!(x0(&margin, k).abs() < 0.5, "in margin, line {k} is not indented: {}", x0(&margin, k));
     }
     assert!((letter_x(&margin) + margin.drop_cap_w + 9.0).abs() < 0.5, "the letter hangs left of the text: {}", letter_x(&margin));
-    assert!(margin.glyphs.first().is_some_and(|g| g.dy < -20.0), "still dropped toward the third line");
+    assert!(margin.glyphs.get(0).is_some_and(|g| g.dy < -20.0), "still dropped toward the third line");
 
     let font = drop_cap_layout(|p| p.drop_cap_font = Some("Liberation Mono".into()));
     let cap_style = font.clusters.first().and_then(|c| font.styles.get(c.style as usize)).map(|s| s.rc.font.clone());
@@ -9543,7 +9544,7 @@ fn drop_cap_font_covers_scripts_and_alignment_keeps_the_gap() {
             p.drop_cap_distance = Some(9.0);
         });
         let text_x = pl.lines.first().and_then(|l| l.xs.first().copied()).unwrap_or(f32::NAN);
-        let letter_right = text_x + pl.glyphs.first().map(|g| g.dx).unwrap_or(f32::NAN) + pl.drop_cap_w;
+        let letter_right = text_x + pl.glyphs.get(0).map(|g| g.dx).unwrap_or(f32::NAN) + pl.drop_cap_w;
         assert!(
             (letter_right - (edge - 9.0)).abs() < 0.5,
             "{align:?}, indents {left}/{first}: letter's right edge {letter_right}, expected {} (text at {text_x})",
@@ -10174,7 +10175,7 @@ fn ink_end(pl: &ParaLayout, ln: &para::Line) -> f32 {
     (ln.c0..ln.c1)
         .filter_map(|k| {
             let c = pl.clusters.get(k)?;
-            (c.kind != para::ClKind::Space).then_some(ln.xs.get(k - ln.c0)? + c.adv)
+            (c.kind() != para::ClKind::Space).then_some(ln.xs.get(k - ln.c0)? + c.adv)
         })
         .fold(0.0, f32::max)
 }
@@ -10736,7 +10737,7 @@ fn textbox_keeps_line_descent() {
                 .unwrap();
             let line = &para.lines[0];
             let style = &para.styles[para.clusters[0].style as usize];
-            let tallest = para.clusters.iter().map(|c| c.obj_h).fold(0.0f32, f32::max);
+            let tallest = para.clusters.iter().map(|c| c.obj_h()).fold(0.0f32, f32::max);
             assert!(tallest > style.ascent, "the fixture must exceed the text ascent");
             assert!(line.height.is_finite());
             let natural = style.ascent + style.descent;
@@ -11110,11 +11111,11 @@ fn inline_picture_keeps_room_for_its_effects() {
     }
     let l = lay(&d);
     let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-    let c = para.clusters.iter().find(|c| matches!(c.kind, para::ClKind::Object(_))).unwrap();
-    assert_eq!((c.adv, c.obj_h), (124.0, 89.0), "picture plus effect extents");
+    let c = para.clusters.iter().find(|c| matches!(c.kind(), para::ClKind::Object(_))).unwrap();
+    assert_eq!((c.adv, c.obj_h()), (124.0, 89.0), "picture plus effect extents");
     // Drawn inside that room.
     let obj = picture(100.0, 50.0, shadow);
-    let r = display::inline_rect(Some(&obj), 10.0, 200.0, c.adv, (c.obj_h, c.obj_d), c.adv, true);
+    let r = display::inline_rect(Some(&obj), 10.0, 200.0, c.adv, (c.obj_h(), c.obj_d()), c.adv, true);
     assert_eq!((r.x, r.y, r.w, r.h), (16.0, 123.0, 100.0, 50.0));
 }
 
@@ -11129,31 +11130,31 @@ fn an_inline_picture_moves_with_its_runs_position() {
         p.insert_object(0, picture(40.0, 30.0, Default::default()), &props).unwrap();
         let l = lay(&d);
         let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-        let c = para.clusters.iter().find(|c| matches!(c.kind, para::ClKind::Object(_))).unwrap().clone();
+        let c = para.clusters.iter().find(|c| matches!(c.kind(), para::ClKind::Object(_))).unwrap().clone();
         let line = para.lines[0].clone();
         let desc = para.styles[c.style as usize].descent;
         (c, line, desc)
     };
     // On the baseline.
     let (c, _, _) = line_of(0.0);
-    assert_eq!((c.obj_h, c.obj_d), (30.0, 0.0));
+    assert_eq!((c.obj_h(), c.obj_d()), (30.0, 0.0));
     // Lowered by its whole height: its top on the baseline, the line deep enough for it.
     let (c, line, _) = line_of(-30.0);
-    assert_eq!((c.obj_h, c.obj_d), (0.0, 30.0));
+    assert_eq!((c.obj_h(), c.obj_d()), (0.0, 30.0));
     assert!(line.top + line.height - line.baseline >= 30.0 - 0.01, "{line:?}");
-    let r = display::inline_rect(Some(&picture(40.0, 30.0, Default::default())), 0.0, 100.0, c.adv, (c.obj_h, c.obj_d), c.adv, true);
+    let r = display::inline_rect(Some(&picture(40.0, 30.0, Default::default())), 0.0, 100.0, c.adv, (c.obj_h(), c.obj_d()), c.adv, true);
     assert_eq!((r.y, r.h), (100.0, 30.0));
     // Lowered further than that: the line reaches as far down, the picture's top staying on the
     // baseline (Word).
     let (c, line, _) = line_of(-500.0);
-    assert_eq!((c.obj_h, c.obj_d), (-470.0, 500.0));
+    assert_eq!((c.obj_h(), c.obj_d()), (-470.0, 500.0));
     assert!(line.top + line.height - line.baseline >= 500.0 - 0.01, "{line:?}");
-    let r = display::inline_rect(Some(&picture(40.0, 30.0, Default::default())), 0.0, 100.0, c.adv, (c.obj_h, c.obj_d), c.adv, true);
+    let r = display::inline_rect(Some(&picture(40.0, 30.0, Default::default())), 0.0, 100.0, c.adv, (c.obj_h(), c.obj_d()), c.adv, true);
     assert_eq!((r.y, r.h), (100.0, 30.0));
     // Raised: it stands clear of the baseline, as tall as before.
     let (c, _, _) = line_of(6.0);
-    assert_eq!((c.obj_h, c.obj_d), (36.0, -6.0));
-    let r = display::inline_rect(Some(&picture(40.0, 30.0, Default::default())), 0.0, 100.0, c.adv, (c.obj_h, c.obj_d), c.adv, true);
+    assert_eq!((c.obj_h(), c.obj_d()), (36.0, -6.0));
+    let r = display::inline_rect(Some(&picture(40.0, 30.0, Default::default())), 0.0, 100.0, c.adv, (c.obj_h(), c.obj_d()), c.adv, true);
     assert_eq!((r.y, r.h), (64.0, 30.0));
 }
 
@@ -11171,24 +11172,24 @@ fn bare_turned_inline_picture_keeps_its_frame() {
         }
         let l = lay(&d);
         let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-        let c = para.clusters.iter().find(|c| matches!(c.kind, para::ClKind::Object(_))).unwrap();
+        let c = para.clusters.iter().find(|c| matches!(c.kind(), para::ClKind::Object(_))).unwrap();
         // Drawn unscaled, centred in that room.
         let obj = picture(120.0, 60.0, wordcraft_doc::para::Float { rot, bare_turn, ..Default::default() });
-        let r = display::inline_rect(Some(&obj), 0.0, 200.0, c.adv, (c.obj_h, c.obj_d), c.adv, compat >= 15);
+        let r = display::inline_rect(Some(&obj), 0.0, 200.0, c.adv, (c.obj_h(), c.obj_d()), c.adv, compat >= 15);
         assert_eq!((r.w, r.h), (120.0, 60.0), "{rot}° bare {bare_turn} compat {compat}");
-        assert_eq!((r.x + r.w / 2.0, r.y + r.h / 2.0), (c.adv / 2.0, 200.0 - c.obj_h / 2.0));
+        assert_eq!((r.x + r.w / 2.0, r.y + r.h / 2.0), (c.adv / 2.0, 200.0 - c.obj_h() / 2.0));
         // Only a bare turn that overhangs its line is cut, at the line's top and bottom.
         let overhangs =
-            bare_turn && (c.obj_h as f64) < 120.0 * (rot as f64).to_radians().sin().abs() + 60.0 * (rot as f64).to_radians().cos().abs() - 0.1;
+            bare_turn && (c.obj_h() as f64) < 120.0 * (rot as f64).to_radians().sin().abs() + 60.0 * (rot as f64).to_radians().cos().abs() - 0.1;
         let clips: Vec<Rect> = display::page_display(&d, &l.pages[0], &Default::default())
             .iter()
             .filter_map(|i| if let display::Draw::Clip { rect, .. } = i { Some(*rect) } else { None })
             .collect();
         assert_eq!(clips.len(), usize::from(overhangs), "{rot}° bare {bare_turn} compat {compat}: {clips:?}");
         if let Some(band) = clips.first() {
-            assert!(band.h >= c.obj_h && band.w > 4000.0, "{band:?}");
+            assert!(band.h >= c.obj_h() && band.w > 4000.0, "{band:?}");
         }
-        (c.adv.round(), c.obj_h.round())
+        (c.adv.round(), c.obj_h().round())
     };
     assert_eq!(room(90.0, true, 12), (120.0, 60.0));
     assert_eq!(room(45.0, true, 12), (120.0, 60.0));
@@ -14943,7 +14944,7 @@ fn formats_past_65536_in_a_paragraph_keep_their_own_style() {
     assert!(para.styles.len() > n, "{} styles for {n} formats", para.styles.len());
     let mut last = 0;
     for c in &para.clusters {
-        let i = c.start / 3;
+        let i = c.start() / 3;
         let rc = &para.styles[c.style as usize].rc;
         let want = props(i);
         assert_eq!((&rc.link, rc.del, rc.size), (&want.link, want.del, want.size.unwrap()), "run {i}");
@@ -17610,9 +17611,9 @@ fn a_position_shift_moves_the_line_box_instead_of_growing_it() {
     d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().insert_object(0, field, &box_props).unwrap();
     let l = lay(&d);
     let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-    let c = para.clusters.iter().find(|c| matches!(c.kind, para::ClKind::Object(_))).unwrap();
+    let c = para.clusters.iter().find(|c| matches!(c.kind(), para::ClKind::Object(_))).unwrap();
     let line = &para.lines[0];
-    assert!(line.baseline - c.obj_h - line.top >= -0.01, "the box's top is inside its line: {line:?} {c:?}");
+    assert!(line.baseline - c.obj_h() - line.top >= -0.01, "the box's top is inside its line: {line:?} {c:?}");
     // Unshifted text beside raised text keeps its descent: each run's box counts on its own.
     let mut p = wordcraft_doc::Paragraph::new();
     p.props.line_spacing = Some(wordcraft_doc::props::LineSpacing::Multiple(1.0));
@@ -18368,7 +18369,7 @@ fn note_marks(l: &DocLayout) -> HashMap<u32, Vec<u32>> {
         if let Placed::Lines { story: StoryRef::Body, para, .. } = it {
             for (ci, id) in &para.notes {
                 let c = &para.clusters[*ci];
-                marks.insert(*id, para.glyphs[c.g0 as usize..c.g1 as usize].iter().map(|g| g.gid).collect::<Vec<_>>());
+                marks.insert(*id, para.glyphs.of(c).map(|g| g.gid).collect::<Vec<_>>());
             }
         }
     }
@@ -18452,7 +18453,7 @@ fn hyphenation_and_proofing_follow_each_runs_language() {
     let l = layout(&d, &mut c, &LayoutOptions { proofing: true, ..LayoutOptions::default() });
     let para = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { para, .. } = i { Some(para.clone()) } else { None }).expect("a paragraph");
     // Byte offsets after which a hyphen may go.
-    let ends: Vec<usize> = para.hyph_after.iter().filter_map(|&k| para.clusters.get(k as usize).map(|c| c.end)).collect();
+    let ends: Vec<usize> = para.hyph_after.iter().filter_map(|&k| para.clusters.get(k as usize).map(|c| c.end())).collect();
     for prefix in ["Kon", "Konsty", "Konstytu", "Konstytucyj", "Konstytucyjne"] {
         assert!(ends.contains(&prefix.len()), "Polish kon-sty-tu-cyj-ne-go: no break after {prefix:?} in {ends:?}");
     }
@@ -18690,7 +18691,7 @@ fn east_asian_text_takes_the_asian_font_and_latin_text_the_latin_font() {
         l.pages.iter().flat_map(|p| p.items.iter()).find_map(|it| if let Placed::Lines { para, .. } = it { Some(para) } else { None }).unwrap();
     let (latin_face, asian_face) = (resolve(latin).face.id(), resolve(&asian).face.id());
     for c in &para.clusters {
-        let Some(ch) = text.get(c.start..c.end).and_then(|s| s.chars().next()).filter(|ch| !ch.is_whitespace()) else { continue };
+        let Some(ch) = text.get(c.start()..c.end()).and_then(|s| s.chars().next()).filter(|ch| !ch.is_whitespace()) else { continue };
         let face = para.styles[c.style as usize].face.id();
         let want = if ch.is_ascii() { latin_face } else { asian_face };
         assert_eq!(face, want, "{ch:?} in {}", if ch.is_ascii() { latin } else { &asian });
@@ -18721,7 +18722,7 @@ fn typing_style_asks_for_the_runs_font_after_a_fallback_character() {
     let text = "A\u{4f60}";
     let l = lay(&Document::from_text(text));
     let para = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para) } else { None }).unwrap();
-    let face_at = |off: usize| para.clusters.iter().find(|c| c.start == off).map(|c| para.styles[c.style as usize].face.id());
+    let face_at = |off: usize| para.clusters.iter().find(|c| c.start() == off).map(|c| para.styles[c.style as usize].face.id());
     let (latin, han) = (face_at(0), face_at(1));
     if latin == han {
         eprintln!("skipped: the body font has the character, or no installed font does");
@@ -18765,7 +18766,7 @@ fn a_missing_east_asian_font_is_drawn_in_its_font_table_alternate() {
         let drawn = para
             .clusters
             .iter()
-            .filter(|c| text.get(c.start..c.end).and_then(|s| s.chars().next()).is_some_and(|ch| !ch.is_ascii()))
+            .filter(|c| text.get(c.start()..c.end()).and_then(|s| s.chars().next()).is_some_and(|ch| !ch.is_ascii()))
             .map(|c| para.styles[c.style as usize].face.id())
             .collect::<Vec<_>>();
         (drawn, l.substituted_fonts())
@@ -21391,11 +21392,11 @@ fn strasse_with(f: &dyn Fn(&mut wordcraft_doc::props::CharProps)) -> ParaLayout 
 fn text_clusters(pl: &ParaLayout) -> Vec<(usize, usize, Vec<u32>, f32, f32)> {
     let line = &pl.lines[0];
     (line.c0..line.c1)
-        .filter(|&k| pl.clusters[k].kind == para::ClKind::Text)
+        .filter(|&k| pl.clusters[k].kind() == para::ClKind::Text)
         .map(|k| {
             let c = &pl.clusters[k];
-            let gids = pl.glyphs[c.g0 as usize..c.g1 as usize].iter().map(|g| g.gid).collect();
-            (c.start, c.end, gids, line.cl_left(k).unwrap(), c.adv)
+            let gids = pl.glyphs.of(c).map(|g| g.gid).collect();
+            (c.start(), c.end(), gids, line.cl_left(k).unwrap(), c.adv)
         })
         .collect()
 }
@@ -21437,7 +21438,7 @@ fn caps_draw_sharp_s_as_two_capitals_in_one_cluster() {
         if name == "Small Caps" {
             // The ß is a lowercase letter: drawn at the small-caps size, like the "t", not
             // at the size of the capital S that starts the word.
-            let style = |off: usize| pl.clusters.iter().find(|c| c.start == off).map(|c| c.style);
+            let style = |off: usize| pl.clusters.iter().find(|c| c.start() == off).map(|c| c.style);
             assert_eq!(style(4), style(1), "Small Caps: ß is scaled like t");
             assert_ne!(style(4), style(0), "Small Caps: ß is not the size of the first S");
         }
@@ -21468,7 +21469,7 @@ fn a_space_in_small_caps_is_as_wide_as_at_the_small_caps_size() {
     let gap = |text: &str, f: &dyn Fn(&mut wordcraft_doc::props::CharProps)| {
         let pl = para_with(text, f);
         let line = &pl.lines[0];
-        let x = |start: usize| (line.c0..line.c1).find(|&k| pl.clusters[k].start == start).and_then(|k| line.cl_left(k)).unwrap();
+        let x = |start: usize| (line.c0..line.c1).find(|&k| pl.clusters[k].start() == start).and_then(|k| line.cl_left(k)).unwrap();
         x(text.len() - 1) - x(1)
     };
     // At 10 pt the small-caps size is exactly 8 pt (80%, no rounding to the half point).
@@ -22616,14 +22617,14 @@ fn cell_breaks_take_no_height() {
             })
             .unwrap();
         assert_eq!(para.lines.len(), 1);
-        assert!(!para.clusters.iter().any(|c| c.kind == para::ClKind::PageBreak));
+        assert!(!para.clusters.iter().any(|c| c.kind() == para::ClKind::PageBreak));
         for c in &para.clusters {
-            assert!(text.is_char_boundary(c.start) && text.is_char_boundary(c.end));
-            if text.get(c.start..c.end) == Some("\u{000c}") {
-                assert_eq!(c.kind, para::ClKind::Marker);
+            assert!(text.is_char_boundary(c.start()) && text.is_char_boundary(c.end()));
+            if text.get(c.start()..c.end()) == Some("\u{000c}") {
+                assert_eq!(c.kind(), para::ClKind::Marker);
             }
         }
-        let starts: Vec<_> = para.clusters.iter().filter(|c| c.kind == para::ClKind::Text).map(|c| c.start).collect();
+        let starts: Vec<_> = para.clusters.iter().filter(|c| c.kind() == para::ClKind::Text).map(|c| c.start()).collect();
         let expected: Vec<_> = text.char_indices().filter_map(|(i, c)| (c != '\u{000c}').then_some(i)).collect();
         assert_eq!(starts, expected, "visible clusters retain source offsets");
     }
@@ -22658,9 +22659,9 @@ fn cell_breaks_with_bookmarks() {
                 _ => None,
             })
             .unwrap();
-        assert!(!para.clusters.iter().any(|c| c.kind == para::ClKind::PageBreak));
+        assert!(!para.clusters.iter().any(|c| c.kind() == para::ClKind::PageBreak));
         assert_eq!(para.lines.len(), 1);
-        assert_eq!(para.clusters.iter().find(|c| c.kind == para::ClKind::Text).unwrap().start, 6);
+        assert_eq!(para.clusters.iter().find(|c| c.kind() == para::ClKind::Text).unwrap().start(), 6);
         let Block::Table(t) = &*d.body[0] else { panic!("table") };
         let Block::Para(p) = &*t.rows[0].cells[0].blocks[0] else { panic!("paragraph") };
         assert_eq!(p, &original, "layout preserves bookmark objects and source bytes");
@@ -22680,7 +22681,7 @@ fn cell_break_only_is_marker() {
             _ => None,
         })
         .unwrap();
-    assert!(para.clusters.iter().all(|c| c.kind == para::ClKind::Marker));
+    assert!(para.clusters.iter().all(|c| c.kind() == para::ClKind::Marker));
 }
 
 #[test]
@@ -24281,9 +24282,9 @@ fn lowered_pictures_and_check_boxes_take_words_line_heights() {
         p.insert_object(at, picture(40.0, h, Default::default()), &props).unwrap();
         let l = lay(&d);
         let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-        let c = para.clusters.iter().find(|c| matches!(c.kind, para::ClKind::Object(_))).unwrap();
+        let c = para.clusters.iter().find(|c| matches!(c.kind(), para::ClKind::Object(_))).unwrap();
         let (line, st) = (&para.lines[0], &para.styles[c.style as usize]);
-        (line.height, line.baseline - c.obj_h.max(0.0) - line.top, st.ascent + st.descent)
+        (line.height, line.baseline - c.obj_h().max(0.0) - line.top, st.ascent + st.descent)
     };
     for m in [1.0, 1.15, 1.5] {
         let share = |font: f32| (m - 1.0) * font;
@@ -24342,7 +24343,7 @@ fn lowered_pictures_and_check_boxes_take_words_line_heights() {
         p.insert_object(at, field, &props).unwrap();
         let l = lay(&d);
         let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-        let c = para.clusters.iter().find(|c| matches!(c.kind, para::ClKind::Object(_))).unwrap();
+        let c = para.clusters.iter().find(|c| matches!(c.kind(), para::ClKind::Object(_))).unwrap();
         let st = &para.styles[c.style as usize];
         (para.lines[0].height, st.ascent + st.descent)
     };
@@ -28310,7 +28311,7 @@ fn letters_take_their_width_in_the_missing_font() {
     let of = |t: &str| t.chars().map(|c| widths.advance(c).unwrap()).sum::<f32>() * 20.0;
     let laid = |t: &str| {
         let (a, b) = (text.find(t).unwrap(), text.find(t).unwrap() + t.len());
-        para.clusters.iter().filter(|c| c.start >= a && c.end <= b).map(|c| c.adv).sum::<f32>()
+        para.clusters.iter().filter(|c| c.start() >= a && c.end() <= b).map(|c| c.adv).sum::<f32>()
     };
     for t in ["m", "i", "l", "\u{a0}", "w", ".", "ffi", "office"] {
         assert!((laid(t) - of(t)).abs() < 0.01, "{t}: {} {}", laid(t), of(t));

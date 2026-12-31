@@ -3,11 +3,12 @@ use super::ctx::{Ctx, with_pin};
 use super::floats::{EarlyFloats, WrapArea};
 use super::notes::{NOTE_SEP, NOTE_SEP_W, NoteBox, NoteSeps, v_span};
 use super::placed::Placed;
+use super::reuse::{same_items, same_page};
 use super::{Block, Border, FloatAlign, Page, ParaLayout, Rect, SectionProps, StoryRef};
 
 /// Where the body paragraph being placed goes across when its text frame keeps it in the flow:
 /// its left edge on an odd and on an even page, and its width (`None`: the column's).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct FrameColumn {
     pub(crate) x: Option<[f32; 2]>,
     pub(crate) w: Option<f32>,
@@ -136,7 +137,7 @@ pub(crate) struct PageBuilder<'a> {
 /// Where the lines between a section's columns go on a page: the page, the top of the section's
 /// text there (the body's top, or below the text before a continuous section break), and each
 /// line's x.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ColumnLines {
     page: usize,
     top: f32,
@@ -156,6 +157,186 @@ pub(crate) fn page_border_rules(s: &SectionProps) -> Vec<Placed> {
         box_rules(&mut v, (x0, y0, x1, y1), [b.top, b.bottom, b.left, b.right], [false; 2]);
     }
     v
+}
+
+impl<'a> PageBuilder<'a> {
+    /// A copy that keeps the current page only and none of the document: `sect` and `early` take
+    /// the place of its section and floats. `None` before the first page.
+    pub(crate) fn detached<'b>(&self, sect: &'b SectionProps, early: &'b EarlyFloats) -> Option<PageBuilder<'b>> {
+        Some(PageBuilder {
+            pages: vec![self.pages.last()?.clone()],
+            behind: vec![self.behind.last().copied().unwrap_or(0)],
+            front: vec![self.front.last().cloned().unwrap_or_default()],
+            sect,
+            early,
+            page_format: self.page_format,
+            sect_idx: self.sect_idx,
+            col: self.col,
+            cols: self.cols.clone(),
+            y: self.y,
+            top: self.top,
+            page_top: self.page_top,
+            bottom: self.bottom,
+            number: self.number,
+            web: self.web,
+            notes: self.notes.clone(),
+            carry: self.carry.clone(),
+            mark_floor: self.mark_floor,
+            orig_bottom: self.orig_bottom,
+            prev: self.prev.clone(),
+            after_break_mark: self.after_break_mark,
+            split_break_mark: self.split_break_mark,
+            prev_at_top: self.prev_at_top,
+            joint: self.joint,
+            next_starts_page: self.next_starts_page,
+            restart_at: self.restart_at,
+            excl: self.excl.clone(),
+            float_tables: self.float_tables.clone(),
+            float_table_boxes: self.float_table_boxes.clone(),
+            line_no: self.line_no,
+            page_items_start: self.page_items_start,
+            block_marks: self.block_marks.clone(),
+            page_valign: self.page_valign,
+            seps: self.seps.clone(),
+            para_end: self.para_end,
+            max_y: self.max_y,
+            content_bottom: self.content_bottom,
+            balance: self.balance,
+            raised_over_text: self.raised_over_text,
+            relaxed: self.relaxed,
+            col_break_page: self.col_break_page,
+            sect_beneath: self.sect_beneath,
+            beneath: self.beneath,
+            foot_top: self.foot_top,
+            leading_floor: self.leading_floor,
+            seeded: self.seeded,
+            framed: self.framed.clone(),
+            in_frame: self.in_frame.clone(),
+            settle: self.settle,
+            column_lines: self.column_lines.clone(),
+            frame_column: self.frame_column,
+        })
+    }
+
+    /// Whether `now` is where this copy was taken: the same current page and state. Its section
+    /// and floats, which the copy left out, are for the caller to compare. Every field is listed,
+    /// so a new one does not build until someone decides whether it counts.
+    pub(crate) fn same_state(&self, now: &PageBuilder) -> bool {
+        let PageBuilder {
+            pages,
+            behind,
+            front,
+            sect: _,
+            early: _,
+            page_format,
+            sect_idx,
+            col,
+            cols,
+            y,
+            top,
+            page_top,
+            bottom,
+            number,
+            web,
+            notes,
+            carry,
+            mark_floor,
+            orig_bottom,
+            prev,
+            after_break_mark,
+            split_break_mark,
+            prev_at_top,
+            joint,
+            next_starts_page,
+            restart_at,
+            excl,
+            float_tables,
+            float_table_boxes,
+            line_no,
+            page_items_start,
+            block_marks,
+            page_valign,
+            seps,
+            para_end,
+            max_y,
+            content_bottom,
+            balance,
+            raised_over_text,
+            relaxed,
+            col_break_page,
+            sect_beneath,
+            beneath,
+            foot_top,
+            leading_floor,
+            seeded,
+            framed,
+            in_frame,
+            settle,
+            column_lines,
+            frame_column,
+        } = self;
+        let same_notes = |a: &[NoteBox], b: &[NoteBox]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a.id, a.h, a.cont) == (b.id, b.h, b.cont) && same_items(&a.items, &b.items))
+        };
+        let same_area = |a: &WrapArea, b: &WrapArea| {
+            (a.0, a.1, a.3, a.4) == (b.0, b.1, b.3, b.4)
+                && match (&a.2, &b.2) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    _ => false,
+                }
+        };
+        behind.last() == now.behind.last()
+            && front.last() == now.front.last()
+            && *page_format == now.page_format
+            && *sect_idx == now.sect_idx
+            && *col == now.col
+            && *cols == now.cols
+            && *y == now.y
+            && *top == now.top
+            && *page_top == now.page_top
+            && *bottom == now.bottom
+            && *number == now.number
+            && *web == now.web
+            && *mark_floor == now.mark_floor
+            && *orig_bottom == now.orig_bottom
+            && *prev == now.prev
+            && *after_break_mark == now.after_break_mark
+            && *split_break_mark == now.split_break_mark
+            && *prev_at_top == now.prev_at_top
+            && *joint == now.joint
+            && *next_starts_page == now.next_starts_page
+            && *restart_at == now.restart_at
+            && *float_tables == now.float_tables
+            && *float_table_boxes == now.float_table_boxes
+            && *line_no == now.line_no
+            && *page_items_start == now.page_items_start
+            && *block_marks == now.block_marks
+            && *page_valign == now.page_valign
+            && *para_end == now.para_end
+            && *max_y == now.max_y
+            && *content_bottom == now.content_bottom
+            && *balance == now.balance
+            && *raised_over_text == now.raised_over_text
+            && *relaxed == now.relaxed
+            && *col_break_page == now.col_break_page
+            && *sect_beneath == now.sect_beneath
+            && *beneath == now.beneath
+            && *foot_top == now.foot_top
+            && *leading_floor == now.leading_floor
+            && *seeded == now.seeded
+            && *framed == now.framed
+            && *in_frame == now.in_frame
+            && *settle == now.settle
+            && *column_lines == now.column_lines
+            && *frame_column == now.frame_column
+            && same_notes(notes, &now.notes)
+            && same_notes(carry, &now.carry)
+            && seps.same(&now.seps)
+            && excl.len() == now.excl.len()
+            && excl.iter().zip(&now.excl).all(|(a, b)| same_area(a, b))
+            && pages.last().zip(now.pages.last()).is_some_and(|(a, b)| same_page(a, b))
+    }
 }
 
 impl PageBuilder<'_> {

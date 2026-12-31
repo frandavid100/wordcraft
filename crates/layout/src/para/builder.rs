@@ -3,8 +3,9 @@ use super::chars::{
     SegKey, caps_expands, context_digit_dirs, draws_something, is_khmer, is_mark, is_numeral_digit, ligature_features, lookup_family_in,
     lookup_script_family_in, remap_range, reported_font_name, thai_run_face_in, upper_char,
 };
+use super::cluster::{Cluster, ClusterParts};
 use super::grid::east_asian;
-use super::model::{ClKind, Cluster, Enclosed, Glyph, ParaEnv, RubyLayout, StyleRun, SymbolRun};
+use super::model::{ClKind, Enclosed, Glyph, ParaEnv, RubyLayout, StyleRun, SymbolRun};
 use super::{Arc, Document, FaceRef, NumeralMode, OBJ, ResolvedChar, RubyAlign, SOFT_HYPHEN};
 use crate::substituted::{FontNoticeIndex, FontNotices, MetricNotices, font_notices_at};
 use wordcraft_fonts::{ShapeContext, word};
@@ -715,7 +716,7 @@ impl<'a> Builder<'a> {
                 let source = sub.get(cs..ce).unwrap_or("");
                 let substituted_mask = self.note_missing_fonts(source, key, (primary, primary_cs, primary_ea), &missing);
                 let font_notice = self.insert_cluster_font_notice(substituted_mask, metric.as_ref(), source, key.complex, in_ea_font);
-                self.clusters.push(Cluster {
+                self.clusters.push(Cluster::from(ClusterParts {
                     font_notice,
                     start: base + a + cs,
                     end: base + a + ce,
@@ -730,7 +731,7 @@ impl<'a> Builder<'a> {
                     run_h: 0.0,
                     dot: s == "." || s == ",",
                     kern,
-                });
+                }));
             }
             if matches!(dir, Dir::Para) {
                 self.split_ligature_advances(seg_c0, rc.spacing, key.rtl);
@@ -748,12 +749,17 @@ impl<'a> Builder<'a> {
     fn split_ligature_advances(&mut self, from: usize, spacing: f32, rtl: bool) {
         let mut i = from;
         while let Some(head) = self.clusters.get(i) {
-            if head.kind != ClKind::Text || head.g1 <= head.g0 {
+            if head.kind() != ClKind::Text || head.g1() <= head.g0 {
                 i += 1;
                 continue;
             }
-            let n =
-                self.clusters.get(i + 1..).unwrap_or(&[]).iter().take_while(|c| c.kind == ClKind::Text && c.g1 <= c.g0 && c.adv == spacing).count();
+            let n = self
+                .clusters
+                .get(i + 1..)
+                .unwrap_or(&[])
+                .iter()
+                .take_while(|c| c.kind() == ClKind::Text && c.g1() <= c.g0 && c.adv == spacing)
+                .count();
             if n == 0 {
                 i += 1;
                 continue;
@@ -761,7 +767,7 @@ impl<'a> Builder<'a> {
             // The letters after the head are glyphless and carry only their character spacing, so
             // the ligature's width is the glyph's advance (spacing included) plus those spacings.
             let unit = (head.adv + spacing * n as f32) / (n + 1) as f32;
-            let (g0, g1) = (head.g0 as usize, head.g1 as usize);
+            let (g0, g1) = (head.g0 as usize, head.g1() as usize);
             if unit.is_finite() {
                 for c in self.clusters.get_mut(i..=i + n).unwrap_or(&mut []) {
                     c.adv = unit;
@@ -812,7 +818,7 @@ impl<'a> Builder<'a> {
             if let Some(c) = self.clusters.last_mut() {
                 c.break_after = breaks.contains(&to);
                 if piece == " " {
-                    c.kind = ClKind::Space;
+                    c.make_space();
                 }
             }
             from = to;
@@ -833,7 +839,7 @@ impl<'a> Builder<'a> {
         let Some(first) = added.first() else {
             let si = self.style(rc, None, false, false);
             let g = self.glyphs.len() as u32;
-            self.clusters.push(Cluster {
+            self.clusters.push(Cluster::from(ClusterParts {
                 start,
                 end,
                 adv: 0.0,
@@ -848,44 +854,44 @@ impl<'a> Builder<'a> {
                 dot: false,
                 kern: 0.0,
                 font_notice: 0,
-            });
+            }));
             return;
         };
         let order = if lv.is_empty() {
             (0..added.len()).collect()
         } else {
-            let cl_lv: Vec<u8> = added.iter().map(|c| lv.get(c.start.saturating_sub(start)).copied().unwrap_or(u8::from(rtl_base))).collect();
+            let cl_lv: Vec<u8> = added.iter().map(|c| lv.get(c.start().saturating_sub(start)).copied().unwrap_or(u8::from(rtl_base))).collect();
             visual_order(&cl_lv)
         };
         // Merge into one cluster: rebase glyph dx onto the first cluster drawn, and keep each
         // glyph's text (a ligature's glyph takes the letters of the clusters after it that have none).
         let mut x = 0.0;
         for c in order.iter().filter_map(|&i| added.get(i)) {
-            for g in self.glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+            for g in self.glyphs.get_mut(c.g0 as usize..c.g1() as usize).into_iter().flatten() {
                 g.dx += x;
             }
             x += c.adv;
         }
         let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
         for c in &added {
-            let (a, b) = (c.start.saturating_sub(start), c.end.saturating_sub(start));
-            if c.g1 <= c.g0 {
+            let (a, b) = (c.start().saturating_sub(start), c.end().saturating_sub(start));
+            if c.g1() <= c.g0 {
                 let from = ranges.last().map(|r| r.start);
                 for r in ranges.iter_mut().rev().take_while(|r| Some(r.start) == from) {
                     r.end = b;
                 }
             }
-            ranges.extend((c.g0..c.g1).map(|_| a..b));
+            ranges.extend((c.g0..c.g1()).map(|_| a..b));
         }
         let g0 = first.g0;
-        let g1 = added.last().map(|c| c.g1).unwrap_or(g0);
+        let g1 = added.last().map(|c| c.g1()).unwrap_or(g0);
         // Spaces, tabs and markers never make a line taller (see `Breaker::extents`), so the
         // merged cluster's line metrics come from the components that do: a leading or trailing
         // space in a larger Latin size does not raise a field of small complex-script text above
         // the same text outside a field. Its style is the first height-bearing component's, which
         // `Breaker::extents` sizes the line by; a field of only whitespace keeps its first
         // component's. Glyph order and ranges stay as shaped.
-        let bears_height = |c: &&Cluster| !matches!(c.kind, ClKind::Marker | ClKind::Space | ClKind::Tab);
+        let bears_height = |c: &&Cluster| !matches!(c.kind(), ClKind::Marker | ClKind::Space | ClKind::Tab);
         let style = added.iter().find(bears_height).unwrap_or(first).style;
         let (first_a, first_d, shift) = self.styles.get(style as usize).map_or((0.0, 0.0, 0.0), |s| {
             let (a, d) = s.line_extent();
@@ -896,9 +902,9 @@ impl<'a> Builder<'a> {
             .filter(bears_height)
             .map(|c| {
                 let (a, d) = self.styles.get(c.style as usize).map_or((0.0, 0.0), StyleRun::line_extent);
-                let ca = a.max(c.obj_h + shift);
-                let cd = d.max(c.obj_d);
-                let ch = if c.run_h > 0.0 { c.run_h } else { ca + cd };
+                let ca = a.max(c.obj_h() + shift);
+                let cd = d.max(c.obj_d());
+                let ch = if c.run_h() > 0.0 { c.run_h() } else { ca + cd };
                 (ca, cd, ch)
             })
             .reduce(|(a0, d0, h0), (a1, d1, h1)| (a0.max(a1), d0.max(d1), h0.max(h1)))
@@ -907,8 +913,8 @@ impl<'a> Builder<'a> {
         let obj_d = if max_d > first_d { max_d } else { 0.0 };
         let run_h = if obj_h > 0.0 || obj_d > 0.0 { max_h } else { 0.0 };
         self.shown.push((self.clusters.len(), text.to_string(), ranges));
-        let font_notice = self.merge_font_notices(added.iter().map(|cluster| cluster.font_notice));
-        self.clusters.push(Cluster {
+        let font_notice = self.merge_font_notices(added.iter().map(|cluster| cluster.font_notice()));
+        self.clusters.push(Cluster::from(ClusterParts {
             font_notice,
             start,
             end,
@@ -923,7 +929,7 @@ impl<'a> Builder<'a> {
             run_h,
             dot: false,
             kern: 0.0,
-        });
+        }));
     }
 
     /// Shape `texts` on top of one another as one cluster for `start..end`: each aligned within
@@ -943,7 +949,7 @@ impl<'a> Builder<'a> {
         }
         let added: Vec<Cluster> = self.clusters.drain(c0..).collect();
         let shown: Vec<(usize, String, Vec<std::ops::Range<usize>>)> = self.shown.drain(s0..).collect();
-        let adv = added.iter().filter(|c| c.kind == ClKind::Text).map(|c| c.adv).fold(width.max(0.0), f32::max);
+        let adv = added.iter().filter(|c| c.kind() == ClKind::Text).map(|c| c.adv).fold(width.max(0.0), f32::max);
         let (mut text, mut ranges) = (String::new(), Vec::new());
         let (mut g0, mut g1) = (u32::MAX, 0u32);
         for (ci, t, r) in &shown {
@@ -953,7 +959,7 @@ impl<'a> Builder<'a> {
                 OAlign::Center => (adv - c.adv) / 2.0,
                 OAlign::Right => adv - c.adv,
             };
-            for g in self.glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+            for g in self.glyphs.get_mut(c.g0 as usize..c.g1() as usize).into_iter().flatten() {
                 g.dx += dx;
                 g.dy += dy;
             }
@@ -961,20 +967,20 @@ impl<'a> Builder<'a> {
             ranges.extend(r.iter().map(|x| x.start + off..x.end + off));
             text.push_str(t);
             g0 = g0.min(c.g0);
-            g1 = g1.max(c.g1);
+            g1 = g1.max(c.g1());
         }
         let g = self.glyphs.len() as u32;
         let (g0, g1) = if g0 <= g1 { (g0, g1) } else { (g, g) };
-        let style = match added.iter().find(|c| c.kind == ClKind::Text) {
+        let style = match added.iter().find(|c| c.kind() == ClKind::Text) {
             Some(c) => c.style,
             None => self.style(rc, None, false, false),
         };
-        let font_notice = self.merge_font_notices(added.iter().map(|cluster| cluster.font_notice));
+        let font_notice = self.merge_font_notices(added.iter().map(|cluster| cluster.font_notice()));
         let k = self.clusters.len();
         if !text.is_empty() {
             self.shown.push((k, text, ranges));
         }
-        self.clusters.push(Cluster {
+        self.clusters.push(Cluster::from(ClusterParts {
             font_notice,
             start,
             end,
@@ -989,7 +995,7 @@ impl<'a> Builder<'a> {
             run_h: 0.0,
             dot: false,
             kern: 0.0,
-        });
+        }));
         Some(k)
     }
 }
@@ -1243,9 +1249,9 @@ impl Builder<'_> {
         let mut ranges = Vec::new();
         let mut x = x0;
         for c in &cl {
-            for g in self.glyphs.get(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+            for g in self.glyphs.get(c.g0 as usize..c.g1() as usize).into_iter().flatten() {
                 glyphs.push((c.style, Glyph { dx: g.dx + x, ..*g }));
-                ranges.push(c.start..c.end);
+                ranges.push(c.start()..c.end());
             }
             x += c.adv + gap;
         }
@@ -1253,16 +1259,14 @@ impl Builder<'_> {
         // The base text centres (or aligns) under a wider ruby.
         let shift = lead(w - base_w);
         let ascent = cl.iter().filter_map(|c| self.styles.get(c.style as usize)).map(|s| s.ascent).fold(0.0f32, f32::max);
-        let base_notice = self.clusters.get(ci)?.font_notice;
-        let notice = self.merge_font_notices(std::iter::once(base_notice).chain(cl.iter().map(|cluster| cluster.font_notice)));
+        let base_notice = self.clusters.get(ci)?.font_notice();
+        let notice = self.merge_font_notices(std::iter::once(base_notice).chain(cl.iter().map(|cluster| cluster.font_notice())));
         let c = self.clusters.get_mut(ci)?;
-        c.font_notice = notice;
-        for g in self.glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+        for g in self.glyphs.get_mut(c.g0 as usize..c.g1() as usize).into_iter().flatten() {
             g.dx += shift;
         }
         c.adv = w;
-        c.obj_h = raise + ascent;
-        c.run_h = 0.0;
+        c.set_above(raise + ascent, notice);
         Some(RubyLayout { cluster: ci, glyphs, text: ruby.to_string(), ranges, raise })
     }
 }

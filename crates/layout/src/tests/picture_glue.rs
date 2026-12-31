@@ -21,7 +21,7 @@ fn lines_of(text: &str, objects: &[(usize, InlineObject)], column: Option<f32>) 
             };
             clusters
                 .iter()
-                .filter_map(|c| match c.kind {
+                .filter_map(|c| match c.kind() {
                     para::ClKind::Object(_) => Some('O'),
                     para::ClKind::Text => Some('T'),
                     para::ClKind::Space => Some('_'),
@@ -91,7 +91,7 @@ fn a_bookmark_between_a_picture_and_its_word_stays_with_them() {
 fn no_break_after_a_picture_or_a_marker_before_its_word() {
     let mark = InlineObject::BookmarkStart { name: "glued".into() };
     let para = laid_out("Glued", &[(0, picture(40.0, 20.0, Default::default())), (0, mark)], None);
-    let got: Vec<_> = para.clusters.iter().map(|c| (c.kind, c.break_after)).collect();
+    let got: Vec<_> = para.clusters.iter().map(|c| (c.kind(), c.break_after)).collect();
     assert!(matches!(got.first(), Some((para::ClKind::Object(_), false))), "{got:?}");
     assert!(matches!(got.get(1), Some((para::ClKind::Marker, false))), "{got:?}");
     assert!(matches!(got.get(2), Some((para::ClKind::Text, false))), "{got:?}");
@@ -140,7 +140,7 @@ fn clusters(pattern: &str) -> Vec<para::Cluster> {
                 '_' => (para::ClKind::Space, 3.0, 0.0),
                 _ => (para::ClKind::Text, 6.0, 0.0),
             };
-            para::Cluster {
+            para::Cluster::from(para::ClusterParts {
                 start: i,
                 end: i + 1,
                 adv,
@@ -155,7 +155,7 @@ fn clusters(pattern: &str) -> Vec<para::Cluster> {
                 dot: false,
                 kern: 0.0,
                 font_notice: 0,
-            }
+            })
         })
         .collect()
 }

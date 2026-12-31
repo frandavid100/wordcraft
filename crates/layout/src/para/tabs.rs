@@ -1,4 +1,4 @@
-use super::model::Cluster;
+use super::cluster::Cluster;
 use super::{PTabAlign, PTabBase, ParaLayout, TabAlign, TabLeader, TabStop};
 
 /// Next tab stop after `x` (column coordinates): explicit stops, the hanging-indent implicit stop,
@@ -42,7 +42,7 @@ pub(super) fn ptab_stop(align: PTabAlign, base: PTabBase, leader: TabLeader, wid
 }
 
 pub(super) fn pl_text_at(c: &Cluster) -> bool {
-    c.dot
+    c.dot()
 }
 
 pub(super) fn resolve_tab(pl: &mut ParaLayout, pending: &mut Option<(usize, TabStop, f32)>, xs: &mut [f32], c0: usize, x: f32, xo: &mut f32) {

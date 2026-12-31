@@ -796,7 +796,7 @@ impl DocLayout {
             }
             let first = para.lines.get(*l0)?;
             let line = para.lines.get(li)?;
-            let at = |off: usize| para.clusters.iter().find(|c| c.start <= off && off < c.end).and_then(|c| para.styles.get(c.style as usize));
+            let at = |off: usize| para.clusters.iter().find(|c| c.start() <= off && off < c.end()).and_then(|c| para.styles.get(c.style as usize));
             let run = pos.off.checked_sub(1).and_then(at).or_else(|| at(pos.off)).or_else(|| para.styles.first())?;
             return Some((run.clone(), y + line.baseline - first.top - run.shift));
         }
@@ -927,7 +927,7 @@ impl DocLayout {
             let mut end = l.stop;
             // Don't put the caret after a trailing break on that line, nor past wrap spaces.
             if matches!(l.end, crate::LineEnd::LineBreak | crate::LineEnd::PageBreak | crate::LineEnd::ColumnBreak) && end > l.start {
-                end = para.clusters.get(l.c1.saturating_sub(1)).map(|c| c.start).unwrap_or(end);
+                end = para.clusters.get(l.c1.saturating_sub(1)).map(|c| c.start()).unwrap_or(end);
             } else if l.end == crate::LineEnd::Wrap {
                 // Before the wrapped line's trailing space: its last reachable offset, in logical
                 // order (the far edge is the left one in right-to-left text).
@@ -1144,8 +1144,8 @@ impl DocLayout {
             let l = para.lines.get(li)?;
             for k in l.c0..l.c1 {
                 let Some(c) = para.clusters.get(k) else { continue };
-                let crate::para::ClKind::Object(oi) = c.kind else { continue };
-                if c.start != pos.off {
+                let crate::para::ClKind::Object(oi) = c.kind() else { continue };
+                if c.start() != pos.off {
                     continue;
                 }
                 let math = para.maths.iter().find(|(o, _)| *o == oi)?.1.clone();
@@ -1169,7 +1169,7 @@ impl DocLayout {
             let base = l.top + (line.baseline - line.top);
             for k in line.c0..line.c1 {
                 let Some(c) = l.para.clusters.get(k) else { continue };
-                let crate::para::ClKind::Object(oi) = c.kind else { continue };
+                let crate::para::ClKind::Object(oi) = c.kind() else { continue };
                 let Some((_, ml)) = l.para.maths.iter().find(|(o, _)| *o == oi) else { continue };
                 let x0 = l.x + line.cl_left(k).unwrap_or(0.0);
                 let pad = 2.0;
@@ -1177,7 +1177,7 @@ impl DocLayout {
                     continue;
                 }
                 let slot = ml.hit(x - x0, base - y)?;
-                let pos = Pos { story: l.story, path: l.path.clone(), off: c.start };
+                let pos = Pos { story: l.story, path: l.path.clone(), off: c.start() };
                 return Some((pos, wordcraft_doc::math_edit::MathPos { path: slot.path.clone(), off: slot.off }));
             }
         }
@@ -1242,10 +1242,12 @@ mod object_index_tests {
         let pos = Pos::body(0, 3);
         let non_object = || Placed::Fill { rect: Rect::new(0.0, 0.0, 1.0, 1.0), color: wordcraft_doc::props::Rgb(0, 0, 0), story: StoryRef::Body };
         let layout = DocLayout {
-            pages: vec![
+            pages: [
                 Page { items: vec![object(&pos, 10.0), non_object()], ..Default::default() },
                 Page { items: vec![non_object()], ..Default::default() },
-            ],
+            ]
+            .map(crate::Arc::new)
+            .to_vec(),
             ..Default::default()
         };
         for (target, expected_page, expected_steps) in [(pos, Some(0), 2), (Pos::body(99, 3), None, 3)] {
@@ -1268,7 +1270,7 @@ mod object_index_tests {
         let footer = Pos::new(StoryRef::Part(8), Path(vec![0]), 0);
 
         let layout = DocLayout {
-            pages: vec![
+            pages: [
                 Page { items: vec![object(&body, 10.0), object(&body, 11.0)], header: vec![object(&header, 12.0)], ..Default::default() },
                 Page::default(),
                 Page {
@@ -1277,7 +1279,9 @@ mod object_index_tests {
                     footer: vec![object(&footer, 33.0)],
                     ..Default::default()
                 },
-            ],
+            ]
+            .map(crate::Arc::new)
+            .to_vec(),
             ..Default::default()
         };
         let index = layout.object_index();

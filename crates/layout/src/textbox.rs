@@ -347,7 +347,7 @@ mod first_page_tests {
 
 /// Find the even-page body boxes and first-page parts that need their drawn section's size.
 /// The next pass splits their chains at the sizes found here ([`chain_sizes`]).
-pub(crate) fn chain_pages(doc: &wordcraft_doc::Document, pages: &[crate::Page]) -> ChainPages {
+pub(crate) fn chain_pages(doc: &wordcraft_doc::Document, pages: &[std::sync::Arc<crate::Page>]) -> ChainPages {
     let linked: BTreeSet<u32> = doc.text_box_chains().into_iter().flatten().collect();
     if linked.is_empty() {
         return ChainPages::default();

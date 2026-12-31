@@ -3,6 +3,7 @@ use super::ctx::Ctx;
 use super::floats::left_out_objects;
 use super::page::PageBuilder;
 use super::placed::Placed;
+use super::reuse::same_items;
 use super::{
     Block, Blocks, Border, Document, HashMap, HideDeleted, InlineObject, Page, ParaLayout, Paragraph, Rect, StoryRef, TextDirection, fields, para,
 };
@@ -73,9 +74,9 @@ pub(crate) fn note_numbers(doc: &Document, hide_deleted: HideDeleted) -> HashMap
 }
 
 /// The page each footnote's text starts on.
-pub(crate) fn footnote_pages(doc: &Document, pages: &[Page]) -> HashMap<u32, usize> {
+pub(crate) fn footnote_pages<P: std::borrow::Borrow<Page>>(doc: &Document, pages: &[P]) -> HashMap<u32, usize> {
     let mut m = HashMap::new();
-    for (pi, p) in pages.iter().enumerate() {
+    for (pi, p) in pages.iter().map(std::borrow::Borrow::borrow).enumerate() {
         for it in &p.items {
             if let Placed::Lines { story: StoryRef::Part(id), .. } | Placed::Cell { story: StoryRef::Part(id), .. } = it
                 && doc.parts.get(id).is_some_and(|part| part.kind == wordcraft_doc::PartKind::Footnote)
@@ -115,6 +116,15 @@ impl NoteSeps {
         let mut lay = |blocks: &Option<Blocks>| blocks.as_ref().map(|b| sep_box(ctx, b, width));
         NoteSeps { sep: lay(&seps.separator), cont: lay(&seps.continuation_separator), notice: lay(&seps.continuation_notice) }
     }
+    /// Whether the separators are laid out the same.
+    pub(crate) fn same(&self, other: &NoteSeps) -> bool {
+        let same = |a: &Option<SepBox>, b: &Option<SepBox>| match (a, b) {
+            (None, None) => true,
+            (Some((a, ah)), Some((b, bh))) => ah == bh && same_items(a, b),
+            _ => false,
+        };
+        same(&self.sep, &other.sep) && same(&self.cont, &other.cont) && same(&self.notice, &other.notice)
+    }
     /// Height of the separator above a page's notes (`cont`: the continuation separator, when the
     /// first is continued from the page before).
     pub(crate) fn sep_h(&self, cont: bool) -> f32 {
@@ -147,7 +157,7 @@ fn separator_rules(blocks: &Blocks, items: &[Placed]) -> Vec<Placed> {
         let Some(first) = para.lines.get(*l0) else { continue };
         for line in para.lines.get(*l0..*l1).unwrap_or(&[]) {
             for k in line.c0..line.c1 {
-                let Some(para::ClKind::Object(oi)) = para.clusters.get(k).map(|c| c.kind) else { continue };
+                let Some(para::ClKind::Object(oi)) = para.clusters.get(k).map(|c| c.kind()) else { continue };
                 if p.objects.get(oi).and_then(InlineObject::as_note_separator).is_none() {
                     continue;
                 }
@@ -404,7 +414,7 @@ pub(crate) fn para_notes(doc: &Document, p: &Paragraph, pl: &ParaLayout) -> Vec<
     let mut notes = pl.notes.clone();
     if p.objects.iter().any(|o| !o.text_boxes().is_empty()) {
         for (ci, c) in pl.clusters.iter().enumerate() {
-            if let para::ClKind::Object(oi) = c.kind
+            if let para::ClKind::Object(oi) = c.kind()
                 && let Some(o) = p.objects.get(oi).filter(|o| !o.frame().is_some_and(|(_, _, f)| f.hidden))
             {
                 for id in o.text_boxes() {

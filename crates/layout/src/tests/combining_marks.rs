@@ -58,7 +58,7 @@ fn laid_doc(d: &Document) -> (Arc<ParaLayout>, Vec<char>) {
 
 /// The face that draws the character at byte `at` of the paragraph.
 fn face_at(para: &ParaLayout, at: usize) -> FaceRef {
-    let c = para.clusters.iter().find(|c| c.start <= at && at < c.end).expect("a cluster holds the character");
+    let c = para.clusters.iter().find(|c| c.start() <= at && at < c.end()).expect("a cluster holds the character");
     para.styles[c.style as usize].face
 }
 
@@ -92,7 +92,7 @@ fn in_small_capitals_a_letter_and_its_marks_go_together_to_a_face_that_has_them_
     d.body = vec![para_block(Paragraph::with_text(&text, chr))];
     let (para, missing) = laid_doc(&d);
     assert!(missing.is_empty(), "nothing is drawn as a missing glyph, but {missing:?} were");
-    let style_at = |at: usize| para.clusters.iter().find(|c| c.start <= at && at < c.end).expect("a cluster holds the character").style;
+    let style_at = |at: usize| para.clusters.iter().find(|c| c.start() <= at && at < c.end()).expect("a cluster holds the character").style;
     let face = face_at(&para, 0);
     assert!(face.covers(lacks), "the letter is drawn in a face that has U+0336");
     for (at, c) in text.char_indices().skip(1) {
@@ -115,7 +115,7 @@ fn in_small_capitals_a_mark_the_run_font_draws_shares_its_letters_size_and_run()
     d.body = vec![para_block(Paragraph::with_text(&text, chr))];
     let (para, missing) = laid_doc(&d);
     assert!(missing.is_empty(), "nothing is drawn as a missing glyph, but {missing:?} were");
-    let style_at = |at: usize| para.clusters.iter().find(|c| c.start <= at && at < c.end).expect("a cluster holds the character").style;
+    let style_at = |at: usize| para.clusters.iter().find(|c| c.start() <= at && at < c.end()).expect("a cluster holds the character").style;
     let lower_mark = lower.len_utf8();
     let upper_at = text.find(upper).expect("upper-case letter is in the text");
     let upper_mark = upper_at + upper.len_utf8();

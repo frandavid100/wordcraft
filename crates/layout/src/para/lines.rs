@@ -1,7 +1,8 @@
 use super::bidi::{even_row, reorder_line};
+use super::cluster::Cluster;
 use super::grid::{Exclusion, Grid};
 use super::justify::{HYPHENATION_ZONE, hyphen_glyph, shrink_line_spaces, space_room};
-use super::model::{ClKind, Cluster, Line, LineEnd, ParaEnv};
+use super::model::{ClKind, Line, LineEnd, ParaEnv};
 use super::paragraph::word_widths;
 use super::tabs::{next_tab, pl_text_at, ptab_stop, resolve_tab};
 use super::{Align, Arc, Level, LevelSuffix, LineSpacing, MathJc, NumFormat, ParaLayout, TabAlign, TabLeader, TabStop, VecDeque, WrapText};
@@ -160,7 +161,7 @@ fn ptab_at(bk: &Breaker, pl: &ParaLayout, j: usize) -> Option<TabStop> {
 /// Whether anything but markers (a bookmark, say) is among the clusters `c0..j`: an empty line
 /// has no room to wrap from.
 fn has_content(pl: &ParaLayout, c0: usize, j: usize) -> bool {
-    (c0..j).any(|k| pl.clusters.get(k).is_some_and(|c| c.kind != ClKind::Marker))
+    (c0..j).any(|k| pl.clusters.get(k).is_some_and(|c| c.kind() != ClKind::Marker))
 }
 
 /// A line's first item stays on it even when it doesn't fit; markers before it (a content
@@ -168,7 +169,7 @@ fn has_content(pl: &ParaLayout, c0: usize, j: usize) -> bool {
 /// a picture a little wider than the line, after an anchor, stays on the first line rather than
 /// leaving the anchor a line of its own).
 pub(crate) fn takes_room(c: &Cluster) -> bool {
-    c.kind != ClKind::Marker && !(matches!(c.kind, ClKind::Object(_)) && c.adv == 0.0 && c.obj_h == 0.0)
+    c.kind() != ClKind::Marker && !(matches!(c.kind(), ClKind::Object(_)) && c.adv == 0.0 && c.obj_h() == 0.0)
 }
 
 /// How far the text after a decimal tab has been looked at for its first '.' (see
@@ -222,7 +223,7 @@ pub(super) fn break_lines_from(pl: &mut ParaLayout, env: &ParaEnv, mark_style: u
     let exclusions = mirrored.as_deref().unwrap_or(env.exclusions);
     let mut prefix = Breaker::new(pl, (env, exclusions), mark_style, level, text);
     prefix.run(pl);
-    let cluster = pl.clusters.iter().position(|c| c.start == resume).map(|c| c + from.inner);
+    let cluster = pl.clusters.iter().position(|c| c.start() == resume).map(|c| c + from.inner);
     let line = prefix
         .lines
         .iter()
@@ -248,8 +249,8 @@ pub(super) fn break_lines_from(pl: &mut ParaLayout, env: &ParaEnv, mark_style: u
         bk.first = false;
         bk.row_first = lines.len();
         // A tab the last line had no room for goes on as one that wrapped, unless a break ended it.
-        let before = jc.checked_sub(1).and_then(|k| pl.clusters.get(k)).map(|c| c.kind);
-        bk.wrapped_tab = (pl.clusters.get(jc).is_some_and(|c| c.kind == ClKind::Tab)
+        let before = jc.checked_sub(1).and_then(|k| pl.clusters.get(k)).map(|c| c.kind());
+        bk.wrapped_tab = (pl.clusters.get(jc).is_some_and(|c| c.kind() == ClKind::Tab)
             && !matches!(before, None | Some(ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak)))
         .then_some(jc);
         bk.lines = lines;
@@ -393,11 +394,11 @@ impl<'e> Breaker<'e> {
     /// The height to keep clear of floating objects for the next row: that of the picture it
     /// starts with, which an object further down than a line of text also stands beside.
     fn row_height(&self, pl: &ParaLayout) -> f32 {
-        let anchor = |c: &&Cluster| matches!(c.kind, ClKind::Marker) || (matches!(c.kind, ClKind::Object(_)) && c.adv == 0.0 && c.obj_h == 0.0);
+        let anchor = |c: &&Cluster| matches!(c.kind(), ClKind::Marker) || (matches!(c.kind(), ClKind::Object(_)) && c.adv == 0.0 && c.obj_h() == 0.0);
         let first = pl.clusters.get(self.i..).into_iter().flatten().find(|c| !anchor(c));
         match first {
-            Some(c) if matches!(c.kind, ClKind::Object(_)) && !matches!(self.rp.line_spacing, LineSpacing::Exactly(_)) => {
-                self.text_h.max(c.obj_h + c.obj_d.max(0.0))
+            Some(c) if matches!(c.kind(), ClKind::Object(_)) && !matches!(self.rp.line_spacing, LineSpacing::Exactly(_)) => {
+                self.text_h.max(c.obj_h() + c.obj_d().max(0.0))
             }
             _ => self.text_h,
         }
@@ -649,8 +650,8 @@ impl<'e> Breaker<'e> {
         let (c1, j, hyphen) = self.settle_clusters(pl, &mut sc);
         let v = self.measure(pl, (sc.c0, c1));
         self.align(pl, &mut sc, c1);
-        let start = pl.clusters.get(sc.c0).map(|c| c.start).unwrap_or(pl.text_len);
-        let stop = if c1 > sc.c0 { pl.clusters.get(c1 - 1).map(|c| c.end).unwrap_or(pl.text_len) } else { start };
+        let start = pl.clusters.get(sc.c0).map(|c| c.start()).unwrap_or(pl.text_len);
+        let stop = if c1 > sc.c0 { pl.clusters.get(c1 - 1).map(|c| c.end()).unwrap_or(pl.text_len) } else { start };
         if self.first_x0.is_none() {
             self.first_x0 = sc.xs.first().copied();
         }
@@ -722,12 +723,12 @@ impl<'e> Breaker<'e> {
             // its other characters (a line of only them takes the paragraph mark's), measured in
             // Word for Windows with 9 pt text and 11–20 pt tabs, spaces and ideographic spaces.
             // Floating and hidden drawings have no inline extent; their anchor font takes no height.
-            let anchor = matches!(c.kind, ClKind::Object(_)) && c.adv == 0.0 && c.obj_h == 0.0;
-            if matches!(c.kind, ClKind::Marker | ClKind::Space | ClKind::Tab) || anchor || c0 + k < dropped {
+            let anchor = matches!(c.kind(), ClKind::Object(_)) && c.adv == 0.0 && c.obj_h() == 0.0;
+            if matches!(c.kind(), ClKind::Marker | ClKind::Space | ClKind::Tab) || anchor || c0 + k < dropped {
                 continue;
             }
             let Some(st) = pl.styles.get(c.style as usize) else { continue };
-            let object = if let ClKind::Object(o) = c.kind { Some(o) } else { None };
+            let object = if let ClKind::Object(o) = c.kind() { Some(o) } else { None };
             let math = object.is_some_and(|o| pl.maths.iter().any(|(k, _)| *k == o));
             let check_box = object.is_some_and(|o| pl.check_boxes.contains(&o));
             // A text box (or a shape with text in it) is no picture: Word keeps the font's
@@ -740,20 +741,20 @@ impl<'e> Breaker<'e> {
                 // with Arial at 10 and 20 pt: a 20 pt box's line is 23 pt, times the spacing).
                 // The box is drawn on the unshifted baseline, so the line still holds all of it.
                 let (a, d) = st.line_extent();
-                let k = if st.ascent > 0.0 { c.obj_h / st.ascent } else { 1.0 };
-                let (ca, cd) = ((a * k).max(c.obj_h), (d * k).max(c.obj_d));
+                let k = if st.ascent > 0.0 { c.obj_h() / st.ascent } else { 1.0 };
+                let (ca, cd) = ((a * k).max(c.obj_h()), (d * k).max(c.obj_d()));
                 (ca, cd, ca + cd)
-            } else if object.is_some() && c.obj_h + c.obj_d > 0.0 {
+            } else if object.is_some() && c.obj_h() + c.obj_d() > 0.0 {
                 if math {
                     // Exact spacing keeps the run's baseline; tall math may overflow the
                     // fixed line box without moving adjacent text up by its denominator.
-                    let (a, d) = if matches!(rp.line_spacing, LineSpacing::Exactly(_)) { (st.ascent, st.descent) } else { (c.obj_h, c.obj_d) };
+                    let (a, d) = if matches!(rp.line_spacing, LineSpacing::Exactly(_)) { (st.ascent, st.descent) } else { (c.obj_h(), c.obj_d()) };
                     (a, d, a + d)
                 } else {
-                    ex.obj_asc = ex.obj_asc.max(c.obj_h);
+                    ex.obj_asc = ex.obj_asc.max(c.obj_h());
                     // A lowered picture reaches below the baseline, with exact spacing no further
                     // than its height (the line's box is fixed; its baseline stays where it was).
-                    let reach = if matches!(rp.line_spacing, LineSpacing::Exactly(_)) { c.obj_d.min(c.obj_h + c.obj_d) } else { c.obj_d };
+                    let reach = if matches!(rp.line_spacing, LineSpacing::Exactly(_)) { c.obj_d().min(c.obj_h() + c.obj_d()) } else { c.obj_d() };
                     ex.obj_desc = ex.obj_desc.max(reach);
                     (st.ascent, st.descent, st.ascent + st.descent)
                 }
@@ -763,9 +764,9 @@ impl<'e> Breaker<'e> {
                 // keeps the tallest individual component height so multiple spacing does not sum
                 // independently maximised ascent and descent extents.
                 let (a, d) = st.line_extent();
-                let a = a.max(c.obj_h + st.shift);
-                let d = d.max(c.obj_d);
-                let h = if c.run_h > 0.0 { c.run_h } else { a + d };
+                let a = a.max(c.obj_h() + st.shift);
+                let d = d.max(c.obj_d());
+                let h = if c.run_h() > 0.0 { c.run_h() } else { a + d };
                 (a, d, h)
             };
             ex.asc = ex.asc.max(a);
@@ -774,8 +775,10 @@ impl<'e> Breaker<'e> {
             any = true;
             // Text needs its descent below the line; so do inline math (an object with its own
             // descent) and a check box. A line break ending the line is no text.
-            ex.text |=
-                math || check_box || holds_text || !matches!(c.kind, ClKind::Object(_) | ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak);
+            ex.text |= math
+                || check_box
+                || holds_text
+                || !matches!(c.kind(), ClKind::Object(_) | ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak);
         }
         if (!any || (ex.asc == 0.0 && ex.desc == 0.0))
             && let Some(st) = pl.styles.get(self.mark_style as usize)
@@ -812,7 +815,7 @@ impl<'e> Breaker<'e> {
         // first line, or the second when the paragraph opens with a page break (`label_line`).
         let break_only = |c0: usize, c1: usize| {
             pl.clusters.get(c0..c1).is_some_and(|cs| {
-                cs.iter().any(|c| c.kind == ClKind::PageBreak) && cs.iter().all(|c| matches!(c.kind, ClKind::PageBreak | ClKind::Marker))
+                cs.iter().any(|c| c.kind() == ClKind::PageBreak) && cs.iter().all(|c| matches!(c.kind(), ClKind::PageBreak | ClKind::Marker))
             })
         };
         // A first line holding only a page break hands the label on to the line after it.
@@ -892,7 +895,7 @@ impl<'e> Breaker<'e> {
         let c0 = sc.c0;
         let content_end = content_end(pl, sc, c1);
         let slack = sc.right_edge - content_end;
-        let last_tab = (c0..c1).rev().find(|k| pl.clusters.get(*k).is_some_and(|c| c.kind == ClKind::Tab));
+        let last_tab = (c0..c1).rev().find(|k| pl.clusters.get(*k).is_some_and(|c| c.kind() == ClKind::Tab));
         let align_from = last_tab.map(|k| k + 1).unwrap_or(c0);
         let display = pl.displays.iter().find(|(ci, _)| *ci >= c0 && *ci < c1).map(|d| d.1);
         // The line a paragraph shares with the one before, whose mark is hidden, starts in that
@@ -1024,12 +1027,14 @@ impl<'e> Breaker<'e> {
         if short {
             self.top = self.top.max(l0.top + l0.height * dl as f32);
         }
-        for c in pl.clusters.get(..nc).unwrap_or(&[]).to_vec() {
-            for g in pl.glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+        let mut glyphs = pl.glyphs.to_vec();
+        for c in pl.clusters.get(..nc).unwrap_or(&[]) {
+            for g in glyphs.get_mut(c.g0 as usize..c.g1() as usize).into_iter().flatten() {
                 g.dy -= dy;
                 g.dx -= dx;
             }
         }
+        pl.glyphs = glyphs.into();
     }
 
     /// Store the lines and the paragraph's height, and move the label into place.
@@ -1038,6 +1043,11 @@ impl<'e> Breaker<'e> {
         pl.height = self.top;
         pl.row_est = self.text_h;
         pl.lines = std::mem::take(&mut self.lines);
+        // Kept for the whole document, like the clusters: without the room they grew into.
+        pl.lines.shrink_to_fit();
+        for line in &mut pl.lines {
+            line.xs.shrink_to_fit();
+        }
         let label_shift = self.label_shifts.get(pl.label_line()).copied().unwrap_or(0.0);
         if let Some(lab) = pl.label.as_mut() {
             lab.x += label_shift;
@@ -1076,7 +1086,7 @@ fn content_end(pl: &ParaLayout, sc: &Scan, c1: usize) -> f32 {
     let mut content_end = sc.xs.last().copied().unwrap_or(sc.line_start_x);
     for k in (sc.c0..c1).rev() {
         match pl.clusters.get(k) {
-            Some(c) if matches!(c.kind, ClKind::Space | ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak) || !takes_room(c) => {
+            Some(c) if matches!(c.kind(), ClKind::Space | ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak) || !takes_room(c) => {
                 content_end = sc.xs.get(k - sc.c0).copied().unwrap_or(content_end);
             }
             _ => {
@@ -1100,21 +1110,21 @@ fn mark_aksara_gaps(pl: &mut ParaLayout, text: &str) -> Vec<bool> {
     let mut previous: Option<&mut Cluster> = None;
     let mut prior_script = None;
     for (i, c) in pl.clusters.iter_mut().enumerate() {
-        if pl.joined_cluster_starts.binary_search(&c.start).is_err() {
-            let script = match text.get(c.start..c.end).and_then(|s| s.chars().next()).map(u32::from) {
+        if pl.joined_cluster_starts.binary_search(&c.start()).is_err() {
+            let script = match text.get(c.start()..c.end()).and_then(|s| s.chars().next()).map(u32::from) {
                 Some(0x1B05..=0x1B33 | 0x1B45..=0x1B4C) => Some("Balinese"),
                 Some(0xA984..=0xA9B2) => Some("Javanese"),
                 Some(0x11F02 | 0x11F04..=0x11F10 | 0x11F12..=0x11F33) => Some("Kawi"),
                 _ => None,
             }
-            .filter(|_| c.kind == ClKind::Text);
+            .filter(|_| c.kind() == ClKind::Text);
             // A glyphless continuation of a ligature must travel with its head.
             if script.is_some()
                 && script == prior_script
-                && c.g1 > c.g0
+                && c.g1() > c.g0
                 && let Some(prev) = previous
-                && prev.kind == ClKind::Text
-                && prev.end == c.start
+                && prev.kind() == ClKind::Text
+                && prev.end() == c.start()
             {
                 prev.break_after = true;
                 gaps.resize(i.saturating_sub(1), false);
@@ -1143,8 +1153,8 @@ fn justify_line(
     // character.
     let blank = |k: usize| {
         pl.clusters.get(k).is_some_and(|c| {
-            matches!(c.kind, ClKind::Space | ClKind::Marker | ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak)
-                || (matches!(c.kind, ClKind::Object(_)) && c.adv == 0.0 && c.obj_h == 0.0)
+            matches!(c.kind(), ClKind::Space | ClKind::Marker | ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak)
+                || (matches!(c.kind(), ClKind::Object(_)) && c.adv == 0.0 && c.obj_h() == 0.0)
         })
     };
     let text_from = (align_from..c1).find(|k| !blank(*k)).unwrap_or(c1);
@@ -1152,7 +1162,7 @@ fn justify_line(
     let gaps: Vec<usize> = (text_from..c1)
         .filter(|&k| {
             (k + 1 < c1 && aksara_gaps.get(k) == Some(&true))
-                || (pl.clusters.get(k).is_some_and(|c| c.kind == ClKind::Space) && xs.get(k - c0).copied().unwrap_or(f32::MAX) < content_end - 0.01)
+                || (pl.clusters.get(k).is_some_and(|c| c.kind() == ClKind::Space) && xs.get(k - c0).copied().unwrap_or(f32::MAX) < content_end - 0.01)
         })
         .collect();
     if distribute || gaps.is_empty() {
@@ -1195,11 +1205,11 @@ impl Scan {
     /// Put the cluster at `j` on the line. True when the line ends here.
     fn step(&mut self, bk: &mut Breaker, pl: &mut ParaLayout) -> bool {
         let Some(c) = pl.clusters.get(self.j).cloned() else { return true };
-        match c.kind {
+        match c.kind() {
             ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak => {
                 resolve_tab(pl, &mut self.pending_tab, &mut self.xs, self.c0, self.x, &mut self.x);
                 self.xs.push(self.x);
-                self.end = match c.kind {
+                self.end = match c.kind() {
                     ClKind::LineBreak => LineEnd::LineBreak,
                     ClKind::PageBreak => LineEnd::PageBreak,
                     _ => LineEnd::ColumnBreak,
@@ -1366,8 +1376,8 @@ impl Scan {
         };
         let fits = absorbs
             || self.x + advance - pl.auto_space_after(j) - line_end_kern(pl, j) <= self.far_edge + shrink + 0.01
-            || c.kind == ClKind::Space
-            || c.kind == ClKind::Marker
+            || c.kind() == ClKind::Space
+            || c.kind() == ClKind::Marker
             // Takes no room, nor does a letter joined to it: a floating object anchored after a
             // picture as wide as the page stays on its line, and so on its page.
             || (!takes_room(c) && advance <= 0.0);
@@ -1375,7 +1385,7 @@ impl Scan {
             self.end = LineEnd::Wrap;
             return true;
         }
-        if !fits && pl.is_edit_boundary(c.start) {
+        if !fits && pl.is_edit_boundary(c.start()) {
             if (c0..j).any(|k| pl.clusters.get(k).is_some_and(takes_room)) {
                 self.wrap(bk, pl);
                 return true;
@@ -1383,18 +1393,18 @@ impl Scan {
             // In current layout the first text cluster must fit the indented span beside a
             // float. Give it the next span or a full-width line when it fits there. Inline
             // objects retain their separate first-item rule (including horizontal rules).
-            if c.kind == ClKind::Text && bk.layout_2013 && self.narrowed && bk.skipped < 50 && advance <= bk.base_right - self.row_lo + 0.01 {
+            if c.kind() == ClKind::Text && bk.layout_2013 && self.narrowed && bk.skipped < 50 && advance <= bk.base_right - self.row_lo + 0.01 {
                 self.skip = true;
                 return true;
             }
         }
         self.xs.push(self.x);
-        let blank = |c: &Cluster| matches!(c.kind, ClKind::Space | ClKind::Marker);
+        let blank = |c: &Cluster| matches!(c.kind(), ClKind::Space | ClKind::Marker);
         if blank(c) && !(j > c0 && pl.clusters.get(j - 1).is_some_and(blank)) {
             self.space_from = self.x;
         }
         self.x += c.adv;
-        if c.kind == ClKind::Space {
+        if c.kind() == ClKind::Space {
             self.space_w += c.adv;
             self.space_n = self.space_n.saturating_add(1);
         }
@@ -1416,7 +1426,7 @@ impl Scan {
     fn ends_control_past_edge(&self, pl: &ParaLayout, j: usize) -> bool {
         self.x > self.far_edge + 0.01
             && j > self.c0
-            && pl.clusters.get(j - 1).is_some_and(|c| c.kind == ClKind::Space)
+            && pl.clusters.get(j - 1).is_some_and(|c| c.kind() == ClKind::Space)
             && pl.control_ends.binary_search(&j).is_ok()
     }
 
@@ -1474,7 +1484,7 @@ impl Scan {
     /// starts a new one.
     fn end_display(&mut self, pl: &ParaLayout, n: usize) {
         self.j += 1;
-        while self.j < n && pl.clusters.get(self.j).is_some_and(|c| c.kind == ClKind::Marker) {
+        while self.j < n && pl.clusters.get(self.j).is_some_and(|c| c.kind() == ClKind::Marker) {
             self.xs.push(self.x);
             self.j += 1;
         }
@@ -1489,9 +1499,9 @@ impl Scan {
             self.last_plain = Some((j, self.x));
             // From the start of the spaces before the word, all of them: Word lets a word after a
             // run of spaces ("terms      and") overrun as far as the word and the run allow.
-            self.word_from = if matches!(c.kind, ClKind::Space | ClKind::Marker) { self.space_from } else { self.x };
+            self.word_from = if matches!(c.kind(), ClKind::Space | ClKind::Marker) { self.space_from } else { self.x };
         } else if self.hyph_ok
-            && !pl.clusters.get(j + 1).is_some_and(|n| n.kind == ClKind::Text && n.g1 <= n.g0)
+            && !pl.clusters.get(j + 1).is_some_and(|n| n.kind() == ClKind::Text && n.g1() <= n.g0)
             && self.x - line_end_kern(pl, j) + hyphen_glyph(pl, c.style, &mut bk.hcache).2 <= self.right_edge + shrink + 0.01
         {
             self.last_break = Some(j);
@@ -1542,7 +1552,7 @@ impl Scan {
             }
         };
         if let Some(tj) = self.last_break
-            && pl.clusters.get(tj).is_some_and(|c| c.kind == ClKind::Tab)
+            && pl.clusters.get(tj).is_some_and(|c| c.kind() == ClKind::Tab)
             && self.hanging_tab != Some(tj)
             // After a tab has run behind a float, only one still waiting for its text moves.
             && (self.behind_float.is_none() || self.pending_tab.is_some())
@@ -1565,12 +1575,12 @@ impl Scan {
         self.skip = self.narrowed && bk.skipped < 50 && bk.widths.get(c0).is_some_and(|w| *w <= full + 0.01);
         // Never split a ligature's letters or a grapheme's drawing segments across
         // lines: back up to their first segment (unless it starts the line).
-        let glyphless = |k: usize| pl.clusters.get(k).is_some_and(|c| c.kind == ClKind::Text && c.g1 <= c.g0);
+        let glyphless = |k: usize| pl.clusters.get(k).is_some_and(|c| c.kind() == ClKind::Text && c.g1() <= c.g0);
         let mut b = j;
-        while b > c0 + 1 && (glyphless(b) || pl.clusters.get(b).is_some_and(|c| !pl.is_edit_boundary(c.start))) {
+        while b > c0 + 1 && (glyphless(b) || pl.clusters.get(b).is_some_and(|c| !pl.is_edit_boundary(c.start()))) {
             b -= 1;
         }
-        while b > c0 && pl.clusters.get(b).is_some_and(|c| !pl.is_edit_boundary(c.start)) {
+        while b > c0 && pl.clusters.get(b).is_some_and(|c| !pl.is_edit_boundary(c.start())) {
             b -= 1;
         }
         if b < j
@@ -1591,7 +1601,7 @@ impl Scan {
 /// fit on their own, without the pair).
 fn line_end_kern(pl: &ParaLayout, j: usize) -> f32 {
     match (pl.clusters.get(j), pl.clusters.get(j + 1)) {
-        (Some(c), Some(next)) if next.kind == ClKind::Text => c.kern,
+        (Some(c), Some(next)) if next.kind() == ClKind::Text => c.kern,
         _ => 0.0,
     }
 }
