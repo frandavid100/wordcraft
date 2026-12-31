@@ -237,6 +237,45 @@ fn private_db_east_asian_auto_spacing_uses_supplied_db() {
     assert_eq!(on.clusters[0].adv, off.clusters[0].adv, "Tinos in private db lacks '日', so auto-spacing must be suppressed");
 }
 
+/// LibreOffice names a CJK font as the East Asian font of every document it saves. Text without
+/// East Asian characters doesn't load it (tens of megabytes), accents and curly quotes included;
+/// an ideograph does.
+#[test]
+fn an_installed_east_asian_font_loads_only_for_east_asian_text() {
+    crate::test_fonts();
+    const FAMILY: &str = "Lazy CJK Font";
+    let dir = std::env::temp_dir().join(format!("wordcraft-lazy-east-asian-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/SourceSans3-Regular.ttf")).unwrap();
+    let wide = |s: &str| s.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
+    for (from, to) in [(wide("Source Sans 3"), wide(FAMILY)), (b"Source Sans 3".to_vec(), FAMILY.as_bytes().to_vec())] {
+        while let Some(at) = data.windows(from.len()).position(|w| w == from) {
+            data[at..at + to.len()].copy_from_slice(&to);
+        }
+    }
+    std::fs::write(dir.join("lazy.ttf"), data).unwrap();
+    let db = wordcraft_fonts::FontDb::with_font_dirs(vec![dir.clone()]);
+    db.set_system_fallback(false);
+    assert!(db.has_family(FAMILY), "the test font is installed");
+
+    let fields = FieldCtx::default();
+    let loads = |text: &str| {
+        let chr = wordcraft_doc::CharProps { font_ea: Some(FAMILY.into()), ..Default::default() };
+        let mut p = wordcraft_doc::Paragraph::with_text(text, chr);
+        p.props.auto_space_de = Some(true);
+        p.props.auto_space_dn = Some(true);
+        let mut doc = Document::new();
+        doc.body = vec![wordcraft_doc::para_block(p.clone())];
+        layout_para_in(&p, &test_env(&doc, &fields), &db);
+        db.is_loaded(FAMILY)
+    };
+    for text in ["", "Dear Sir, 9", "Año 9 – “cañón” №"] {
+        assert!(!loads(text), "{text:?} loaded the East Asian font");
+    }
+    assert!(loads("日9"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn atomic_field_multiple_spacing_uses_tallest_component_height() {
     crate::test_fonts();

@@ -789,10 +789,11 @@ fn shown_text(cx: &Cx) -> Option<String> {
 }
 
 /// Each run's end byte and the installed East Asian font (`w:eastAsiaTheme` over `w:eastAsia`)
-/// it resolves to, `None` when none is resolved or it isn't installed. Empty when `wanted` is
-/// false or the text is ASCII, which has no East Asian characters to look the fonts up for.
-fn installed_east_asian_fonts(cx: &Cx, db: &wordcraft_fonts::FontDb, wanted: bool) -> Vec<(usize, Option<wordcraft_fonts::FaceRef>)> {
-    if !wanted || cx.p.text.is_ascii() {
+/// it resolves to, `None` when none is resolved or it isn't installed. Loads the fonts' files, so
+/// only for text that has East Asian characters. Empty for ASCII text (whose only East Asian
+/// characters are a field's or a note number's).
+fn installed_east_asian_fonts(cx: &Cx, db: &wordcraft_fonts::FontDb) -> Vec<(usize, Option<wordcraft_fonts::FaceRef>)> {
+    if cx.p.text.is_ascii() {
         return Vec::new();
     }
     cx.p.run_ranges()
@@ -861,9 +862,13 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
     let auto_space = if rp.snap_to_grid && env.grid.snap_all && env.grid.chars.is_some() {
         Vec::new()
     } else {
-        let ea = installed_east_asian_fonts(&cx, db, rp.auto_space_de || rp.auto_space_dn);
+        // Looked up at the first Asian character beside Latin text, not before: resolving a font
+        // loads its files, and LibreOffice names a CJK font (tens of megabytes) in the styles of
+        // every document it saves, whatever its language.
+        let ea = std::cell::OnceCell::new();
         // Runs come in order, so their ends rise: the run holding `at` is a binary search away.
         let ea_lacks = |at: usize, c: char| {
+            let ea = ea.get_or_init(|| installed_east_asian_fonts(&cx, db));
             ea.get(ea.partition_point(|(end, _)| *end <= at)).and_then(|(_, face)| *face).is_some_and(|f: wordcraft_fonts::FaceRef| !f.covers(c))
         };
         auto_space(&mut sh.b, &p.text, rp.auto_space_de, rp.auto_space_dn, ea_lacks)
