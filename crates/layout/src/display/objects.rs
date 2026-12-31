@@ -631,7 +631,7 @@ pub(super) fn spun(spin: Spin, rect: Rect, items: Vec<Draw>, out: &mut Vec<Draw>
 }
 
 /// A picture `image` in `rect` and its outline, stroked on the edge of the picture's frame: turned
-/// with it when both are drawn inside its spin. Each line of a compound outline is a rectangle of
+/// with it when both are drawn inside its spin. Renderers fade it out at its soft edge ([`soft_mask`]). Each line of a compound outline is a rectangle of
 /// its own, dashed in multiples of its own width. A width of 0 is a hairline. Its shadow and glow
 /// go behind it; `spin` is all the turns it is drawn inside.
 pub(super) fn picture_draws(doc: &Document, rect: Rect, image: Draw, spin: Spin) -> Vec<Draw> {
@@ -641,10 +641,7 @@ pub(super) fn picture_draws(doc: &Document, rect: Rect, image: Draw, spin: Spin)
     if !effects.is_empty() {
         picture_silhouettes(doc, rect, &image, &effects, &mut out);
     }
-    match effects.soft_edge {
-        Some(radius) => soft_picture(rect, image, radius, &mut out),
-        None => out.push(image),
-    }
+    out.push(image);
     let Some(o) = outline else { return out };
     let dash = o.dash.line_dash();
     out.extend(o.compound.lines(o.points()).into_iter().map(|(offset, width)| {
@@ -674,8 +671,8 @@ fn picture_silhouettes(doc: &Document, rect: Rect, image: &Draw, effects: &wordc
     let Some(picture) = doc.media.get(media).and_then(|bytes| wordcraft_geom::picture::probe(bytes).ok()) else { return };
     let see_through = picture.has_alpha() || fx.recolor.clear.is_some();
     let edge = fx.outline.map_or(0.0, |o| o.points() / 2.0);
-    let mut silhouette = |color: Rgb, band: OuterBand, (dx, dy): (f32, f32)| {
-        let OuterBand { grow, alpha: band, round } = band;
+    let mut silhouette = |color: Rgb, band: EdgeBand, (dx, dy): (f32, f32)| {
+        let EdgeBand { grow, alpha: band, round } = band;
         let g = grow + edge;
         let rect = Rect::new(rect.x - g + dx, rect.y - g + dy, rect.w + 2.0 * g, rect.h + 2.0 * g);
         if rect.w <= 0.0 || rect.h <= 0.0 {
@@ -719,38 +716,9 @@ fn picture_silhouettes(doc: &Document, rect: Rect, image: &Draw, effects: &wordc
         }
     }
     if let Some(g) = effects.glow {
-        if see_through {
-            for (grow, alpha) in bands(0.0, g.size, g.opacity()) {
-                silhouette(g.color, OuterBand { grow, alpha, round: 0.0 }, (0.0, 0.0));
-            }
-        } else {
-            for band in outer_bands(0.0, g.size, g.opacity()) {
-                silhouette(g.color, band, (0.0, 0.0));
-            }
+        for band in edge_bands(0.0, g.size, g.opacity()) {
+            silhouette(g.color, band, (0.0, 0.0));
         }
-    }
-}
-
-/// `image` in `rect` fading out over `radius` points inside its edges: copies of it cut smaller
-/// and smaller, that together let less and less through. The last one keeps its link and text.
-fn soft_picture(rect: Rect, image: Draw, radius: f32, out: &mut Vec<Draw>) {
-    let Draw::Image { rect: frame, media, crop, link, alpha, alt, fx, decorative } = image else { return };
-    let radius = radius.min(rect.w.min(rect.h) / 2.0).max(0.0);
-    let bands = wordcraft_doc::effects::bands(-radius, 0.0, alpha);
-    let (mut link, mut alt, last) = (link, alt, bands.len().saturating_sub(1));
-    for (i, (grow, alpha)) in bands.into_iter().enumerate() {
-        let main = i == last;
-        let copy = Draw::Image {
-            rect: frame,
-            media: media.clone(),
-            crop,
-            link: link.take_if(|_| main),
-            alpha,
-            alt: if main { std::mem::take(&mut alt) } else { String::new() },
-            fx: fx.clone(),
-            decorative: decorative || !main,
-        };
-        out.push(Draw::Clip { rect: Rect::new(rect.x - grow, rect.y - grow, rect.w + 2.0 * grow, rect.h + 2.0 * grow), items: vec![copy] });
     }
 }
 

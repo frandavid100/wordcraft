@@ -4,7 +4,7 @@
 //! (crate::display::Draw::Art), which [`art_layers`] turns into plain fills and strokes for the
 //! raster and PDF back ends: reflection, shadow, glow, fill, outline, in that order. A warped
 //! text box's outlines are bent by [`Warp`] before that. Blurs are approximated with
-//! [`wordcraft_doc::effects::bands`], as for shapes.
+//! [`wordcraft_doc::effects::edge_bands`], as for shapes.
 
 use kurbo::{Affine, BezPath, PathEl, Point, Shape};
 use wordcraft_doc::effects::Shadow;
@@ -104,19 +104,17 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
     }
     if let Some(sh) = fx.shadow {
         let (dx, dy) = sh.offset();
-        let moved = Affine::translate((f64::from(dx), f64::from(dy))) * path.clone();
-        for (g, a) in wordcraft_doc::effects::bands(0.0, sh.blur / 2.0, sh.opacity() * alpha) {
-            let paint = Paint::Solid(sh.color, a);
-            out.push(ArtLayer { path: moved.clone(), paint: paint.clone(), stroke: None, letters: false });
-            if g > 0.05 {
-                out.push(ArtLayer { path: moved.clone(), paint, stroke: Some(2.0 * g), letters: false });
-            }
+        // Letters can't be grown and shrunk evenly: copies side by side blur them.
+        for ((x, y), a) in wordcraft_doc::effects::blurred_copies(sh.blur, sh.opacity() * alpha) {
+            let moved = Affine::translate((f64::from(dx + x), f64::from(dy + y))) * path.clone();
+            out.push(ArtLayer { path: moved, paint: Paint::Solid(sh.color, a), stroke: None, letters: false });
         }
     }
     if let Some(gl) = fx.glow {
-        for (g, a) in wordcraft_doc::effects::bands(0.0, gl.size, gl.opacity() * alpha) {
-            if g > 0.05 {
-                out.push(ArtLayer { path: path.clone(), paint: Paint::Solid(gl.color, a), stroke: Some(2.0 * g), letters: false });
+        for band in wordcraft_doc::effects::edge_bands(0.0, gl.size, gl.opacity() * alpha) {
+            if band.grow > 0.05 {
+                let paint = Paint::Solid(gl.color, band.alpha);
+                out.push(ArtLayer { path: path.clone(), paint, stroke: Some(2.0 * band.grow), letters: false });
             }
         }
     }

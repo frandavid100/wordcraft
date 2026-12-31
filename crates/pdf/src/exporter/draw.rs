@@ -1,7 +1,7 @@
 use super::text::GlyphPaint;
 use super::{
     ContentTag, Draw, Exporter, Fill, FillRule, LineCap, LineJoin, LineStyle, PathBuilder, Rect, Rgb, Role, ShapeKind, Size, SpanTag, Stroke,
-    StrokeDash, Surface, Transform, append_path, fill, grown, krilla, norm, ok, paint_fill, pdf_line_cap, rect_path, rgb, shape_effects, shape_path,
+    StrokeDash, Surface, Transform, append_path, fill, krilla, norm, ok, paint_fill, pdf_line_cap, rect_path, rgb, shape_effects, shape_path,
     vector_picture,
 };
 use wordcraft_doc::picfx::PicFx;
@@ -170,7 +170,24 @@ impl Exporter<'_> {
                 if let Some(&li) = self.picture_link_at.get(&std::ptr::from_ref(d).addr()) {
                     self.figure_links.push(li);
                 }
+                let soft = fx.effects().soft_edge;
+                if let Some(radius) = soft {
+                    let mut stream = s.stream_builder();
+                    let mut mask = stream.surface();
+                    for ((band, kind, corner), through) in wordcraft_layout::display::soft_mask(rect, radius) {
+                        if let Some(p) = shape_path(kind, &band, corner) {
+                            mask.set_fill(Some(fill(Rgb::BLACK, through)));
+                            mask.draw_path(&p);
+                        }
+                    }
+                    mask.finish();
+                    let mask = krilla::mask::Mask::new(stream.finish(), krilla::mask::MaskType::Alpha);
+                    s.push_mask(mask);
+                }
                 self.picture(s, rect, media, crop, *alpha, fx.clone());
+                if soft.is_some() {
+                    s.pop();
+                }
             }
             Draw::Path { segs, fill: f, stroke, stroke_width, dash, cap } => {
                 let mut pb = PathBuilder::new();
@@ -233,8 +250,9 @@ impl Exporter<'_> {
                 if let (Some(rad), Some(c), true) = (fx.soft_edge, f.as_ref(), can_fill) {
                     let rad = rad.min(rect.w.min(rect.h) / 2.0).max(0.0);
                     s.set_stroke(None);
-                    for (g, paint) in c.soft_bands(rad) {
-                        if let Some(p) = shape_path(*kind, &grown(rect, g, 0.0, 0.0), *corner) {
+                    for (band, paint) in c.soft_bands(rad) {
+                        let (rect, kind, corner) = wordcraft_layout::display::grown(rect, *kind, *corner, band);
+                        if let Some(p) = shape_path(kind, &rect, corner) {
                             let fill = paint_fill(s, &paint);
                             s.set_fill(Some(fill));
                             s.draw_path(&p);

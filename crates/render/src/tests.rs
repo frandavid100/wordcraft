@@ -1179,6 +1179,11 @@ fn picture_effects_are_drawn() {
     let img = draw(false, 0.0, PicFx::default().with_effects(ShapeEffects { soft_edge: Some(20.0), ..Default::default() }));
     let (edge, inside) = (img.pixel(104, 350), img.pixel(114, 350));
     assert!(edge[1] > inside[1] && inside[1] > 0 && img.pixel(97, 350) == white, "{edge:?} {inside:?}");
+    let side: Vec<u8> = (101..121).map(|x| img.pixel(x, 350)[1]).collect();
+    assert!(side.windows(2).all(|p| p[0] >= p[1] && p[0] - p[1] <= 28), "{side:?}");
+    // 14 pt from the innermost outline, whose corner is at (120, 320), beside it and around it.
+    let (beside, around) = (img.pixel(105, 350)[1], img.pixel(109, 309)[1]);
+    assert!(beside.abs_diff(around) <= 24, "{beside} {around}");
     let middle = img.pixel(150, 350);
     assert!(middle.iter().zip(red).all(|(a, b)| a.abs_diff(b) <= 3), "{middle:?}");
     let img = draw(false, 0.0, PicFx { recolor: Recolor { gray: true, ..Default::default() }, ..Default::default() });

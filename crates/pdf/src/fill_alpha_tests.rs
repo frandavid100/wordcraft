@@ -135,12 +135,14 @@ fn freeform_fill_keeps_outline() {
 #[test]
 fn soft_edge_target_alpha() {
     for kind in [ShapeKind::Rectangle, ShapeKind::Ellipse] {
-        for (radius, count) in [(3.0, 3.0), (6.0, 4.0)] {
+        for radius in [3.0, 6.0] {
             for (transparency, alpha) in [(0.0, 1.0), (50.0, 0.5), (100.0, 0.0), (f32::NAN, 1.0)] {
                 let effects = ShapeEffects { soft_edge: Some(radius), ..Default::default() };
                 let paints = paints(shape(kind, transparency, effects));
                 close(paints.red_coverage((112.0, 112.0)), alpha);
-                close(paints.red_coverage((101.125, 112.0)), alpha / count);
+                // Half as opaque halfway in, give or take one band.
+                let halfway = paints.red_coverage((100.0 + f64::from(radius) / 2.0, 112.0));
+                assert!((halfway - alpha / 2.0).abs() <= alpha / 8.0 + ALPHA_TOLERANCE, "{kind:?} {radius} {alpha}: {halfway}");
                 close(paints.red_coverage((99.0, 112.0)), 0.0);
                 assert!(paints.strokes.is_empty());
             }

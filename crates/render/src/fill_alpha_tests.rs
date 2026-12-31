@@ -56,11 +56,14 @@ fn path_fill_keeps_stroke_alpha() {
 #[test]
 fn soft_edge_has_target_alpha() {
     for kind in [ShapeKind::Rectangle, ShapeKind::Ellipse] {
-        for (radius, count) in [(3.0, 3.0), (6.0, 4.0)] {
+        for radius in [3.0, 6.0] {
             for alpha in [0.0, 0.5, 1.0] {
                 let rendered = image(soft_shape(kind, alpha, radius, ShapeEffects::default()));
                 close(rendered.pixel(64, 64), alpha);
-                close(rendered.pixel(20, 64), alpha / count);
+                // Half as opaque halfway in, give or take one band.
+                let halfway = rendered.pixel(16 + (radius * 2.0) as u32, 64)[0];
+                assert!((f32::from(halfway) / 255.0 - alpha / 2.0).abs() <= alpha / 8.0 + 0.02, "{kind:?} {radius} {alpha}: {halfway}");
+                assert!(rendered.pixel(17, 64)[0] <= halfway && halfway <= rendered.pixel(16 + (radius * 4.0) as u32, 64)[0]);
                 assert_eq!(rendered.pixel(0, 64), [0, 0, 255, 255]);
             }
         }

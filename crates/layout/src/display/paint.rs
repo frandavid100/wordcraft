@@ -1,4 +1,5 @@
-use super::{Rect, Rgb};
+use super::{Rect, Rgb, ShapeKind};
+use wordcraft_doc::effects::{EdgeBand, edge_bands};
 
 /// How an area is painted: one colour or a gradient (page points), opacities 0..1.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +27,21 @@ pub enum Paint {
     },
 }
 
+/// The frame and outline of a shape of `kind` and `corner` in `rect` grown as `band` says.
+pub fn grown(rect: &Rect, kind: ShapeKind, corner: Option<u32>, band: EdgeBand) -> (Rect, ShapeKind, Option<u32>) {
+    let g = band.grow;
+    let (kind, corner) = wordcraft_doc::connector::grown_outline(kind, corner, (rect.w, rect.h), g, band.round);
+    (Rect::new(rect.x - g, rect.y - g, rect.w + 2.0 * g, rect.h + 2.0 * g), kind, corner)
+}
+
+/// What a picture in `rect` with a soft edge of `radius` points lets through: outlines with their
+/// opacity, that overlaid are opaque in the middle and fade to nothing at its frame.
+pub fn soft_mask(rect: &Rect, radius: f32) -> Vec<((Rect, ShapeKind, Option<u32>), f32)> {
+    let radius = radius.min(rect.w.min(rect.h) / 2.0).max(0.0);
+    let bands = edge_bands(-radius, 0.0, 1.0).into_iter();
+    bands.map(|band| (grown(rect, ShapeKind::Rectangle, None, band), band.alpha)).filter(|((r, ..), _)| r.w > 0.0 && r.h > 0.0).collect()
+}
+
 /// The side of a pattern's cell, points: a pixel of a 96 dpi screen, as Word draws them.
 pub const PATTERN_CELL: f32 = 0.75;
 
@@ -44,14 +60,14 @@ impl Paint {
             Paint::Pattern { rows, fg, bg, origin } => Paint::Pattern { rows: *rows, fg: (fg.0, fg.1 * a), bg: (bg.0, bg.1 * a), origin: *origin },
         }
     }
-    /// Inset soft-edge paints. Solid bands composite to the fill's target opacity.
-    pub fn soft_bands(&self, radius: f32) -> Vec<(f32, Paint)> {
+    /// Inset soft-edge paints, for [`grown`] outlines. Solid bands composite to the fill's target opacity.
+    pub fn soft_bands(&self, radius: f32) -> Vec<(EdgeBand, Paint)> {
         match self {
             Paint::Solid(color, alpha) => {
                 let alpha = if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 };
-                wordcraft_doc::effects::bands(-radius, 0.0, alpha).into_iter().map(|(grow, band)| (grow, Paint::Solid(*color, band))).collect()
+                edge_bands(-radius, 0.0, alpha).into_iter().map(|band| (band, Paint::Solid(*color, band.alpha))).collect()
             }
-            _ => wordcraft_doc::effects::bands(-radius, 0.0, 1.0).into_iter().map(|(grow, alpha)| (grow, self.faded(alpha))).collect(),
+            _ => edge_bands(-radius, 0.0, 1.0).into_iter().map(|band| (band, self.faded(band.alpha))).collect(),
         }
     }
     /// The colour and opacity this paint gives the point (`x`, `y`): stops blended, padded past

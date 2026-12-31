@@ -494,11 +494,11 @@ fn soft_fill_alpha(
     p: wordcraft_geom::Point,
 ) -> f32 {
     let radius = radius.min(rect.w.min(rect.h) / 2.0).max(0.0);
-    let frame = kurbo::Rect::new(rect.x as f64, rect.y as f64, rect.right() as f64, rect.bottom() as f64);
     let point = kurbo::Point::new(p.x as f64, p.y as f64);
     let mut opacity = 0.0;
-    for (grow, paint) in fill.soft_bands(radius) {
-        let inset = frame.inflate(grow as f64, grow as f64);
+    for (band, paint) in fill.soft_bands(radius) {
+        let (inset, kind, corner) = wordcraft_layout::display::grown(&rect, kind, corner, band);
+        let inset = kurbo_rect(&inset);
         if inset.width() > 0.0 && inset.height() > 0.0 && kurbo::Shape::contains(&shape_path(kind, inset, corner), point) {
             opacity += (1.0 - opacity) * paint.at(p.x, p.y).1;
         }
@@ -1131,6 +1131,32 @@ fn draw_image(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
     if !r.overlaps(*fr.visible) {
         return;
     }
+    if let Some(radius) = fx.effects().soft_edge {
+        // The picture once, let through by the bands' opacity.
+        ctx.set_transform(view);
+        ctx.push_clip_layer(&r.to_path(0.1));
+        let whole = wordcraft_doc::picfx::PicFx { soft_edge_emu: None, ..fx.clone() };
+        let picture = Draw::Image {
+            rect: *rect,
+            media: media.clone(),
+            crop: *crop,
+            link: None,
+            alpha: *alpha,
+            alt: String::new(),
+            fx: whole,
+            decorative: true,
+        };
+        draw_image(ctx, fr, &picture);
+        ctx.set_transform(view);
+        ctx.push_blend_layer(peniko::BlendMode::new(peniko::Mix::Normal, peniko::Compose::DestIn));
+        for ((band, kind, corner), through) in wordcraft_layout::display::soft_mask(rect, radius) {
+            ctx.set_paint(color(Rgb::BLACK, through));
+            ctx.fill_path(&shape_path(kind, kurbo_rect(&band), corner));
+        }
+        ctx.pop_layer();
+        ctx.pop_layer();
+        return;
+    }
     let vector_cache = vectors();
     if let Some(v) = vector_for(vector_cache, doc, media) {
         let items = placed_for(vector_cache, doc, media, &v, &r, crop);
@@ -1332,7 +1358,7 @@ struct ShapeGeom {
 /// A shape's shadow and glow, behind it: bands of its silhouette moved by `d`, in `c`. `sw` is the outline's width.
 fn shape_shadow_and_glow(ctx: &mut RenderContext, fr: &Frame, (geom, sw): (&ShapeGeom, f64), fx: &wordcraft_doc::effects::ShapeEffects) {
     let r = geom.r;
-    let silhouette = |ctx: &mut RenderContext, c: Rgb, band: wordcraft_doc::effects::OuterBand, d: kurbo::Vec2| {
+    let silhouette = |ctx: &mut RenderContext, c: Rgb, band: wordcraft_doc::effects::EdgeBand, d: kurbo::Vec2| {
         ctx.set_paint(color(fr.opts.ink(c), band.alpha));
         let g = band.grow as f64;
         if geom.can_fill {
@@ -1355,19 +1381,19 @@ fn shape_shadow_and_glow(ctx: &mut RenderContext, fr: &Frame, (geom, sw): (&Shap
         }
     }
     if let Some(gl) = fx.glow {
-        for band in wordcraft_doc::effects::outer_bands(0.0, gl.size, gl.opacity()) {
+        for band in wordcraft_doc::effects::edge_bands(0.0, gl.size, gl.opacity()) {
             silhouette(ctx, gl.color, band, kurbo::Vec2::ZERO);
         }
     }
 }
 
 /// Soft edges: the fill fades out toward the outline (which fades with it).
-fn shape_soft_edges(ctx: &mut RenderContext, fr: &Frame, geom: &ShapeGeom, (rad, f): (f32, &Paint)) {
-    for (g, paint) in f.soft_bands(rad) {
-        let rr = geom.r.inflate(g as f64, g as f64);
-        if rr.width() > 0.0 && rr.height() > 0.0 {
+fn shape_soft_edges(ctx: &mut RenderContext, fr: &Frame, rect: &wordcraft_geom::Rect, geom: &ShapeGeom, (rad, f): (f32, &Paint)) {
+    for (band, paint) in f.soft_bands(rad) {
+        let (rr, kind, corner) = wordcraft_layout::display::grown(rect, geom.kind, geom.corner, band);
+        if rr.w > 0.0 && rr.h > 0.0 {
             set_paint(ctx, &paint, fr.opts);
-            ctx.fill_path(&shape_path(geom.kind, rr, geom.corner));
+            ctx.fill_path(&shape_path(kind, kurbo_rect(&rr), corner));
         }
     }
 }
@@ -1388,7 +1414,7 @@ fn draw_shape(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
         shape_shadow_and_glow(ctx, fr, (&geom, sw), &fx);
     }
     if let (Some(rad), Some(f), true) = (fx.soft_edge, fill, geom.can_fill) {
-        shape_soft_edges(ctx, fr, &geom, (rad.min(rect.w.min(rect.h) / 2.0).max(0.0), f));
+        shape_soft_edges(ctx, fr, rect, &geom, (rad.min(rect.w.min(rect.h) / 2.0).max(0.0), f));
         return;
     }
     if let Some(f) = fill {
