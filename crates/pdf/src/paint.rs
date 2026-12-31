@@ -118,7 +118,7 @@ pub(crate) fn grown(r: &Rect, g: f32, dx: f32, dy: f32) -> Rect {
 }
 
 /// A shape's shadow and glow, behind it: bands of its silhouette (the same approximation of a
-/// blur as the raster renderer, see [`wordcraft_doc::effects::bands`]).
+/// blur as the raster renderer, see [`wordcraft_doc::effects::outer_bands`]).
 pub(crate) fn shape_effects(
     s: &mut Surface,
     (kind, corner): (ShapeKind, Option<u32>),
@@ -127,9 +127,11 @@ pub(crate) fn shape_effects(
     (filled, stroked, sw): (bool, bool, f32),
 ) {
     let sw = if sw.is_finite() { sw.clamp(0.25, 200.0) } else { 0.75 };
-    let silhouette = |s: &mut Surface, c: Rgb, a: f32, g: f32, dx: f32, dy: f32| {
+    let silhouette = |s: &mut Surface, c: Rgb, band: wordcraft_doc::effects::OuterBand, dx: f32, dy: f32| {
+        let (g, a) = (band.grow, band.alpha);
         if filled {
             let grow = g + if stroked { sw / 2.0 } else { 0.0 };
+            let (kind, corner) = wordcraft_doc::connector::grown_outline(kind, corner, (rect.w, rect.h), grow, band.round);
             if let Some(p) = shape_path(kind, &grown(rect, grow, dx, dy), corner) {
                 s.set_stroke(None);
                 s.set_fill(Some(fill(c, a)));
@@ -145,13 +147,13 @@ pub(crate) fn shape_effects(
     };
     if let Some(sh) = fx.shadow {
         let (dx, dy) = sh.offset();
-        for (g, a) in wordcraft_doc::effects::bands(-sh.blur / 2.0, sh.blur / 2.0, sh.opacity()) {
-            silhouette(s, sh.color, a, g, dx, dy);
+        for (band, (x, y)) in sh.silhouettes(filled && !wordcraft_doc::connector::grows_evenly(kind)) {
+            silhouette(s, sh.color, band, dx + x, dy + y);
         }
     }
     if let Some(gl) = fx.glow {
-        for (g, a) in wordcraft_doc::effects::bands(0.0, gl.size, gl.opacity()) {
-            silhouette(s, gl.color, a, g, 0.0, 0.0);
+        for band in wordcraft_doc::effects::outer_bands(0.0, gl.size, gl.opacity()) {
+            silhouette(s, gl.color, band, 0.0, 0.0);
         }
     }
     s.set_fill(None);

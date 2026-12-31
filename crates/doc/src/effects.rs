@@ -1,9 +1,9 @@
 //! Shape effects (DrawingML `a:effectLst`, ECMA-376 Part 1 §20.1.8): an outer shadow, a glow and
 //! soft edges. Lengths are points, angles degrees, transparencies percent (0 = opaque).
 //!
-//! Renderers approximate the blurs with [`bands`]: a few copies of the shape's silhouette, grown
-//! or shrunk by steps and overlaid with partial opacity, so the screen and PDF output (which has
-//! no blur filter) match.
+//! Renderers approximate the blurs with [`bands`] and [`outer_bands`]: copies of the shape's
+//! silhouette, grown or shrunk by steps and overlaid with partial opacity, so the screen and PDF
+//! output (which has no blur filter) match.
 
 use serde::{Deserialize, Serialize};
 
@@ -127,6 +127,18 @@ impl Shadow {
     pub fn opacity(&self) -> f32 {
         1.0 - self.sanitized().transparency / 100.0
     }
+    /// The silhouettes that make the shadow, each with how far it is moved besides
+    /// [`Self::offset`]: grown by steps, or as many copies side by side where `copies` says that
+    /// it can't grow evenly.
+    pub fn silhouettes(&self, copies: bool) -> Vec<(OuterBand, (f32, f32))> {
+        let blur = self.sanitized().blur;
+        if copies {
+            let copy = |(moved, alpha)| (OuterBand { grow: 0.0, alpha, round: 0.0 }, moved);
+            blurred_copies(blur, self.opacity()).into_iter().map(copy).collect()
+        } else {
+            outer_bands(-blur / 2.0, blur / 2.0, self.opacity()).into_iter().map(|band| (band, (0.0, 0.0))).collect()
+        }
+    }
 }
 
 impl Glow {
@@ -199,9 +211,102 @@ pub fn bands(from: f32, to: f32, opacity: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
+/// A band of a shadow or a glow: the silhouette grown outward by `grow` points, in opacity
+/// `alpha`, with its square corners rounded by `round` points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OuterBand {
+    pub grow: f32,
+    pub alpha: f32,
+    pub round: f32,
+}
+
+/// Like [`bands`], for what lies outside a shape, where nothing hides the steps: about half a
+/// point wide, fading slowly at both ends as a blur does. All cover alike, so none is so faint
+/// that it is lost in the 256 levels of a screen. Corners stay sharp at `from` and are rounded
+/// by as much as each band grows from there, so the colour at a point only depends on how far it
+/// is from the innermost band and no crease runs out of the corners.
+pub fn outer_bands(from: f32, to: f32, opacity: f32) -> Vec<OuterBand> {
+    let (from, to) = (clamp(from, -1000.0, 1000.0, 0.0), clamp(to, -1000.0, 1000.0, 0.0));
+    let opacity = clamp(opacity, 0.0, 1.0, 0.0);
+    if opacity <= 0.0 {
+        return Vec::new();
+    }
+    let span = (to - from).max(0.0);
+    if span < 0.25 {
+        return vec![OuterBand { grow: (from + to) / 2.0, alpha: opacity, round: 0.0 }];
+    }
+    let n = ((span / 0.5).ceil() as usize).clamp(8, 40);
+    let covered = |m: usize| opacity * m as f32 / n as f32;
+    (1..=n)
+        .map(|m| {
+            // How far in t²(3 − 2t), a blurred edge's coverage, gets to this band's.
+            let c = (m as f32 - 0.5) / n as f32;
+            let t = 0.5 - ((1.0 - 2.0 * c).asin() / 3.0).sin();
+            let round = span * (1.0 - t);
+            let (before, after) = (1.0 - covered(m - 1), 1.0 - covered(m));
+            let alpha = if before > 0.0 { (1.0 - after / before).clamp(0.0, 1.0) } else { 1.0 };
+            OuterBand { grow: from + round, alpha, round }
+        })
+        .collect()
+}
+
+/// Where to put copies of a silhouette that can't be grown evenly (a see-through picture, a
+/// star) for them to blur it over `blur` points: how far to move each, and its opacity. The offsets fill a
+/// disc evenly, so every edge fades, also those inside the picture.
+pub fn blurred_copies(blur: f32, opacity: f32) -> Vec<((f32, f32), f32)> {
+    let (radius, opacity) = (clamp(blur, 0.0, MAX_BLUR, 0.0) / 2.0, clamp(opacity, 0.0, 1.0, 0.0));
+    if opacity <= 0.0 {
+        return Vec::new();
+    }
+    if radius < 0.125 {
+        return vec![((0.0, 0.0), opacity)];
+    }
+    let n = ((radius * 4.0).ceil() as usize).clamp(12, 40);
+    // Equal copies: as opaque together as asked, whatever the order. None is fully opaque, or it
+    // would show alone.
+    let alpha = 1.0 - (1.0 - opacity.min(0.98)).powf(1.0 / n as f32);
+    // Turning by the golden angle spreads the points evenly.
+    const TURN: f32 = 2.399_963;
+    (0..n)
+        .map(|i| {
+            let (r, a) = (radius * ((i as f32 + 0.5) / n as f32).sqrt(), TURN * i as f32);
+            ((r * a.cos(), r * a.sin()), alpha)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outer_bands_fade_evenly_to_the_requested_opacity() {
+        for (from, to, o) in [(-2.0, 2.0, 0.4), (-50.0, 50.0, 1.0), (0.0, 8.0, 0.6)] {
+            let b = outer_bands(from, to, o);
+            assert!(b.iter().all(|b| b.grow > from && b.grow < to && (b.grow - b.round - from).abs() < 1e-3));
+            let mut covered = 0.0;
+            for band in &b {
+                let next = covered + (1.0 - covered) * band.alpha;
+                assert!(next >= covered && next - covered < 0.2, "no step is seen: {covered} to {next}");
+                covered = next;
+            }
+            assert!((covered - o).abs() < 1e-3, "{covered} vs {o}");
+        }
+        assert_eq!(outer_bands(0.0, 0.0, 0.5), vec![OuterBand { grow: 0.0, alpha: 0.5, round: 0.0 }]);
+        assert!(outer_bands(f32::NAN, f32::INFINITY, f32::NAN).is_empty());
+    }
+
+    #[test]
+    fn blurred_copies_stay_around_the_silhouette() {
+        for (blur, o) in [(4.0, 0.4), (100.0, 0.6)] {
+            let c = blurred_copies(blur, o);
+            assert!(c.iter().all(|((x, y), _)| x.hypot(*y) <= blur / 2.0));
+            let covered = 1.0 - c.iter().map(|(_, a)| 1.0 - a).product::<f32>();
+            assert!((covered - o).abs() < 1e-3, "{covered} vs {o}");
+        }
+        assert_eq!(blurred_copies(0.0, 1.0), vec![((0.0, 0.0), 1.0)]);
+        assert!(blurred_copies(f32::NAN, 0.0).is_empty());
+    }
 
     #[test]
     fn bands_ramp_to_the_requested_opacity() {

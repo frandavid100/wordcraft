@@ -1159,6 +1159,19 @@ fn picture_effects_are_drawn() {
         assert_eq!(draw(see_through, 180.0, shadow(false)).pixel(120, 410), [0, 0, 200, 255]);
         assert_eq!(draw(see_through, 180.0, shadow(true)).pixel(120, 290), [0, 0, 200, 255]);
     }
+    // A blurred one fades without steps, alike beside an edge and around a corner.
+    let blurred = |blur| Shadow { color: Rgb::BLACK, blur, distance: 0.0, ..below };
+    let blurred = |blur| PicFx::default().with_effects(ShapeEffects { shadow: Some(blurred(blur)), ..Default::default() });
+    let img = draw(false, 0.0, blurred(40.0));
+    let side: Vec<u8> = (201..222).map(|x| img.pixel(x, 350)[0]).collect();
+    assert!(side.windows(2).all(|p| p[0] <= p[1] && p[1] - p[0] <= 13), "{side:?}");
+    // 32 pt from the innermost silhouette, whose corner is at (180, 380).
+    let (beside, around) = (img.pixel(211, 350)[0], img.pixel(202, 402)[0]);
+    assert!(beside > 100 && beside < 250 && beside.abs_diff(around) <= 6, "{beside} {around}");
+    // That of a see-through picture also fades at the edges inside it.
+    let img = draw(true, 0.0, blurred(20.0));
+    let (near, far) = (img.pixel(147, 350)[0], img.pixel(143, 350)[0]);
+    assert!(near < far && far < 255 && img.pixel(138, 350) == white, "{near} {far}");
     let glow = Glow { color: Rgb(0, 0, 200), size: 20.0, transparency: 0.0 };
     let img = draw(false, 0.0, PicFx::default().with_effects(ShapeEffects { glow: Some(glow), ..Default::default() }));
     let (near, far) = (img.pixel(205, 350), img.pixel(215, 350));

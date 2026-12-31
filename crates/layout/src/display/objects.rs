@@ -666,15 +666,16 @@ pub(super) fn picture_draws(doc: &Document, rect: Rect, image: Draw, spin: Spin)
 }
 
 /// The shadow and glow of the picture `image` in `rect`, behind it: bands of its silhouette, like
-/// a shape's. A see-through picture's silhouette is the picture itself in one colour. Nothing for
-/// a vector drawing or a picture that can't be read.
+/// a shape's. A see-through picture's silhouette is the picture itself in one colour, and its
+/// shadow several of them a little apart. Nothing for a vector drawing or a picture that can't be read.
 fn picture_silhouettes(doc: &Document, rect: Rect, image: &Draw, effects: &wordcraft_doc::effects::ShapeEffects, out: &mut Vec<Draw>) {
-    use wordcraft_doc::{effects::bands, picfx::Recolor};
+    use wordcraft_doc::{connector::grown_outline, effects::*, picfx::Recolor};
     let Draw::Image { media, crop, alpha, fx, .. } = image else { return };
     let Some(picture) = doc.media.get(media).and_then(|bytes| wordcraft_geom::picture::probe(bytes).ok()) else { return };
     let see_through = picture.has_alpha() || fx.recolor.clear.is_some();
     let edge = fx.outline.map_or(0.0, |o| o.points() / 2.0);
-    let mut silhouette = |color: Rgb, band: f32, grow: f32, (dx, dy): (f32, f32)| {
+    let mut silhouette = |color: Rgb, band: OuterBand, (dx, dy): (f32, f32)| {
+        let OuterBand { grow, alpha: band, round } = band;
         let g = grow + edge;
         let rect = Rect::new(rect.x - g + dx, rect.y - g + dy, rect.w + 2.0 * g, rect.h + 2.0 * g);
         if rect.w <= 0.0 || rect.h <= 0.0 {
@@ -694,17 +695,38 @@ fn picture_silhouettes(doc: &Document, rect: Rect, image: &Draw, effects: &wordc
                 decorative: true,
             }
         } else {
-            Draw::Fill { rect, color, alpha, text_bg: false }
+            let size = (rect.w - 2.0 * g, rect.h - 2.0 * g);
+            match grown_outline(ShapeKind::Rectangle, None, size, g, round) {
+                (ShapeKind::Rectangle, _) => Draw::Fill { rect, color, alpha, text_bg: false },
+                (kind, corner) => Draw::Shape {
+                    rect,
+                    kind,
+                    fill: Some(Paint::Solid(color, alpha)),
+                    stroke: None,
+                    stroke_width: 0.0,
+                    dash: Vec::new(),
+                    cap: Default::default(),
+                    effects: Default::default(),
+                    corner,
+                },
+            }
         });
     };
     if let Some(s) = effects.shadow {
-        for (grow, alpha) in bands(-s.blur / 2.0, s.blur / 2.0, s.opacity()) {
-            silhouette(s.color, alpha, grow, s.offset());
+        let (dx, dy) = s.offset();
+        for (band, (x, y)) in s.silhouettes(see_through) {
+            silhouette(s.color, band, (dx + x, dy + y));
         }
     }
     if let Some(g) = effects.glow {
-        for (grow, alpha) in bands(0.0, g.size, g.opacity()) {
-            silhouette(g.color, alpha, grow, (0.0, 0.0));
+        if see_through {
+            for (grow, alpha) in bands(0.0, g.size, g.opacity()) {
+                silhouette(g.color, OuterBand { grow, alpha, round: 0.0 }, (0.0, 0.0));
+            }
+        } else {
+            for band in outer_bands(0.0, g.size, g.opacity()) {
+                silhouette(g.color, band, (0.0, 0.0));
+            }
         }
     }
 }
