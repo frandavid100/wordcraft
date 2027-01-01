@@ -241,6 +241,7 @@ impl Session {
             ime_body_epoch: _,
             cache: _,
             layout: _,
+            shared_pages: _,
             typing: _,
             originals: _,
             md_source: _,

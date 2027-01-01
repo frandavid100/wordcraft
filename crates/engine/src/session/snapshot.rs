@@ -130,6 +130,7 @@ impl Session {
             text_box_anchor_epoch: _,
             cache: _,
             layout: _,
+            shared_pages: _,
             // The word being typed, like `column`: valid only while `sel` is where typing left it.
             typing: _,
             originals: _,

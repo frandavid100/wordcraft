@@ -1,3 +1,4 @@
+use wordcraft_doc::{Block, Blocks, Cell, InlineObject, Paragraph, Row};
 use wordcraft_layout::HideDeleted;
 
 use super::doc_state::{Selection, TypedWord, typed_range};
@@ -5,6 +6,65 @@ use super::locale::SYSTEM_LOCALE;
 use super::snapshot_types::LayoutEntry;
 use super::view::DRAFT_WIDTH;
 use super::{Arc, DocLayout, Document, LayoutCache, LayoutOptions, Session, StoryRef, Value, ViewMode};
+
+/// The pages of the document another session's was copied from ([`Session::share_pages`]).
+pub(super) struct SharedPages {
+    doc: Document,
+    pages: Arc<DocLayout>,
+    /// The revision last compared with `doc`, and whether it was the same.
+    seen: Option<(u64, bool)>,
+}
+
+/// Whether two documents are the same but for which fields are locked, which the editor's pages
+/// don't show.
+fn same_but_locks(a: &Document, b: &Document) -> bool {
+    let without_text = |d: &Document| {
+        let mut d = d.clone();
+        d.body.clear();
+        for part in d.parts.values_mut() {
+            part.blocks.clear();
+        }
+        d
+    };
+    same_blocks(&a.body, &b.body)
+        && a.parts.len() == b.parts.len()
+        && a.parts.values().zip(b.parts.values()).all(|(a, b)| same_blocks(&a.blocks, &b.blocks))
+        && without_text(a) == without_text(b)
+}
+
+fn same_blocks(a: &Blocks, b: &Blocks) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Arc::ptr_eq(a, b) || same_block(a, b))
+}
+
+fn same_block(a: &Block, b: &Block) -> bool {
+    match (a, b) {
+        (Block::Para(a), Block::Para(b)) => a == b || unlocked(a) == unlocked(b),
+        (Block::Table(a), Block::Table(b)) => {
+            let same_cell = |(a, b): (&Cell, &Cell)| a.props == b.props && a.controls == b.controls && same_blocks(&a.blocks, &b.blocks);
+            let same_row = |(a, b): (&Row, &Row)| {
+                a.props == b.props
+                    && a.controls == b.controls
+                    && (a.cells.same_as(&b.cells) || a.cells.len() == b.cells.len() && a.cells.iter().zip(b.cells.iter()).all(same_cell))
+            };
+            a.props == b.props
+                && a.grid == b.grid
+                && a.controls == b.controls
+                && a.rows.len() == b.rows.len()
+                && a.rows.iter().zip(&b.rows).all(same_row)
+        }
+        _ => false,
+    }
+}
+
+fn unlocked(p: &Paragraph) -> Paragraph {
+    let mut p = p.clone();
+    for o in &mut p.objects {
+        if let InlineObject::Field { locked, .. } | InlineObject::FieldStart { locked, .. } = o {
+            *locked = false;
+        }
+    }
+    p
+}
 
 impl Session {
     /// The current layout (recomputed when the document or view changed).
@@ -17,11 +77,45 @@ impl Session {
     /// page numbers stored in the document come from (#9871), since Web Layout, Draft and Outline
     /// have one continuous page. The view's own layout stays cached beside it.
     pub(crate) fn page_layout(&mut self) -> Arc<DocLayout> {
+        if let Some(pages) = self.pages_shared() {
+            return pages;
+        }
         let (mode, read_mode) = (self.view.mode, self.view.read_mode);
         (self.view.mode, self.view.read_mode) = (ViewMode::Print, false);
         let l = self.layout();
         (self.view.mode, self.view.read_mode) = (mode, read_mode);
         l
+    }
+
+    /// The pages given by [`Session::share_pages`], while they are this document's.
+    pub(crate) fn pages_shared(&mut self) -> Option<Arc<DocLayout>> {
+        let SharedPages { doc, pages, seen } = self.shared_pages.as_deref_mut()?;
+        let same = match *seen {
+            Some((rev, same)) if rev == self.rev => same,
+            _ => same_but_locks(doc, &self.doc),
+        };
+        *seen = Some((self.rev, same));
+        same.then(|| Arc::clone(pages))
+    }
+
+    /// Lets `copy`, a new session on a copy of this one's document, take its page numbers from
+    /// the pages this one shows while its document stays as it is, field locks aside.
+    pub fn share_pages(&self, copy: &mut Session) {
+        let revisions = copy.revision_layout_options();
+        let deleted = (revisions.hide_deleted, revisions.hide_marked, revisions.deletions_in_balloons);
+        let shown = (copy.view.marks || copy.prefs.marks.hidden, copy.view.field_codes);
+        let fits = |(rev, _, _, mode, spacing, _, proofing, _, hides, numeral, _, shows): &&LayoutEntry| {
+            rev.0 == self.rev
+                && rev.1 == wordcraft_proof::dictionary_generation()
+                && *mode == ViewMode::Print
+                && spacing.is_none()
+                && *proofing == copy.view.proofing
+                && *hides == deleted
+                && *numeral == copy.view.numeral
+                && *shows == shown
+        };
+        copy.shared_pages =
+            self.layout.iter().flatten().find(fits).map(|e| Box::new(SharedPages { doc: self.doc.clone(), pages: Arc::clone(&e.5), seen: None }));
     }
 
     /// Most recently computed layout for the current document revision, if any.
