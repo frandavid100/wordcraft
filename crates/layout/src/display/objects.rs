@@ -208,10 +208,14 @@ pub(super) fn shape_draws(rect: Rect, look: &ShapeLook, opts: &DisplayOptions, o
         return;
     }
     let width = if stroke_width.is_finite() { stroke_width.clamp(0.0, 200.0) } else { 0.75 };
+    if let Some(shadow) = effects.sanitized().shadow.filter(|_| !f.is_ink()) {
+        freeform_shadow(rect, f, &shadow, (fill.is_some(), stroke.map(|_| width.max(0.25))), out);
+    }
     for (path, (pts, closed)) in f.paths.iter().zip(f.placed(rect.x, rect.y, rect.w, rect.h)) {
         let stroke = stroke.filter(|_| !path.no_stroke);
         let fill = fill.as_ref().filter(|_| !path.no_fill);
-        if f.is_ink() || (!closed && fill.is_none()) {
+        // An open line with dashes is a path below, which can have them.
+        if f.is_ink() || (!closed && fill.is_none() && extra.dash == Default::default()) {
             if let Some(color) = stroke {
                 let mut pts: Vec<(f32, f32)> = pts.iter().map(|[x, y]| (*x, *y)).collect();
                 if closed && let Some(first) = pts.first().copied() {
@@ -259,6 +263,37 @@ pub(super) fn shape_draws(rect: Rect, look: &ShapeLook, opts: &DisplayOptions, o
             if let Some(arrow) = path_arrowhead(&points, color, width, extra.end_style) {
                 out.push(arrow);
             }
+        }
+    }
+}
+
+/// The shadow of a freeform at `rect`, behind it: of its closed paths together when `filled`, else
+/// of its lines, `line` points wide. Its points can't be grown evenly, so blurred by copies.
+fn freeform_shadow(
+    rect: Rect,
+    f: &wordcraft_doc::freeform::Freeform,
+    shadow: &wordcraft_doc::effects::Shadow,
+    (filled, line): (bool, Option<f32>),
+    out: &mut Vec<Draw>,
+) {
+    let (dx, dy) = shadow.offset();
+    for (band, (x, y)) in shadow.silhouettes(true) {
+        let mut figure = Vec::new();
+        for (path, (pts, closed)) in f.paths.iter().zip(f.placed(rect.x + dx + x, rect.y + dy + y, rect.w, rect.h)) {
+            let mut pts = pts.iter().map(|[x, y]| (*x, *y));
+            let Some(first) = pts.next() else { continue };
+            if filled && closed && !path.no_fill {
+                figure.push(PathSeg::Move(first.0, first.1));
+                figure.extend(pts.map(|(x, y)| PathSeg::Line(x, y)));
+                figure.push(PathSeg::Close);
+            } else if let Some(width) = line.filter(|_| !filled && !path.no_stroke) {
+                let pts = std::iter::once(first).chain(pts).chain(closed.then_some(first)).collect();
+                out.push(Draw::Ink { pts, color: shadow.color, width, alpha: band.alpha });
+            }
+        }
+        if !figure.is_empty() {
+            let fill = Some(Paint::Solid(shadow.color, band.alpha));
+            out.push(Draw::Path { segs: figure, fill, stroke: None, stroke_width: 0.0, dash: Vec::new(), cap: Default::default() });
         }
     }
 }
