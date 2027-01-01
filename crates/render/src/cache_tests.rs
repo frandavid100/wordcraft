@@ -173,6 +173,28 @@ fn photo_pages_redraw_without_decoding_again() {
     assert_eq!(count(), 7, "drawn again at the same zoom: nothing decoded");
 }
 
+/// An app at rest keeps the decoded pictures of the pages it shows, and only those.
+#[test]
+fn only_the_pictures_of_the_pages_shown_stay_decoded() {
+    let base = jpeg(1200, 900);
+    let mut d = Document::new();
+    let keys: Vec<String> = (0..3u8).map(|i| add_named(&mut d, format!("shown-photo{i}.jpg"), photo(&base, 60 + i))).collect();
+    d.body = keys.iter().map(|k| picture_paragraph(vec![inline_picture(k.clone(), 450.0, 500.0, [0.0; 4])])).collect();
+    let l = wordcraft_layout::layout(&d, &mut wordcraft_layout::LayoutCache::new(), &wordcraft_layout::LayoutOptions::default());
+    let opts = RenderOptions::default();
+    let srcs: Vec<_> = keys.iter().map(|k| d.media[k].clone()).collect();
+    let draw = || {
+        let before: Vec<usize> = srcs.iter().map(decodes).collect();
+        l.pages[..3].iter().for_each(|p| drop(render_page(&d, p, 1.0, &opts)));
+        srcs.iter().zip(before).map(|(s, b)| decodes(s) - b).collect::<Vec<_>>()
+    };
+    assert_eq!(draw(), [1, 1, 1]);
+    super::PageDraws::keep_only_pictures_of(&d, [super::PageDraws::of(&d, &l.pages[1], &opts)].iter());
+    assert_eq!(draw(), [1, 0, 1], "the page shown is drawn again without decoding");
+    super::PageDraws::keep_only_pictures_of(&Document::new(), std::iter::empty());
+    assert_eq!(draw(), [0, 0, 0], "another document's pictures stay");
+}
+
 /// The same picture drawn by several renders at once (a header photo on pages rendered side by
 /// side, and the whole page beside a part of it at the same zoom) is decoded once; the others wait for it.
 #[test]

@@ -38,6 +38,7 @@ pub(crate) struct Key {
     pub(crate) joined: Option<(u32, bool)>,
 }
 
+#[derive(Clone)]
 pub(crate) struct StylesEnv {
     styles: std::sync::Weak<wordcraft_doc::styles::StyleSheet>,
     numbering: std::sync::Weak<wordcraft_doc::numbering::Numbering>,
@@ -75,6 +76,18 @@ pub struct LayoutCache {
 impl LayoutCache {
     pub fn new() -> Self {
         Self::default()
+    }
+    /// A cache for a copy of the document: it has the paragraphs laid out here, not copies of them,
+    /// so the copy only takes the room and the time of what changes in it.
+    pub fn shared(&self) -> Self {
+        Self {
+            paras: self.paras.clone(),
+            measures: self.measures.clone(),
+            env: self.env,
+            styles_env: self.styles_env.clone(),
+            styleref: self.styleref.clone(),
+            ..Self::default()
+        }
     }
     pub fn len(&self) -> usize {
         self.paras.len()
