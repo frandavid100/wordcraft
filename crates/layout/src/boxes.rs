@@ -274,10 +274,17 @@ fn early_floats(
 }
 
 /// Where across an object in a table cell goes: only one placed by an offset is moved, when its
-/// box crosses the outer cell edge. Cell text margins and wrap distances do not move the object.
+/// box crosses the outer cell edge. One in front of the text stays where its offset puts it, and
+/// so does one behind it unless it is all to the left of the cell: page-wide backgrounds and
+/// photos of the next column are anchored in cells so (57 of 10,000 published documents). Cell
+/// text margins and wrap distances do not move the object.
 fn in_its_cell(r: Rect, float: &Float, left: f32, right: f32) -> f32 {
-    let moves = !float.outside_cell && float.h_align.is_none() && float.wrap != Wrap::InFrontOfText;
-    if moves { keep_in_cell(r.x, r.w, left, right) } else { r.x }
+    let stays = match float.wrap {
+        Wrap::InFrontOfText => true,
+        Wrap::BehindText => r.right() > left,
+        _ => false,
+    };
+    if stays || float.outside_cell || float.h_align.is_some() { r.x } else { keep_in_cell(r.x, r.w, left, right) }
 }
 
 /// Whether `story` is a header in a document of Word 2010's layout or older (compatibility mode

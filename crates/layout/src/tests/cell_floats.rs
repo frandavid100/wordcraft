@@ -106,6 +106,25 @@ fn cell_letterhead_pulls_an_outside_picture_to_the_outer_left_edge() {
     }
 }
 
+/// A picture behind the text stays where its offset puts it when it only crosses the cell's edges,
+/// or is past its right one: a background as wide as the page, or a photo under the next column.
+#[test]
+fn a_picture_behind_the_text_crosses_the_edges_of_its_cell() {
+    for (w, offset) in [(600.0, -60.0), (150.0, 240.0), (300.0, 100.0)] {
+        let mut d = Document::from_text("Body");
+        let mut t = Table::new(1, 2, 468.0);
+        let mut p = Paragraph::default();
+        p.insert_object(0, picture("background", w, 40.0, offset, 2.0, Wrap::BehindText, 9.0), &Default::default()).unwrap();
+        t.rows[0].cells[0].blocks = vec![wordcraft_doc::para_block(p)];
+        d.insert_block(StoryRef::Body, &Path::top(0), Block::Table(t)).unwrap();
+        let layout = lay(&d);
+        let placed =
+            layout.pages[0].items.iter().find_map(|p| if let Placed::Object { rect, origin, .. } = p { Some((*rect, *origin)) } else { None });
+        let (rect, origin) = placed.unwrap();
+        assert!((rect.x - origin.x - offset).abs() < 0.5, "{w} wide at {offset}: {rect:?}, origin {origin:?}");
+    }
+}
+
 /// Confinement follows the particular cell, including asymmetric margins and RTL column
 /// mirroring (cell margins themselves stay on the sides they name).
 #[test]
@@ -117,7 +136,7 @@ fn cell_float_outer_edges_include_asymmetric_and_mirrored_margins() {
             t.props.bidi_visual = rtl;
             t.props.cell_margins = Some([0.0, 12.0, 0.0, 3.0]);
             let mut p = Paragraph::default();
-            p.insert_object(0, picture("logo", 40.0, 20.0, offset, 2.0, Wrap::BehindText, 9.0), &Default::default()).unwrap();
+            p.insert_object(0, picture("logo", 40.0, 20.0, offset, 2.0, Wrap::Square, 9.0), &Default::default()).unwrap();
             t.rows[0].cells[1].blocks = vec![wordcraft_doc::para_block(p)];
             d.insert_block(StoryRef::Body, &Path::top(0), Block::Table(t)).unwrap();
             let layout = lay(&d);
