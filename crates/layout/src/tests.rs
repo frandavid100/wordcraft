@@ -10803,6 +10803,24 @@ fn runs_on_to_the_next_page(width: f32) {
     );
 }
 
+/// The borders around the page aren't text a table placed on it would cover: a table as tall as
+/// the page stays with the empty paragraphs above it, rather than leave a page blank.
+#[test]
+fn a_floating_table_stays_on_a_page_with_borders() {
+    use wordcraft_doc::para::Anchor;
+    use wordcraft_doc::props::{Border, Borders, TableFloat};
+    for bordered in [false, true] {
+        let mut d = Document::from_text("\n\nAfter the table.");
+        let (page, top) = (d.last_section.text_height(), d.last_section.margin_top);
+        let mut t = Table::new(1, 1, 144.0);
+        t.rows[0].props.height = Some(page - 10.0);
+        t.props.float = Some(TableFloat { h_rel: Anchor::Margin, v_rel: Anchor::Page, y: top + 15.0, ..Default::default() });
+        d.body.insert(2, Arc::new(Block::Table(t)));
+        d.last_section.page_borders = bordered.then(|| Borders::box_(Border { space: 90.0, ..Border::single(1.0) }));
+        assert_eq!(lay(&d).pages.len(), 1, "borders {bordered}");
+    }
+}
+
 /// #2359 review: a narrow paragraph-anchored table near the page bottom moves whole to the next
 /// page so the text after it still wraps beside it, instead of running on with an empty column.
 #[test]

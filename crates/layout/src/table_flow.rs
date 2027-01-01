@@ -1247,7 +1247,7 @@ fn place_floating_table(
                     }
                     continue;
                 }
-            } else if pb.y + h > pb.bottom + 0.01 && pb.page().is_some_and(|page| page.items.iter().any(|item| placed_intersects(item, &r))) {
+            } else if pb.y + h > pb.bottom + 0.01 && covers_text(pb, |item| placed_intersects(item, &r)) {
                 pb.advance(block, body_top);
                 continue;
             }
@@ -1256,12 +1256,9 @@ fn place_floating_table(
         // its paragraph, however little, pushes the paragraphs it meets below it too, as in Word, but
         // not a table: pushing one down can take the anchor, and the raised table with it, to
         // another page.
-        let rewrap = pb.page().is_some_and(|page| match f.v_rel {
-            Anchor::Page | Anchor::Margin => page.items.iter().any(|item| placed_intersects(item, &area) || empty_line_in(item, &area)),
-            _ => {
-                raised
-                    && page.items.iter().any(|item| matches!(item, Placed::Lines { path, .. } if path.0.len() == 1) && placed_intersects(item, &area))
-            }
+        let rewrap = covers_text(pb, |item| match f.v_rel {
+            Anchor::Page | Anchor::Margin => placed_intersects(item, &area) || empty_line_in(item, &area),
+            _ => raised && matches!(item, Placed::Lines { path, .. } if path.0.len() == 1) && placed_intersects(item, &area),
         });
         if let Some(pg) = pb.page() {
             let mut y = r.y;
@@ -1293,6 +1290,12 @@ fn below_tables_before(mut r: Rect, dist_top: f32, boxes: &[Rect]) -> Rect {
         r.y = below + dist_top;
     }
     r
+}
+
+/// Whether `meets` something of the text on the page: not its borders, which its items start with.
+fn covers_text(pb: &mut PageBuilder, meets: impl Fn(&Placed) -> bool) -> bool {
+    let borders = pb.page_items_start;
+    pb.page().is_some_and(|page| page.items.iter().skip(borders).any(meets))
 }
 
 /// Whether `item` is an empty body paragraph whose line starts inside `rect`: Word moves its
