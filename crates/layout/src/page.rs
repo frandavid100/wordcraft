@@ -1,10 +1,11 @@
-use super::boxes::{BoxInput, BoxLayout, Joint, box_rules, layout_box};
+use super::boxes::{BoxInput, BoxLayout, Joint, box_rules, box_shadow, layout_box};
 use super::ctx::{Ctx, with_pin};
 use super::floats::{EarlyFloats, WrapArea};
 use super::notes::{NOTE_SEP, NOTE_SEP_W, NoteBox, NoteSeps, v_span};
 use super::placed::Placed;
 use super::reuse::{same_items, same_page};
 use super::{Block, Border, FloatAlign, Page, ParaLayout, Rect, SectionProps, StoryRef};
+use wordcraft_doc::section::PageBorderPages;
 
 /// Where the body paragraph being placed goes across when its text frame keeps it in the flow:
 /// its left edge on an odd and on an even page, and its width (`None`: the column's).
@@ -147,14 +148,24 @@ pub(crate) struct ColumnLines {
     first_block: usize,
 }
 
-/// Page borders, measured from the page edge (Word's default), so they surround the header,
-/// footer and line numbers. The first items of every printed page.
-pub(crate) fn page_border_rules(s: &SectionProps) -> Vec<Placed> {
+/// Page borders, measured from the page edge or from the text in `body`. Around the edge they
+/// surround the header, footer and line numbers. The first items of every printed page that has
+/// them.
+pub(crate) fn page_border_rules(s: &SectionProps, body: Rect) -> Vec<Placed> {
     let mut v = Vec::new();
     if let Some(b) = &s.page_borders {
-        let sp = |e: &Option<Border>| e.map(|x| x.space).unwrap_or(24.0);
-        let (x0, x1, y0, y1) = (sp(&b.left), s.page_w - sp(&b.right), sp(&b.top), s.page_h - sp(&b.bottom));
+        // A side the section leaves out stands where the text ends, or at Word's usual distance.
+        let from_text = s.page_border_place.from_text;
+        let sp = |e: &Option<Border>| e.map_or(if from_text { 0.0 } else { 24.0 }, |x| x.space);
+        let (x0, x1, y0, y1) = if from_text {
+            (body.x - sp(&b.left), body.right() + sp(&b.right), body.y - sp(&b.top), body.bottom() + sp(&b.bottom))
+        } else {
+            (sp(&b.left), s.page_w - sp(&b.right), sp(&b.top), s.page_h - sp(&b.bottom))
+        };
         box_rules(&mut v, (x0, y0, x1, y1), [b.top, b.bottom, b.left, b.right], [false; 2]);
+        if s.page_border_place.shadow {
+            box_shadow(&mut v, (x0, y0, x1, y1), [b.top, b.bottom, b.right]);
+        }
     }
     v
 }
@@ -615,7 +626,15 @@ impl PageBuilder<'_> {
         let body = Rect::new(s.margin_left + s.gutter, body_top, s.text_width(), (bottom - body_top).max(36.0));
         let mut decor = Vec::new();
         if !self.web {
-            decor = page_border_rules(s);
+            let first = self.pages.last().is_none_or(|p| !p.sect_frames.iter().any(|(i, _)| *i == self.sect_idx));
+            let here = match s.page_border_place.pages {
+                PageBorderPages::All => true,
+                PageBorderPages::First => first,
+                PageBorderPages::NotFirst => !first,
+            };
+            if here {
+                decor = page_border_rules(s, body);
+            }
         }
         self.page_items_start = decor.len();
         self.block_marks.clear();

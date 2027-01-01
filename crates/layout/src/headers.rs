@@ -5,6 +5,7 @@ use super::floats::{AreaKind, WrapArea, floating};
 use super::flow::again;
 use super::page::{PageBuilder, PageFrame, footer_height, page_border_rules};
 use super::placed::{HfSlot, Placed};
+use super::reuse::same_items;
 use super::{
     Arc, Block, Document, HashMap, HashSet, HeaderSet, InlineObject, Page, Paragraph, Path, Rect, SectionProps, SectionStart, StoryRef, ViewMode,
     fields, styleref, work,
@@ -605,13 +606,30 @@ pub(crate) fn headers_footers(
             page.footer = behind.into_iter().chain(items).chain(front).collect();
             page.footer_story = Some(id);
         }
+        surround_headers(page, sect, &ctx.doc.settings);
     }
     ctx.fields.styleref = None;
 }
 
+/// Page borders measured from the text go around the page's header and footer too, unless the
+/// document leaves them out.
+fn surround_headers(page: &mut Page, s: &SectionProps, settings: &wordcraft_doc::Settings) {
+    let header = page.header_story.is_some() && !settings.page_borders_below_header;
+    let footer = page.footer_story.is_some() && !settings.page_borders_above_footer;
+    if !s.page_border_place.from_text || s.page_borders.is_none() || !(header || footer) {
+        return;
+    }
+    let rules = page_border_rules(s, page.body);
+    if let Some(drawn) = page.items.get_mut(..rules.len()).filter(|i| same_items(i, &rules)) {
+        let top = if header { s.header.min(page.body.y) } else { page.body.y };
+        let bottom = if footer { (s.page_h - s.footer).max(page.body.bottom()) } else { page.body.bottom() };
+        drawn.clone_from_slice(&page_border_rules(s, Rect { y: top, h: bottom - top, ..page.body }));
+    }
+}
+
 /// Mirrored margins: even pages have the inside margin (and gutter) on the right, so their
-/// header, text, notes and footer move to start at the outside margin. Page borders, measured
-/// from the page edge, stay.
+/// header, text, notes and footer move to start at the outside margin. Page borders measured
+/// from the page edge stay.
 pub(crate) fn mirror_even_pages(pages: &mut [Page], sections: &[(usize, &SectionProps)]) {
     for page in pages.iter_mut().filter(|p| p.number % 2 == 0) {
         let Some((_, s)) = sections.get(page.section) else { continue };
@@ -619,7 +637,9 @@ pub(crate) fn mirror_even_pages(pages: &mut [Page], sections: &[(usize, &Section
         if dx.abs() < 0.001 || !dx.is_finite() {
             continue;
         }
-        let borders = page_border_rules(s).len();
+        let rules = page_border_rules(s, page.body);
+        let borders =
+            if !s.page_border_place.from_text && page.items.get(..rules.len()).is_some_and(|i| same_items(i, &rules)) { rules.len() } else { 0 };
         for it in page.items.iter_mut().skip(borders).chain(page.header.iter_mut()).chain(page.footer.iter_mut()) {
             it.translate(dx, 0.0);
         }

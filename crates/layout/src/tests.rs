@@ -28941,3 +28941,60 @@ fn turned_text_asks_a_column_for_its_lines_height() {
     assert!(turned[2].0 - turned[0].0 < upright[2].0 - upright[0].0 + 0.1);
     assert!((turned[1].0 - upright[1].0) > 1.0, "the other columns give nothing up: {turned:?} {upright:?}");
 }
+
+/// Page borders stand on the pages their section asks for, around the paper or around its text.
+#[test]
+fn page_borders_stand_where_the_section_says() {
+    use wordcraft_doc::section::{PageBorderPages, PageBorderPlace};
+    crate::test_fonts();
+    let mut d = Document::from_text("one\ntwo\nthree");
+    for i in 1..3 {
+        d.para_mut(StoryRef::Body, &Path::top(i)).unwrap().props.page_break_before = Some(true);
+    }
+    let line = wordcraft_doc::props::Border { space: 10.0, ..wordcraft_doc::props::Border::single(1.0) };
+    d.last_section.page_borders = Some(wordcraft_doc::props::Borders::box_(line));
+    let mut tops = |from_text, pages| -> Vec<Option<f32>> {
+        d.last_section.page_border_place = PageBorderPlace { from_text, pages, ..Default::default() };
+        let top = |p: &Arc<Page>| p.items.iter().filter_map(|i| if let Placed::Rule { y0, .. } = i { Some(*y0) } else { None }).reduce(f32::min);
+        lay(&d).pages.iter().map(top).collect()
+    };
+    assert!(tops(false, PageBorderPages::All).iter().all(Option::is_some));
+    assert_eq!(tops(false, PageBorderPages::First).iter().map(Option::is_some).collect::<Vec<_>>(), [true, false, false]);
+    assert_eq!(tops(false, PageBorderPages::NotFirst).iter().map(Option::is_some).collect::<Vec<_>>(), [false, true, true]);
+    let (paper, text) = (tops(false, PageBorderPages::All)[0].unwrap(), tops(true, PageBorderPages::All)[0].unwrap());
+    assert!(paper < text && text < d.last_section.margin_top, "{paper} {text}");
+    // Around the text, they go around its header as well, unless the document says not to.
+    let head = vec![wordcraft_doc::para_block(wordcraft_doc::Paragraph::with_text("header", Default::default()))];
+    d.last_section.headers.default = Some(d.add_part(wordcraft_doc::PartKind::Header, head));
+    d.last_section.page_border_place = PageBorderPlace { from_text: true, ..Default::default() };
+    let top = |d: &Document| {
+        lay(d).pages[0].items.iter().filter_map(|i| if let Placed::Rule { y0, .. } = i { Some(*y0) } else { None }).reduce(f32::min).unwrap()
+    };
+    assert!(top(&d) < d.last_section.header);
+    d.settings.page_borders_below_header = true;
+    assert_eq!(top(&d), text);
+}
+
+/// A box with a shadow draws it past its right side and below it.
+#[test]
+fn a_boxs_shadow_lies_right_of_it_and_below() {
+    crate::test_fonts();
+    let mut d = Document::from_text("in a box");
+    let line = wordcraft_doc::props::Border { space: 4.0, ..wordcraft_doc::props::Border::single(1.0) };
+    let mut edges = |shadow| {
+        let borders = wordcraft_doc::props::Borders::box_(line);
+        let props = &mut d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props;
+        (props.borders, props.box_shadow) = (Some(borders), Some(shadow));
+        let l = lay(&d);
+        let rules: Vec<_> = l.pages[0]
+            .items
+            .iter()
+            .filter_map(|i| if let Placed::Rule { x0, y0, x1, y1, .. } = i { Some([*x0, *y0, *x1, *y1]) } else { None })
+            .collect();
+        let end = |f: fn(f32, f32) -> f32, k: usize| rules.iter().map(|r| r[k]).reduce(f).unwrap();
+        [end(f32::min, 0), end(f32::min, 1), end(f32::max, 2), end(f32::max, 3)]
+    };
+    let (plain, shadow) = (edges(false), edges(true));
+    assert_eq!(plain[..2], shadow[..2]);
+    assert!(shadow[2] > plain[2] && shadow[3] > plain[3], "{plain:?} {shadow:?}");
+}

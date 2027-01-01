@@ -1296,6 +1296,9 @@ pub(crate) fn push_para(
         let by = bb.map_or(bottom, |t| y + h + t.space + t.full_width() / 2.0);
         // Open at the top where it goes on over the shared line.
         box_rules(items, (cl, ty, cr, by), [tb, bb, b.left, b.right], [e.joined[0] || shared, e.joined[1]]);
+        if pl.rp.box_shadow {
+            box_shadow(items, (cl, ty, cr, by), [tb, bb, b.right]);
+        }
     }
     y + h
 }
@@ -1380,5 +1383,21 @@ pub(crate) fn box_rules(items: &mut Vec<Placed>, (x0, y0, x1, y1): (f32, f32, f3
             let end = |o: Option<Border>, joined: bool| if joined { 0.0 } else { half(&o.unwrap_or(t)) };
             items.push(Placed::Rule { x0: x, y0: y0 - end(top, joined[0]), x1: x, y1: y1 + end(bottom, joined[1]), border: t });
         }
+    }
+}
+
+/// The shadow of a box with its sides at `x0, y0, x1, y1`: a line as wide as the border, along
+/// its right side and below it.
+pub(crate) fn box_shadow(items: &mut Vec<Placed>, (x0, y0, x1, y1): (f32, f32, f32, f32), [top, bottom, right]: [Option<Border>; 3]) {
+    let [right, bottom] = [right, bottom].map(|s| s.filter(Border::is_visible));
+    let line = |s: Border| Border { style: wordcraft_doc::props::BorderStyle::Single, width: display::rule_width(&s), ..s };
+    let (across, down) = (right.map_or(0.0, |s| line(s).width), bottom.map_or(0.0, |s| line(s).width));
+    if let Some(s) = bottom.map(line) {
+        items.push(Placed::Rule { x0: x0 + down / 2.0, y0: y1 + down, x1: x1 + across * 1.5, y1: y1 + down, border: s });
+    }
+    if let Some(s) = right.map(line) {
+        // One going on from the paragraph above starts where that one's ends.
+        let y0 = if top.is_some() { y0 } else { y0 - across / 2.0 };
+        items.push(Placed::Rule { x0: x1 + across, y0: y0 + across / 2.0, x1: x1 + across, y1: y1 + down * 1.5, border: s });
     }
 }
