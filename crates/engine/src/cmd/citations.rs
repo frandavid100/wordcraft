@@ -31,8 +31,8 @@ pub(crate) use generated::{caption_entries, generated_list};
 pub use generated::{figures_instr, update_generated};
 pub(super) use generated::{is_list_entry, wrapped_list};
 pub use render::{cite, entry, is_thesis};
+pub use sources::{arrange, citation_at, citation_counts, citation_text, source_label, update_citations};
 use sources::{citation, sources};
-pub use sources::{citation_at, citation_counts, citation_text, source_label, update_citations};
 pub use styles::{Cite, CiteStyle, Name, Names, Order, STYLES, find_style, style};
 
 /// Whether `p` is the title/field paragraph of a generated list (bibliography, index, table of

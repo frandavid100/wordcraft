@@ -1233,3 +1233,21 @@ fn every_kind_of_source_has_its_form() {
         assert_eq!(es(src, name), expected, "{name}");
     }
 }
+
+#[test]
+fn one_citation_lists_its_sources_as_the_style_does() {
+    let mut s = Session::new(Document::from_text("x"));
+    for (author, year) in [("Zola, Émile", "1890"), ("Adams, John", "2001")] {
+        s.run("references.sources", &json!({"add": {"kind": "book", "author": author, "title": "T", "year": year}})).unwrap();
+    }
+    let tags: Vec<String> = s.doc.sources.iter().map(|x| x.tag.clone()).collect();
+    let items = |s: &Session| {
+        let mut items: Vec<CiteRef> = tags.iter().map(|tag| CiteRef { tag: tag.clone(), ..Default::default() }).collect();
+        arrange(s, &mut items);
+        items.into_iter().map(|item| item.tag).collect::<Vec<_>>()
+    };
+    assert_eq!(items(&s), [tags[1].clone(), tags[0].clone()]);
+    s.run("references.citation", &json!({"tag": tags[0]})).unwrap();
+    s.run("references.citationStyle", &json!({"style": "IEEE"})).unwrap();
+    assert_eq!(items(&s), tags);
+}

@@ -390,6 +390,12 @@ pub fn update_citations(s: &mut Session) -> Result<(), CmdError> {
     update_generated(s)
 }
 
+/// Put the sources of one citation in the order the style lists them: by name, or by number.
+pub fn arrange(s: &Session, items: &mut [CiteRef]) {
+    let order = bib_order(&s.doc, style(&s.bib_style), crate::cmd::default_lang(s));
+    items.sort_by_cached_key(|item| order.iter().position(|&i| s.doc.sources.get(i).is_some_and(|x| x.tag == item.tag)).unwrap_or(usize::MAX));
+}
+
 /// What each CITATION field of the document should show, in reading order. Not one that cites a
 /// source the document doesn't have.
 fn rendered(s: &Session) -> Vec<(StoryRef, Path, usize, String)> {
