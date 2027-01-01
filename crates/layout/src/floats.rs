@@ -163,7 +163,9 @@ pub(crate) fn drawn_size(ctx: &mut Ctx, frame: Option<&PageFrame>, o: &InlineObj
     let own = |v: f32| wordcraft_geom::finite(v).clamp(0.0, 4000.0);
     let (w, h) = frame.map_or((own(w), own(h)), |f| relative_size(f, float, own(w), own(h)));
     let w = match (o, frame) {
-        (InlineObject::Shape { story: Some(id), extra, .. }, Some(f)) if !extra.warped() => crate::textbox::fitted_width(ctx, *id, w, f.sect.text_width()),
+        (InlineObject::Shape { story: Some(id), extra, .. }, Some(f)) if !extra.warped() => {
+            crate::textbox::fitted_width(ctx, *id, w, f.sect.text_width())
+        }
         _ => w,
     };
     let fitted = ctx.float_height(o, w, h);

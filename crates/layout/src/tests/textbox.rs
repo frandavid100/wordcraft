@@ -427,7 +427,15 @@ fn turned_letters(warp: Option<&str>, deg: f32, size: f32, grouped: bool) -> Vec
         extra: wordcraft_doc::connector::ShapeExtra { warp: warp.and_then(wordcraft_doc::wordart::TextWarp::new), ..Default::default() },
     };
     let object = if grouped {
-        InlineObject::Group { w: 200.0, h: 60.0, float, ch_w: 200.0, ch_h: 60.0, children: vec![GroupChild { x: 0.0, y: 0.0, obj: member }], canvas: None }
+        InlineObject::Group {
+            w: 200.0,
+            h: 60.0,
+            float,
+            ch_w: 200.0,
+            ch_h: 60.0,
+            children: vec![GroupChild { x: 0.0, y: 0.0, obj: member }],
+            canvas: None,
+        }
     } else {
         member
     };

@@ -107,7 +107,8 @@ impl<'a> ItemDisplay<'a> {
             let page = self.page;
             let on_page = [&page.header, &page.footer, &page.items].into_iter().any(|v| v.as_ptr_range().contains(&std::ptr::from_ref(it)));
             if w.lines.first().is_some_and(|l| std::ptr::eq(*l, it)) {
-                let text = WarpedText { doc: self.doc, lines: &w.lines, rect: w.rect, spin: w.spin, warp: &w.warp, opts, authors: &self.authors, alpha: ba };
+                let text =
+                    WarpedText { doc: self.doc, lines: &w.lines, rect: w.rect, spin: w.spin, warp: &w.warp, opts, authors: &self.authors, alpha: ba };
                 warped_text(text, &mut out);
             } else if !on_page {
                 // Not one of the page's own items: drawn on its own, as before.
