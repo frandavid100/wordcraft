@@ -216,6 +216,21 @@ fn merged_min_height(t: &Table, ri: usize, g: usize) -> Option<f32> {
     (k > ri + 1).then_some(total)
 }
 
+/// The minimum heights that the rows of a vertical merge from row `ri` state, when its last row
+/// states one: the merge's text would only make that row taller, and turned text never does that
+/// to a row with a minimum height.
+fn merge_ends_in_min_row(t: &Table, ri: usize, g: usize) -> Option<f32> {
+    let starts = t.cell_at_grid(ri, g).and_then(|ci| t.rows.get(ri)?.cells.get(ci)).is_some_and(|c| c.props.vmerge == VMerge::Restart);
+    let min = |r: &Row| r.props.height.filter(|h| h.is_finite() && *h > 0.0 && r.props.height_rule == HeightRule::AtLeast);
+    let (mut total, mut last, mut k) = (min(t.rows.get(ri)?).unwrap_or(0.0), None, ri + 1);
+    while let Some(r) = t.rows.get(k).filter(|r| starts && row_continues_vmerge(r, g)) {
+        last = min(r);
+        total += last.unwrap_or(0.0);
+        k += 1;
+    }
+    last.map(|_| total)
+}
+
 /// The number of grid columns of `t` ([`Table::cols`]), which walks every row (each row counted
 /// as a step of [`crate::work`]).
 fn grid_cols(t: &Table) -> usize {
@@ -1417,7 +1432,7 @@ fn layout_rows(
                 // at 0.3 cm). Otherwise they get the length the text needs unwrapped and the row
                 // grows to fit. The second pass lays them out again if the row ends up taller.
                 let snap = (ctx.counters.clone(), ctx.eq_count);
-                let merged = merged_min_height(t, ri, g);
+                let merged = merged_min_height(t, ri, g).or_else(|| merge_ends_in_min_row(t, ri, g));
                 let preferred = merged.or(row.props.height.filter(|h| h.is_finite() && *h > 0.0)).map(|h| h.clamp(4.0, TURNED_LIMIT));
                 let at_least = merged.is_some() || row.props.height_rule == HeightRule::AtLeast;
                 let wrapped = preferred.filter(|_| !ctx.boxes.inside() && at_least);

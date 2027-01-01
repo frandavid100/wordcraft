@@ -1005,7 +1005,10 @@ fn border_group(doc: &Document, a: &Paragraph, b: &Paragraph, table: Option<&wor
         return false;
     }
     let b = doc.styles.resolve_para_in(&b.props, table);
-    a.borders == b.borders && a.indent_left == b.indent_left && a.indent_right == b.indent_right
+    // The box goes as far left as a hanging first line, so a hanging paragraph joins one without
+    // indents (the page counts and breaks Word saved).
+    let left = |p: &wordcraft_doc::resolve::ResolvedPara| p.indent_left + p.indent_first.min(0.0);
+    a.borders == b.borders && (left(&a) - left(&b)).abs() < 0.01 && a.indent_right == b.indent_right
 }
 
 /// Whether paragraph `i` of `blocks` and the one at `j` are of one border group.

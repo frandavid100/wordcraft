@@ -4054,6 +4054,42 @@ fn a_bordered_paragraph_before_an_empty_section_ending_one_keeps_its_bottom_bord
     assert_eq!(rules, 2, "AAA draws its top and bottom rules");
 }
 
+/// A hanging paragraph's box starts at its first line, so it joins one that starts there too.
+#[test]
+fn a_hanging_paragraph_joins_the_box_before_it() {
+    crate::test_fonts();
+    let orange = wordcraft_doc::props::Rgb(0xFF, 0xC0, 0);
+    let border = Border { color: Some(orange), ..Border::single(3.0) };
+    let rules = |left: f32| {
+        let mut d = Document::from_text("AAA\nBBB\nCCC");
+        for i in [0, 1] {
+            d.para_mut(StoryRef::Body, &Path::top(i)).unwrap().props.borders =
+                Some(Borders { top: Some(border), bottom: Some(border), ..Default::default() });
+        }
+        let hanging = d.para_mut(StoryRef::Body, &Path::top(1)).unwrap();
+        (hanging.props.indent_left, hanging.props.indent_first) = (Some(left), Some(-18.0));
+        let l = lay(&d);
+        l.pages[0].items.iter().filter(|i| matches!(i, Placed::Rule { border, .. } if border.color == Some(orange))).count()
+    };
+    assert_eq!(rules(18.0), 2, "one box");
+    assert_eq!(rules(36.0), 4, "two boxes");
+}
+
+/// An empty paragraph that only closes a section before a new page doesn't start one itself.
+#[test]
+fn page_break_before_does_nothing_where_a_section_only_closes() {
+    use wordcraft_doc::section::SectionStart;
+    crate::test_fonts();
+    for (text, start, pages) in [("", SectionStart::NextPage, 2), ("Text", SectionStart::NextPage, 3), ("", SectionStart::Continuous, 2)] {
+        let mut d = Document::from_text(&format!("AAA\n{text}\nBBB"));
+        let p = d.para_mut(StoryRef::Body, &Path::top(1)).unwrap();
+        p.props.page_break_before = Some(true);
+        p.section = Some(Box::default());
+        d.last_section.start = start;
+        assert_eq!(lay(&d).pages.len(), pages, "{text:?} {start:?}");
+    }
+}
+
 #[test]
 fn a_joined_paragraphs_shading_and_borders_start_below_the_shared_line() {
     // Word (synthetic DOCX, 16.0.20625): the line a paragraph shares with the one before, whose
@@ -5895,6 +5931,24 @@ fn turned_text_wraps_to_merged_rows_height() {
     let lines = if let Placed::Lines { l0, l1, .. } = it { l1 - l0 } else { 0 };
     let b = it.turned_bounds().unwrap();
     assert!(lines > 1 && b.h > 40.0 && b.h < 85.0, "wraps to both rows' 80pt, not one row's 40pt: {lines} lines, {b:?}");
+}
+
+/// The turned text of a merge whose last row states a minimum height doesn't make that row taller.
+#[test]
+fn turned_text_leaves_the_minimum_height_of_the_last_merged_row() {
+    use wordcraft_doc::props::{HeightRule, VMerge};
+    crate::test_fonts();
+    let mut d = turned_table(TextDirection::Up, &"word ".repeat(40), None);
+    if let Some(Block::Table(t)) = d.body.get_mut(1).map(Arc::make_mut) {
+        t.rows.push(t.rows[0].clone());
+        t.rows[1].cells[1].blocks = vec![wordcraft_doc::para_block(wordcraft_doc::Paragraph::new())];
+        t.rows[0].cells[1].props.vmerge = VMerge::Restart;
+        t.rows[1].cells[1].props.vmerge = VMerge::Continue;
+        (t.rows[1].props.height, t.rows[1].props.height_rule) = (Some(60.0), HeightRule::AtLeast);
+    }
+    let l = lay(&d);
+    let last = l.pages[0].items.iter().find_map(|i| if let Placed::Cell { rect, row: 1, cell: 0, .. } = i { Some(rect.h) } else { None });
+    assert!(last.is_some_and(|h| (60.0..65.0).contains(&h)), "{last:?}");
 }
 
 #[test]
