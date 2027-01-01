@@ -206,6 +206,31 @@ fn a_linked_tall_header_pushes_the_next_sections_body_down() {
     assert_eq!(l.pages[0].body.y, l.pages[1].body.y, "same header, same body top");
 }
 
+/// A footer with a picture nearly as tall as the page after its own line: that line stands at the
+/// foot of the page and the picture runs off it (a document of 24 pages in Word, whose recorded
+/// page breaks all hold this way, had 340). One of many lines of text still takes its room.
+#[test]
+fn a_footer_picture_as_tall_as_the_page_leaves_the_text_its_page() {
+    crate::test_fonts();
+    let body_bottom = |blocks: wordcraft_doc::Blocks, picture: bool| {
+        let mut d = Document::from_text("Body");
+        let id = d.add_part(PartKind::Footer, blocks);
+        d.last_section.footers.default = Some(id);
+        if picture {
+            let inline = wordcraft_doc::para::Float { wrap: wordcraft_doc::para::Wrap::Inline, ..Default::default() };
+            let at = Pos { story: StoryRef::Part(id), path: Path::top(1), off: 0 };
+            d.insert_object(&at, super::rect_shape(300.0, 600.0, inline), &Default::default()).unwrap();
+        }
+        let l = lay(&d);
+        let first = l.caret(&Pos { story: StoryRef::Part(id), path: Path::top(0), off: 0 }).unwrap();
+        assert!(first.top >= l.pages[0].body.bottom() - 0.01 && first.top < l.pages[0].h, "the footer's first line is under the text, on the page");
+        l.pages[0].body.h
+    };
+    let plain = body_bottom(paras("Footer line", 1), false);
+    assert!(body_bottom(paras("Footer line", 2), true) > plain - 20.0, "as with its first line alone");
+    assert!(body_bottom(paras("Footer line", 20), false) < plain - 100.0, "twenty lines push the text up");
+}
+
 #[test]
 fn long_endnotes_continue_on_new_pages() {
     crate::test_fonts();

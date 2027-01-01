@@ -84,7 +84,7 @@ use cache::{MAX_PAGE_REF_PASSES, MAX_TOTAL_PASSES, Totals};
 #[cfg(test)]
 use ctx::picture_outline;
 use ctx::{Ctx, Pass};
-use floats::{EarlyFloats, MAX_REWRAP_PASSES, merge_early};
+use floats::{EarlyFloats, MAX_MOVED_ON_PASSES, MAX_REWRAP_PASSES, MOVED_ON, merge_early};
 pub use floats::{is_floating, shape_figure_alt};
 #[cfg(test)]
 use floats::{left_out_objects, wrap_area};
@@ -372,7 +372,7 @@ pub fn layout(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions) -> 
     let mut note_passes = 1;
     let mut totals = Totals::first_guess(doc.sections().len());
     let mut passes = 0;
-    let (mut early, mut rewraps) = (EarlyFloats::new(), 0);
+    let (mut early, mut rewraps, mut moved_on) = (EarlyFloats::new(), 0, 0);
     // Output's `PAGEREF`s in the body, text boxes and notes ([`LayoutOptions::output_page_refs`])
     // show the pages the pass before found for their bookmarks, until those hold (bounded, like
     // the totals). The first pass, with no pages found yet, shows their stored results.
@@ -392,8 +392,12 @@ pub fn layout(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions) -> 
                 passes += 1;
             }
             Pass::Rewrap(found) => {
+                if found.contains_key(&MOVED_ON) && moved_on < MAX_MOVED_ON_PASSES {
+                    moved_on += 1;
+                } else {
+                    rewraps += 1;
+                }
                 merge_early(&mut early, found);
-                rewraps += 1;
             }
             Pass::Done(l) => {
                 if per_page && note_passes < MAX_NOTE_PASSES {

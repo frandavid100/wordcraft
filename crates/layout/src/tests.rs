@@ -2885,6 +2885,33 @@ fn right_tab_whose_text_does_not_fit_moves_to_the_next_line_with_it() {
     }
 }
 
+/// After a right tab, an object wider than the room the tab has left takes that room and goes on
+/// to the right of the stop: what counts is where the line ends then, also beside a floating
+/// object (a letterhead's logos, on one line in Word).
+#[test]
+fn an_object_wider_than_its_right_tabs_room_stays_on_the_line() {
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    use wordcraft_doc::props::{TabAlign, TabLeader, TabStop};
+    // The floating object leaves 340 pt of the line. Before the tab 200 pt, after it spaces and
+    // an object `w` wide, with the stop at 286 pt.
+    let lines = |w: f32| {
+        let mut d = Document::from_text("\t          ");
+        d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+            p.tabs = Some(vec![TabStop { pos: 286.0, align: TabAlign::Right, leader: TabLeader::None }])
+        })
+        .unwrap();
+        let inline = || Float { wrap: Wrap::Inline, ..Default::default() };
+        let side = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 340.0, y: 0.0, ..Default::default() };
+        d.insert_object(&Pos::body(0, 11), rect_shape(w, 30.0, inline()), &Default::default()).unwrap();
+        d.insert_object(&Pos::body(0, 0), rect_shape(200.0, 30.0, inline()), &Default::default()).unwrap();
+        d.insert_object(&Pos::body(0, 0), rect_shape(120.0, 90.0, side), &Default::default()).unwrap();
+        let l = lay(&d);
+        l.pages[0].items.iter().filter_map(|i| if let Placed::Lines { l0, l1, .. } = i { Some(l1 - l0) } else { None }).sum::<usize>()
+    };
+    assert_eq!(lines(85.0), 1, "it ends past the stop, before the floating object");
+    assert!(lines(135.0) > 1, "it would run into the floating object");
+}
+
 /// Measured in Word: in a Word 2013 document (compatibility mode 15) the text after a right or
 /// centre tab past the right margin ends at the right indent, with the tab's leader; a stop
 /// between the indent and the margin stays. In Word 2010 mode it ends at the stop.
@@ -14403,6 +14430,24 @@ fn a_tall_floating_table_whose_first_row_is_taller_than_a_page_starts_at_its_off
     }
 }
 
+/// Taller than what footnotes leave of its page, but not than the next one, the row goes there whole.
+#[test]
+fn a_tall_floating_table_whose_first_row_fits_the_next_page_starts_there() {
+    use wordcraft_doc::props::HeightRule;
+    let start = |height: f32| {
+        tall_float_start_at(3, 300.0, |d, t| {
+            let note = wordcraft_doc::para_block(wordcraft_doc::Paragraph::with_text("Note", Default::default()));
+            let id = d.add_part(wordcraft_doc::PartKind::Footnote, vec![note; 8]);
+            let note = InlineObject::NoteRef { kind: wordcraft_doc::para::NoteKind::Footnote, id, custom: String::new() };
+            d.insert_object(&Pos::body(0, 2), note, &Default::default()).unwrap();
+            (t.rows[0].props.height, t.rows[0].props.height_rule) = (Some(height), HeightRule::AtLeast);
+            let line = wordcraft_doc::para_block(wordcraft_doc::Paragraph::with_text("Row", Default::default()));
+            t.rows[0].cells[0].blocks = vec![line; 40];
+        })
+    };
+    assert_eq!((start(900.0).0, start(630.0).0), (0, 1));
+}
+
 /// The space an ODT table has above counts for where it starts.
 #[test]
 fn a_tall_floating_table_has_its_space_above_at_its_offset() {
@@ -19440,6 +19485,55 @@ fn keep_with_next_never_moves_a_paragraph_holding_a_break() {
     }
 }
 
+/// A heading that keeps its lines together and starts with a page break, as contents pages are
+/// often closed with, doesn't move whole when only its text, which goes after the break, lacks the
+/// room: that left an empty page. Nor does the line of the break itself go over when it doesn't
+/// fit, with a bookmark before the break or without one.
+#[test]
+fn keep_lines_holds_a_paragraph_only_down_to_its_page_break() {
+    crate::test_fonts();
+    // The page of the heading's text and the number of pages.
+    let pages = |fillers: usize, keep: bool, marked: bool| {
+        let plain = ParaProps {
+            space_before: Some(0.0),
+            space_after: Some(0.0),
+            line_spacing: Some(wordcraft_doc::props::LineSpacing::Exactly(12.0)),
+            ..Default::default()
+        };
+        let para = |text: &str, props: ParaProps| {
+            let mut x = wordcraft_doc::Paragraph::with_text(text, Default::default());
+            x.props = props;
+            x
+        };
+        let mut heading = para(
+            "\u{C}Heading",
+            ParaProps {
+                keep_lines: keep.then_some(true),
+                keep_next: keep.then_some(true),
+                line_spacing: Some(wordcraft_doc::props::LineSpacing::Exactly(40.0)),
+                ..plain.clone()
+            },
+        );
+        if marked {
+            heading.insert_object(0, InlineObject::BookmarkStart { name: "x".into() }, &Default::default()).unwrap();
+        }
+        let end = heading.text.len();
+        let mut d = Document::new();
+        d.body = (0..fillers).map(|i| wordcraft_doc::para_block(para(&format!("F{i}"), plain.clone()))).collect();
+        d.body.push(wordcraft_doc::para_block(heading));
+        let l = lay(&d);
+        (l.caret(&Pos::body(fillers, end)).unwrap().page, l.pages.len())
+    };
+    // A page of 40 to 60 lines: the heading's text is on the page after the last filler's.
+    for n in 40..70 {
+        let want = pages(n, false, false);
+        for (keep, marked) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(pages(n, keep, marked), want, "{n} lines before, kept {keep}, with a bookmark {marked}");
+        }
+        assert!(want.1 <= 3);
+    }
+}
+
 /// #6937 review: a kept heading before a kept paragraph that holds a break and is kept together
 /// counts that paragraph's bottom border, as the paragraph does when it moves whole: the heading
 /// goes over with it rather than staying alone at the foot of the page, at every place on the
@@ -23540,6 +23634,34 @@ fn early_float_wrap_stays_valid_wherever_the_page_breaks() {
     }
 }
 
+/// The room kept for that picture pushed its anchor paragraph onto the next page: the picture goes
+/// there with its paragraph, which starts that page, and leaves no empty room on the page before
+/// (page breaks Word saved in two documents).
+#[test]
+fn an_early_float_pushed_onto_the_next_page_leaves_no_room_behind() {
+    let text = "Earlier text must stay clear of the anchored picture while pagination moves its paragraph. ".repeat(4);
+    let mut pushed = 0;
+    for count in 4..=18 {
+        let d = picture_above_anchor(&text, count, 72.0);
+        let mut plain = d.clone();
+        plain.delete_range(&Pos::body(count, 0), &Pos::body(count, wordcraft_doc::para::OBJ.len_utf8())).unwrap();
+        let (l, bare) = (lay(&d), lay(&plain));
+        let on = |l: &DocLayout| {
+            let own = |it: &Placed| matches!(it, Placed::Lines { story: StoryRef::Body, path, .. } if path.0 == [count as u32]);
+            l.pages.iter().position(|p| p.items.iter().any(own)).unwrap()
+        };
+        let (at, was) = (on(&l), on(&bare));
+        if at > was {
+            pushed += 1;
+            let text_of = |l: &DocLayout| line_spots(l, was, 0.0);
+            let (with, without) = (text_of(&l), text_of(&bare));
+            assert!(without.starts_with(&with), "{count} paragraphs before the anchor: the page before reads as without the picture");
+            assert!(!shapes(&l.pages[at].items).is_empty(), "{count}: the picture is with its paragraph");
+        }
+    }
+    assert!(pushed > 0, "the picture pushes its paragraph on at some count");
+}
+
 /// #2048 (review): a pass with no passes left for floats above their anchors (here none known
 /// from the page's start) still keeps them clear of the text laid out before them: the float
 /// moves down to its paragraph rather than over that text.
@@ -26927,6 +27049,48 @@ fn header_rows_go_with_a_body_row_that_starts_a_page() {
         d.body.clear();
     });
     assert_eq!((pages, l.pages.len()), (vec![0, 0, 0], 1));
+}
+
+/// Nothing is kept with a row that starts a page: neither the row before it nor a caption moves on.
+#[test]
+fn a_kept_row_or_caption_stays_before_a_row_that_starts_a_page() {
+    use wordcraft_doc::props::HeightRule;
+    let fill = |d: &mut Document, t: &mut Table, lines: usize| {
+        *d = Document::from_text(&vec!["Text"; lines].join("\n"));
+        for r in &mut t.rows {
+            (r.props.height, r.props.height_rule) = (Some(60.0), HeightRule::Exact);
+        }
+    };
+    let text = |l: &DocLayout, block: u32| {
+        l.pages
+            .iter()
+            .position(|p| p.items.iter().any(|i| matches!(i, Placed::Lines { story: StoryRef::Body, path, .. } if path.0 == [block])))
+            .unwrap()
+    };
+    let kept = |lines: usize| {
+        rows_with_a_page_break(1, |d, t| {
+            fill(d, t, lines);
+            let mut p = Paragraph::with_text("Row", Default::default());
+            p.props.keep_next = Some(true);
+            t.rows[0].cells[0].blocks = vec![wordcraft_doc::para_block(p)];
+        })
+    };
+    let captioned = |lines: usize| {
+        rows_with_a_page_break(1, |d, t| {
+            fill(d, t, lines);
+            t.rows[0].props.header = true;
+            let Block::Para(p) = Arc::make_mut(d.body.last_mut().unwrap()) else { panic!("a paragraph") };
+            p.props.keep_next = Some(true);
+        })
+    };
+    // The most lines that leave the first row, 60 points high, on the first page.
+    let most = (1..60).take_while(|n| rows_with_a_page_break(1, |d, t| fill(d, t, *n)).0[0] == 0).last().unwrap();
+    assert_eq!(kept(most).0, [0, 1, 1]);
+    let (pages, l) = captioned(most);
+    assert_eq!((text(&l, most as u32 - 1), pages), (0, vec![1, 1, 1]));
+    // With less room than the header row needs, too.
+    let (pages, l) = captioned(most + 1);
+    assert_eq!((text(&l, most as u32), pages), (0, vec![1, 1, 1]));
 }
 
 #[test]

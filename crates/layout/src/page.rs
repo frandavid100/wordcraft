@@ -1,4 +1,4 @@
-use super::boxes::{BoxInput, Joint, box_rules, layout_box};
+use super::boxes::{BoxInput, BoxLayout, Joint, box_rules, layout_box};
 use super::ctx::{Ctx, with_pin};
 use super::floats::{EarlyFloats, WrapArea};
 use super::notes::{NOTE_SEP, NOTE_SEP_W, NoteBox, NoteSeps, v_span};
@@ -842,6 +842,32 @@ pub(crate) fn body_top_for(ctx: &mut Ctx, sect: &SectionProps, header: Option<u3
     sect.margin_top.max(top)
 }
 
+/// The height a footer `id`, laid out as `laid`, stands on the page with. One that takes most of
+/// the page, by a picture as tall as it, keeps only the lines above that picture: Word goes on
+/// laying them out from the same place, and what doesn't fit runs off the foot of the paper.
+/// Otherwise a page held a line or two, and a document of 24 pages in Word came out with 340.
+pub(crate) fn footer_height(ctx: &Ctx, sect: &SectionProps, id: u32, laid: &BoxLayout) -> f32 {
+    let room = sect.page_h / 2.0 - sect.footer;
+    if ctx.doc.settings.odf.is_some() || sect.page_h <= 400.0 || laid.height <= room {
+        return laid.height;
+    }
+    let lines = laid.items.iter().filter_map(|it| match it {
+        Placed::Lines { story, path, para, l0, l1, y, .. } if *story == StoryRef::Part(id) && path.depth() == 0 => Some((para, *l0..*l1, *y)),
+        _ => None,
+    });
+    let mut above = 0.0f32;
+    for (para, on, y) in lines {
+        let top = para.lines.get(on.start).map_or(0.0, |f| f.top);
+        for l in para.lines.get(on).unwrap_or_default() {
+            if l.height > room {
+                return above;
+            }
+            above = above.max(y + l.top + l.height - top);
+        }
+    }
+    laid.height
+}
+
 /// Where the footer starts (as `headers_footers` places it), `f32::MAX` without one.
 pub(crate) fn foot_top_for(ctx: &mut Ctx, sect: &SectionProps, footer: Option<u32>) -> f32 {
     let Some(part) = footer.and_then(|id| ctx.doc.parts.get(&id).map(|p| (id, p))) else { return f32::MAX };
@@ -852,7 +878,7 @@ pub(crate) fn foot_top_for(ctx: &mut Ctx, sect: &SectionProps, footer: Option<u3
     let (laid, ..) =
         with_pin(ctx, id, sect, 1, None, |ctx| layout_box(ctx, BoxInput::other(StoryRef::Part(id), &blocks, sect.text_width(), 0, None)));
     ctx.track_totals = track;
-    let top = sect.page_h - sect.footer - laid.height;
+    let top = sect.page_h - sect.footer - footer_height(ctx, sect, id, &laid);
     // Flow-table strokes extend above their cell boxes. Floating decorations keep their wrap rules.
     let flow_cells: Vec<_> = laid
         .items
