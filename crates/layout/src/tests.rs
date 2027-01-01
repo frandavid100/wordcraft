@@ -22534,6 +22534,10 @@ fn split_cell_moves_image_frame() {
         };
         let mut kept = image.clone();
         kept.translate(0.0, top - 150.0);
+        // Another object: each has an offset of its own.
+        if let Placed::Image { off, .. } = &mut kept {
+            *off = 3;
+        }
         let row = RowLayout {
             height: 200.0,
             bottom: 4.0,

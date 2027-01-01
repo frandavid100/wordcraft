@@ -3,8 +3,8 @@
 
 use std::borrow::Cow;
 
-/// The picture of a metafile, or None when its bytes can't be read as one. Two shapes real files
-/// have and the reader draws blank are put in order first ([`mended`]).
+/// The picture of a metafile, or None when its bytes can't be read as one. Three shapes real files
+/// have and the reader draws wrong are put in order first ([`mended`]).
 pub fn read_metafile(bytes: &[u8]) -> Option<craft_metafile::Picture> {
     craft_metafile::parse(&mended(bytes)).ok()
 }
@@ -13,11 +13,15 @@ pub fn read_metafile(bytes: &[u8]) -> Option<craft_metafile::Picture> {
 ///
 /// - A WMF without a placeable header that saves its state before it sets its window and restores
 ///   it at the end: the picture took the size of the window before, one unit. The save goes.
+/// - A WMF without a placeable header whose window grows upwards or to the left, with no map mode:
+///   Office plays it stretched to its picture, so the window counts, and without one it was drawn
+///   upside down. The mode is added.
 /// - A placeable WMF inside an EMF+ picture, with its 22-byte header padded to 24: its records
 ///   were read two bytes early. They move up.
 fn mended(bytes: &[u8]) -> Cow<'_, [u8]> {
     if matches!(bytes, [1 | 2, 0, 9, 0, ..]) {
-        return save_before_window(bytes).map_or(Cow::Borrowed(bytes), |at| Cow::Owned([&bytes[..at], &bytes[at + 6..]].concat()));
+        let mended = save_before_window(bytes).map_or(Cow::Borrowed(bytes), |at| Cow::Owned([&bytes[..at], &bytes[at + 6..]].concat()));
+        return if grows_backwards(&mended) { Cow::Owned([&mended[..18], &ANISOTROPIC, &mended[18..]].concat()) } else { mended };
     }
     if bytes.get(40..44) == Some(b" EMF") { without_padding(bytes) } else { Cow::Borrowed(bytes) }
 }
@@ -39,6 +43,24 @@ fn save_before_window(b: &[u8]) -> Option<usize> {
         }
         at = at.checked_add(size)?;
     }
+}
+
+/// The record that stretches the window to the picture (META_SETMAPMODE, MM_ANISOTROPIC).
+const ANISOTROPIC: [u8; 8] = [4, 0, 0, 0, 3, 1, 8, 0];
+
+/// Whether a window of a WMF (a file can set it more than once) has a negative size before any map mode.
+fn grows_backwards(b: &[u8]) -> bool {
+    let mut at = 18;
+    while let Some(size) = u32_at(b, at).and_then(|s| s.checked_mul(2)).filter(|s| *s >= 6) {
+        match b.get(at + 4..at + 6) {
+            Some([0x0C, 2]) if b.get(at + 6..at + 10).is_some_and(|e| e[1] & 0x80 != 0 || e[3] & 0x80 != 0) => return true,
+            Some([3, 1]) | None => return false,
+            _ => {}
+        }
+        let Some(next) = at.checked_add(size) else { return false };
+        at = next;
+    }
+    false
 }
 
 /// An EMF whose placeable WMFs have their header (22 bytes) followed at once by their records.
@@ -156,6 +178,16 @@ mod tests {
         let saved = read_metafile(&wmf(&[(0x001E, &[]), window, line, restore])).expect("read");
         assert_eq!((saved.width, saved.height), (plain.width, plain.height));
         assert_eq!(saved.items.len(), plain.items.len());
+    }
+
+    #[test]
+    fn a_wmf_whose_window_grows_upwards_is_not_upside_down() {
+        let (window, lines): (_, [(u16, &[u16]); 2]) =
+            ((0x020C, &[0u16.wrapping_sub(50), 80][..]), [(0x0214, &[0, 0]), (0x0213, &[0u16.wrapping_sub(10), 60])]);
+        let with_mode = read_metafile(&wmf(&[(0x0103, &[8]), window, lines[0], lines[1]])).expect("read");
+        let without = read_metafile(&wmf(&[window, lines[0], lines[1]])).expect("read");
+        assert_eq!(format!("{without:?}"), format!("{with_mode:?}"));
+        assert!(!without.items.is_empty());
     }
 
     #[test]

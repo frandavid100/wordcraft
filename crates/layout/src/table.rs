@@ -2018,6 +2018,33 @@ fn split_row_with(row: &RowLayout, cut: f32, whole_cells: bool) -> Option<(RowLa
     try_split_row(row, cut, whole_cells).ok()
 }
 
+/// For each of a cell's items, the area of the object in the cell it is a piece of: a member of a
+/// group, the text of a box. With `top`, the cell's own, an object that starts there is left out:
+/// moving on would not give it more room.
+fn object_areas(items: &[Placed], top: Option<f32>) -> Vec<Option<Rect>> {
+    let (mut objects, mut texts) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+    for it in items {
+        let Placed::Object { rect, spin, story, path, off, text_box, group_boxes, .. } = it else { continue };
+        let rect = spin.bounds(*rect);
+        if top.is_none_or(|top| rect.y > top + 1.0) {
+            objects.entry((*story, path, *off)).or_insert(rect);
+            for part in text_box.iter().chain(group_boxes.iter().map(|(_, part)| part)) {
+                texts.entry(*part).or_insert(rect);
+            }
+        }
+    }
+    let shown_in = |story: StoryRef| if let StoryRef::Part(part) = story { texts.get(&part).copied() } else { None };
+    let of = |it: &Placed| {
+        let drawn = crate::table_flow::drawn_for(it);
+        let inside = match it {
+            Placed::Lines { story, .. } | Placed::Cell { story, .. } => shown_in(*story),
+            _ => drawn.and_then(|(story, ..)| shown_in(story)),
+        };
+        inside.or_else(|| objects.get(&drawn?).copied())
+    };
+    items.iter().map(of).collect()
+}
+
 /// The nearest possible split at or below `cut`, skipping intervals through a cell's first line.
 pub(crate) fn split_row_before(row: &RowLayout, mut cut: f32, whole_cells: bool) -> Option<(RowLayout, RowLayout, f32)> {
     for _ in 0..=row.cells.len() {
@@ -2061,6 +2088,10 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
             items.iter().filter_map(inner).collect()
         })
         .collect();
+    // Where the object each item is a piece of stands: an object goes to one page with all its
+    // pieces and its text, as a picture does.
+    let wholes: Vec<Vec<Option<Rect>>> =
+        cells.iter().zip(&row.cells).map(|(items, c)| object_areas(items, (!whole_cells).then_some(c.top))).collect();
     let limit_in = |nested: &[(Rect, f32)], it: &Placed| {
         let Placed::Lines { x, y, .. } = it else { return limit };
         let holds = |r: &Rect| r.x - 0.01 <= *x && *x < r.right() && r.y - 0.01 <= *y && *y < r.bottom();
@@ -2083,8 +2114,8 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
     let splits: Vec<Vec<usize>> = cells
         .iter()
         .zip(&ends)
-        .zip(&nested)
-        .map(|((items, end), nested)| {
+        .zip(nested.iter().zip(&wholes))
+        .map(|((items, end), (nested, wholes))| {
             // Where the cell's text ends: the paragraph ending lowest is the cell's last.
             let lowest =
                 items.iter().filter_map(|it| text_lines(it).and_then(|(p, l0, l1, y)| crate::item_bottom(y, p, l0, l1))).fold(f32::MIN, f32::max);
@@ -2097,6 +2128,9 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
                 .enumerate()
                 .map(|(i, it)| {
                     let Some((para, l0, l1, y)) = text_lines(it) else { return 0 };
+                    if let Some(whole) = wholes.get(i).copied().flatten() {
+                        return if fits(whole.bottom()) { l1 } else { l0 };
+                    }
                     // The cell's last paragraph ends with the cell's content (its space after).
                     let last = l1 == para.lines.len() && crate::item_bottom(y, para, l0, l1).is_some_and(|b| b >= lowest - 0.01);
                     let first = !whole_cells && y <= cell_top + 0.01;
@@ -2125,8 +2159,9 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
     // (observed with synthetic documents for widow/orphan control; when the space after the
     // paragraph is what doesn't fit, by the page breaks Word saved: 23 documents, none against).
     // In a row with nowhere to move only widow/orphan control does.
-    for (items, splits) in cells.iter().zip(&splits) {
-        let first = items.iter().zip(splits).find_map(|(it, &split)| text_lines(it).map(|t| (t, split)));
+    for ((items, splits), wholes) in cells.iter().zip(&splits).zip(&wholes) {
+        let text = items.iter().zip(splits).zip(wholes).filter(|(_, whole)| whole.is_none());
+        let first = text.map(|(it, _)| it).find_map(|(it, &split)| text_lines(it).map(|t| (t, split)));
         if let Some(((para, l0, l1, y), split)) = first
             && split == l0
             && (whole_cells
@@ -2143,14 +2178,16 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
     // moves on starts above the cut but runs below it (its space after aside).
     let mut kept_cells = vec![false; cells.len()];
     let mut cut_through = vec![false; cells.len()];
-    for ((((items, splits), m), kept), through) in cells.iter().zip(&splits).zip(&mut moved).zip(&mut kept_cells).zip(&mut cut_through) {
-        for (it, &split) in items.iter().zip(splits) {
+    for (((((items, splits), wholes), m), kept), through) in
+        cells.iter().zip(&splits).zip(&wholes).zip(&mut moved).zip(&mut kept_cells).zip(&mut cut_through)
+    {
+        for ((it, &split), whole) in items.iter().zip(splits).zip(wholes) {
             if background(it) {
                 continue;
             }
             let mut runs_over = |top: f32, bottom: f32| *through |= top < limit - 0.01 && bottom > limit + 0.01;
-            let top = if let Some(r) = it.turned_bounds() {
-                // Turned text moves as a whole, like a picture.
+            let top = if let Some(r) = whole.or_else(|| it.turned_bounds()) {
+                // Turned text moves as a whole, like a picture, and so do an object's pieces.
                 if fits(r.bottom()) {
                     *kept = true;
                     None
@@ -2225,10 +2262,10 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
     let geo_shift = |bottom: f32, shift: f32| if bottom >= row.height - 0.01 { rest } else { shift };
     let (mut a, mut b) = (Vec::new(), Vec::new());
     let mut parts = Vec::with_capacity(cells.len());
-    for ((((c, items), splits), &shift), end) in row.cells.iter().zip(&cells).zip(&splits).zip(&shifts).zip(&ends) {
+    for ((((c, items), (splits, wholes)), &shift), end) in row.cells.iter().zip(&cells).zip(splits.iter().zip(&wholes)).zip(&shifts).zip(&ends) {
         let start = b.len();
         let mut content = start..start;
-        for (index, (it, &split)) in (c.items.start..).zip(items.iter().zip(splits)) {
+        for (index, ((it, &split), whole)) in (c.items.start..).zip(items.iter().zip(splits).zip(wholes)) {
             record_split_content_boundary(&c.content, &mut content, index, b.len());
             // A background picture: the part above the cut stays, and the continuation's area
             // shows the rest of it, from the cut down.
@@ -2246,7 +2283,7 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
                 }));
                 continue;
             }
-            if let Some(r) = it.turned_bounds() {
+            if let Some(r) = whole.or_else(|| it.turned_bounds()) {
                 let mut it = it.clone();
                 if fits(r.bottom()) {
                     a.push(it);

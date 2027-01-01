@@ -1330,7 +1330,7 @@ fn place_outside_cells(doc: &wordcraft_doc::Document, pb: &mut PageBuilder, mirr
 }
 
 /// The object `it` draws or is the area of: its story, paragraph and offset.
-fn drawn_for(it: &Placed) -> Option<(StoryRef, &Path, usize)> {
+pub(crate) fn drawn_for(it: &Placed) -> Option<(StoryRef, &Path, usize)> {
     match it {
         Placed::Object { story, path, off, .. } | Placed::Image { story, path, off, .. } | Placed::Graphic { story, path, off, .. } => {
             Some((*story, path, *off))

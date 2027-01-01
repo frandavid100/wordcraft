@@ -203,3 +203,41 @@ fn cell_float_outer_edges_include_asymmetric_and_mirrored_margins() {
         }
     }
 }
+
+#[test]
+fn a_group_in_a_cell_goes_whole_to_one_page_with_the_text_of_its_boxes() {
+    crate::test_fonts();
+    let mut d = Document::from_text("Below");
+    let box_text = vec![wordcraft_doc::para_block(Paragraph::with_text("in the upper box", Default::default()))];
+    let id = d.add_part(PartKind::TextBox, box_text);
+    let shape = |story| InlineObject::Shape {
+        kind: wordcraft_doc::para::ShapeKind::Rectangle,
+        w: 100.0,
+        h: 60.0,
+        fill: None,
+        stroke: None,
+        stroke_width: 1.0,
+        float: Default::default(),
+        story,
+        freeform: None,
+        effects: Default::default(),
+        extra: Default::default(),
+    };
+    let float = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 0.0, y: 20.0, ..Default::default() };
+    let children = [(0.0, Some(id)), (240.0, None)].map(|(y, story)| wordcraft_doc::para::GroupChild { x: 0.0, y, obj: shape(story) }).into();
+    let group = InlineObject::Group { w: 100.0, h: 300.0, float, ch_w: 100.0, ch_h: 300.0, children, canvas: None };
+    // Its anchor is low enough on the page for the upper box to fit there and the lower one not to.
+    let mut anchor = Paragraph::with_text("Chart", Default::default());
+    anchor.insert_object(5, group, &Default::default()).unwrap();
+    let mut blocks: Vec<_> = (0..30).map(|_| wordcraft_doc::para_block(Paragraph::with_text("line", Default::default()))).collect();
+    blocks.push(wordcraft_doc::para_block(anchor));
+    let mut t = Table::new(1, 1, 468.0);
+    t.rows[0].cells[0].blocks = blocks;
+    d.insert_block(StoryRef::Body, &Path::top(0), wordcraft_doc::Block::Table(t)).unwrap();
+    let l = lay(&d);
+    let pages = |is: &dyn Fn(&Placed) -> bool| -> Vec<usize> {
+        l.pages.iter().enumerate().flat_map(|(n, p)| p.items.iter().filter(|it| is(it)).map(move |_| n)).collect()
+    };
+    assert_eq!(pages(&|it| matches!(it, Placed::Shape { .. })), [1, 1], "both boxes go over together");
+    assert_eq!(pages(&|it| matches!(it, Placed::Lines { story: StoryRef::Part(_), .. })), [1], "and the text with its box");
+}
