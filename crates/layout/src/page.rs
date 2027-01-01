@@ -858,18 +858,22 @@ pub(crate) fn body_top_for(ctx: &mut Ctx, sect: &SectionProps, header: Option<u3
     // Placed as `headers_footers` draws it, so page-relative floats wrap the same way.
     let frame = PageFrame { sect, margin_area: None, origin: (sect.margin_left + sect.gutter, sect.header), number: 1, mirror: ctx.mirror };
     let track = std::mem::replace(&mut ctx.track_totals, false);
-    let (h, ..) = with_pin(ctx, id, sect, 1, None, |ctx| {
-        layout_box(ctx, BoxInput::other(StoryRef::Part(id), &blocks, sect.text_width(), 0, Some(frame))).height
-    });
+    let (laid, ..) =
+        with_pin(ctx, id, sect, 1, None, |ctx| layout_box(ctx, BoxInput::other(StoryRef::Part(id), &blocks, sect.text_width(), 0, Some(frame))));
     ctx.track_totals = track;
     // Word starts the body right below a header that reaches past the top margin, no gap;
     // ODF keeps the header's spacing.
     let gap = if sect.header_gap.is_finite() { sect.header_gap.clamp(0.0, 1584.0) } else { 0.0 };
-    let top = sect.header + h + gap;
+    let top = sect.header + laid.height + gap;
     // One that takes most of every page, by a picture as tall as it, doesn't: Word lays the text out
     // from the margin, over it. Below it a page held a few lines, and three published documents of
     // 2, 3 and 7 pages in Word came out with 96, 1,661 and 31. Labels and cards aren't pages for text.
-    if repeats && ctx.doc.settings.odf.is_none() && sect.page_h > 400.0 && top > sect.page_h / 2.0 {
+    // A table of ordinary rows that takes half a page does push the text below it.
+    let tall = laid.items.iter().any(|it| {
+        matches!(it, Placed::Lines { para, l0, l1, .. }
+            if para.lines.get(*l0..*l1).is_some_and(|lines| lines.iter().any(|l| l.height > sect.page_h / 2.0 - sect.header)))
+    });
+    if tall && repeats && ctx.doc.settings.odf.is_none() && sect.page_h > 400.0 && top > sect.page_h / 2.0 {
         return sect.margin_top;
     }
     sect.margin_top.max(top)
