@@ -3996,13 +3996,14 @@ fn preview_layout_keeps_the_word_being_typed_unmarked() {
     run(&mut s, "caret.docEnd", json!({}));
     run(&mut s, "text.insert", json!({"text": " wrld"}));
     let marks = |l: &wordcraft_layout::DocLayout, doc: &wordcraft_doc::Document| -> Vec<String> {
-        let text = &doc.para(StoryRef::Body, &wordcraft_doc::Path(vec![0])).unwrap().text;
+        let p = doc.para(StoryRef::Body, &wordcraft_doc::Path(vec![0])).unwrap();
+        let text = &p.text;
         l.pages[0]
             .items
             .iter()
             .filter_map(|i| match i {
                 wordcraft_layout::Placed::Lines { para, path, .. } if path.0 == [0] => {
-                    Some(para.issues.iter().filter(|i| !i.2).map(|i| text[i.0..i.1].to_string()).collect::<Vec<_>>())
+                    Some(para.issues(p).iter().filter(|i| !i.2).map(|i| text[i.0..i.1].to_string()).collect::<Vec<_>>())
                 }
                 _ => None,
             })

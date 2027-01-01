@@ -6,7 +6,7 @@ use super::grid::{auto_space, snap_chars};
 use super::justify::hyphenation_points;
 use super::lines::{break_lines, break_lines_from};
 use super::model::{ClKind, Enclosed, Glyph, Label, LabelRun, ParaEnv, RubyLayout, StyleRun, undrawable_bullet};
-use super::proof::{ProofRun, is_list_item, proof_issues};
+use super::proof::{ProofRun, Proofing, is_list_item};
 use wordcraft_fonts::ShapeContext;
 
 use super::{
@@ -921,7 +921,7 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
         joined_cluster_starts,
         has_page_fields,
         notes,
-        issues: env.proofing.map(|o| proof_issues(p, &runs, &o, env.typing_word, is_list_item(doc, p))).unwrap_or_default(),
+        proofing: env.proofing.and_then(|o| Proofing::of(p, &runs, o, env.typing_word, is_list_item(doc, p))),
         drop_cap,
         hyph_after: Vec::new(),
         bidi_levels: b.levels,

@@ -4290,9 +4290,13 @@ fn a_joined_paragraph_keeps_its_revision_for_the_cache_and_the_word_being_typed(
             .items
             .iter()
             .filter_map(|i| match i {
-                Placed::Lines { para, path, .. } if *path == Path::top(1) => {
-                    Some(para.issues.iter().filter(|i| !i.2).map(|i| "helo wrld"[i.0..i.1].to_string()).collect::<Vec<_>>())
-                }
+                Placed::Lines { para, path, .. } if *path == Path::top(1) => Some(
+                    para.issues(d.para(StoryRef::Body, path).unwrap())
+                        .iter()
+                        .filter(|i| !i.2)
+                        .map(|i| "helo wrld"[i.0..i.1].to_string())
+                        .collect::<Vec<_>>(),
+                ),
                 _ => None,
             })
             .flatten()
@@ -6408,7 +6412,9 @@ fn proofing_marks_over_hanging_spaces_stop_at_the_margin() {
         d.body = vec![wordcraft_doc::para_block(p)];
         let right = d.last_section.page_w - d.last_section.margin_right;
         let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { proofing: true, ..Default::default() });
-        let issues = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para.issues.clone()) } else { None });
+        let issues = l.pages[0].items.iter().find_map(|it| {
+            if let Placed::Lines { para, path, .. } = it { Some(para.issues(d.para(StoryRef::Body, path).unwrap()).to_vec()) } else { None }
+        });
         assert!(issues.as_ref().is_some_and(|v| v.contains(&(1, 201, true))), "{case}: the spaces are a grammar issue: {issues:?}");
         let items = display::page_display(&d, &l.pages[0], &display::DisplayOptions::default());
         let underlines: Vec<(f32, f32)> = items
@@ -18934,14 +18940,32 @@ fn hyphenation_and_proofing_follow_each_runs_language() {
         assert!(ends.contains(&(eng + prefix.len())), "English ty-pog-ra-phy: no break after {prefix:?} in {ends:?}");
     }
     // Spelling: the Polish misspelling and the English one; Polish words aren't English errors.
-    let flagged: Vec<&str> = para.issues.iter().filter(|i| !i.2).map(|i| &text[i.0..i.1]).collect();
+    let p = d.para(StoryRef::Body, &Path::top(0)).unwrap();
+    let flagged: Vec<&str> = para.issues(p).iter().filter(|i| !i.2).map(|i| &text[i.0..i.1]).collect();
     assert_eq!(flagged, ["żeka", "beautifull"]);
     // The layout and the Review commands report the same issues.
-    let p = d.para(StoryRef::Body, &Path::top(0)).unwrap();
     let issues = para::paragraph_issues(p, &para::proof_runs(&d, p, None), &Default::default(), true, false);
-    assert_eq!(issues.iter().map(|i| (i.start, i.end, i.kind == wordcraft_proof::IssueKind::Grammar)).collect::<Vec<_>>(), para.issues);
+    assert_eq!(issues.iter().map(|i| (i.start, i.end, i.kind == wordcraft_proof::IssueKind::Grammar)).collect::<Vec<_>>(), para.issues(p));
     assert_eq!(issues[0].lang, wordcraft_proof::ProofLang::Pl);
     assert_eq!(issues[1].lang, wordcraft_proof::ProofLang::En);
+}
+
+/// Laying out checks no spelling: a paragraph is checked when it is drawn, and never with the text
+/// it had before.
+#[test]
+fn spelling_is_checked_when_a_paragraph_is_drawn() {
+    crate::test_fonts();
+    let mut d = Document::from_text("helo wrld");
+    let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { proofing: true, ..LayoutOptions::default() });
+    let para = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { para, .. } = i { Some(para.clone()) } else { None }).expect("a paragraph");
+    let checked = || para.proofing.as_ref().is_some_and(|p| p.is_checked());
+    assert!(!checked(), "only laid out");
+    display::page_display(&d, &l.pages[0], &display::DisplayOptions::default());
+    assert!(checked(), "drawn");
+    let p = d.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
+    assert!(!para.issues(p).is_empty());
+    p.insert_text(0, "a ", &Default::default()).unwrap();
+    assert!(para.issues(p).is_empty(), "its offsets are of the text before");
 }
 
 /// A list item may be a fragment: the drawn squiggles skip its first word's missing capital, a
@@ -18954,7 +18978,17 @@ fn list_item_first_word_gets_no_capital_squiggle() {
     let opts = LayoutOptions { proofing: true, ..LayoutOptions::default() };
     let grammar_squiggles = |d: &Document| -> usize {
         let l = layout(d, &mut LayoutCache::new(), &opts);
-        l.pages[0].items.iter().map(|i| if let Placed::Lines { para, .. } = i { para.issues.iter().filter(|x| x.2).count() } else { 0 }).sum()
+        l.pages[0]
+            .items
+            .iter()
+            .map(|i| {
+                if let Placed::Lines { para, path, .. } = i {
+                    para.issues(d.para(StoryRef::Body, path).unwrap()).iter().filter(|x| x.2).count()
+                } else {
+                    0
+                }
+            })
+            .sum()
     };
     let mut d = Document::from_text("item one");
     let id = Arc::make_mut(&mut d.numbering).add_list(wordcraft_doc::ListKind::Bullet);
@@ -18991,7 +19025,11 @@ fn unproofed_languages_and_no_proof_runs_are_not_marked() {
     let opts = LayoutOptions { proofing: true, ..LayoutOptions::default() };
     let issues = |d: &Document| -> usize {
         let l = layout(d, &mut LayoutCache::new(), &opts);
-        l.pages[0].items.iter().map(|i| if let Placed::Lines { para, .. } = i { para.issues.len() } else { 0 }).sum()
+        l.pages[0]
+            .items
+            .iter()
+            .map(|i| if let Placed::Lines { para, path, .. } = i { para.issues(d.para(StoryRef::Body, path).unwrap()).len() } else { 0 })
+            .sum()
     };
     let text = "Nous écrivons beaucoup aujourd'hui.";
     let mut d = Document::from_text(text);
@@ -23171,9 +23209,13 @@ fn the_word_being_typed_has_no_spelling_squiggle() {
             .items
             .iter()
             .filter_map(|i| match i {
-                Placed::Lines { para, path, .. } if *path == Path::top(0) => {
-                    Some(para.issues.iter().filter(|i| i.2 == grammar).map(|i| "helo wrld"[i.0..i.1].to_string()).collect::<Vec<_>>())
-                }
+                Placed::Lines { para, path, .. } if *path == Path::top(0) => Some(
+                    para.issues(d.para(StoryRef::Body, path).unwrap())
+                        .iter()
+                        .filter(|i| i.2 == grammar)
+                        .map(|i| "helo wrld"[i.0..i.1].to_string())
+                        .collect::<Vec<_>>(),
+                ),
                 _ => None,
             })
             .flatten()

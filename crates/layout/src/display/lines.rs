@@ -871,7 +871,7 @@ fn upright_picture(
 fn proofing_marks(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
     // Spaces hanging past the right margin are marked only up to where the caret stops (#6434).
     let limit = ctx.pl.caret_limit(ctx.li);
-    for (start, end, grammar) in &ctx.pl.issues {
+    for (start, end, grammar) in ctx.para.map_or(&[][..], |p| ctx.pl.issues(p)) {
         if *end <= ctx.line.start || *start >= ctx.line.stop {
             continue;
         }
