@@ -25,6 +25,7 @@ pub mod encoding;
 pub mod eq;
 pub mod fields;
 pub mod fill;
+pub mod framed_table;
 pub mod freeform;
 pub mod graphic;
 pub mod ime_text;

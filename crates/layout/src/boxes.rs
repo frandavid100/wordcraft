@@ -351,13 +351,14 @@ fn legacy_header_reach(text_bottom: f32, reach: &[(f32, f32)]) -> f32 {
     reach.iter().filter(|(top, _)| *top < text_bottom).map(|(_, bottom)| *bottom).fold(0.0, f32::max)
 }
 
-/// Whether every paragraph of a cell is in the same text frame: the frame is then the one its
+/// Whether every paragraph of a cell is in the same text frame, by its place: the frame is then the one its
 /// table was put in before tables could float (Word 97 and its frames), and the cell's text runs
 /// in the cell instead of each paragraph being placed on top of the others.
 fn frames_whole_cell(doc: &Document, blocks: &[Arc<Block>], table: Option<&para::CellText>) -> bool {
     let mut frames = blocks.iter().filter_map(|b| b.as_para()).map(|p| doc.styles.resolve_para_in(&p.props, table.map(|t| &t.para)).frame);
     let Some(Some(first)) = frames.next() else { return false };
-    frames.all(|f| f.as_ref() == Some(&first))
+    let place = |f: &TextFrame| (f.x, f.y, f.x_align.clone(), f.y_align.clone(), f.h_anchor.clone(), f.v_anchor.clone());
+    frames.all(|f| f.as_ref().map(place) == Some(place(&first)))
 }
 
 /// The text frame block `i` is in and the paragraphs that share it: those in a row with the same
