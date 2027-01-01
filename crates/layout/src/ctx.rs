@@ -514,8 +514,8 @@ impl Ctx<'_> {
     fn fitted_boxes(&mut self, p: &Paragraph) -> Vec<(usize, f32)> {
         let mut out = Vec::new();
         for (k, o) in p.objects.iter().enumerate() {
-            let InlineObject::Shape { story: Some(id), w, float, .. } = o else { continue };
-            if float.wrap != Wrap::Inline || float.rot != 0.0 {
+            let InlineObject::Shape { story: Some(id), w, float, extra, .. } = o else { continue };
+            if float.wrap != Wrap::Inline || float.rot != 0.0 || extra.warped() {
                 continue;
             }
             if let Some(h) = self.fitted_height(*id, *w) {
@@ -537,10 +537,11 @@ impl Ctx<'_> {
     }
 
     /// The height floating object `o`, `w` wide and `h` tall, takes: a text box that resizes to
-    /// fit its text is as tall as its text, anything else its own height.
+    /// fit its text is as tall as its text, anything else its own height. So does WordArt, whose
+    /// text is stretched over its box whatever its size (Word writes 1 pt letters there).
     pub(crate) fn float_height(&mut self, o: &InlineObject, w: f32, h: f32) -> f32 {
         match o {
-            InlineObject::Shape { story: Some(id), .. } => self.fitted_height(*id, w).unwrap_or(h),
+            InlineObject::Shape { story: Some(id), extra, .. } if !extra.warped() => self.fitted_height(*id, w).unwrap_or(h),
             _ => h,
         }
     }

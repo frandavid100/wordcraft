@@ -163,7 +163,7 @@ pub(crate) fn drawn_size(ctx: &mut Ctx, frame: Option<&PageFrame>, o: &InlineObj
     let own = |v: f32| wordcraft_geom::finite(v).clamp(0.0, 4000.0);
     let (w, h) = frame.map_or((own(w), own(h)), |f| relative_size(f, float, own(w), own(h)));
     let w = match (o, frame) {
-        (InlineObject::Shape { story: Some(id), .. }, Some(f)) => crate::textbox::fitted_width(ctx, *id, w, f.sect.text_width()),
+        (InlineObject::Shape { story: Some(id), extra, .. }, Some(f)) if !extra.warped() => crate::textbox::fitted_width(ctx, *id, w, f.sect.text_width()),
         _ => w,
     };
     let fitted = ctx.float_height(o, w, h);
@@ -1058,7 +1058,7 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
             // A box linked from another shows (and edits) that box's story.
             let shown = text_box.map(|id| textbox::shown_story(ctx, id));
             // Its text (a group: its text boxes', each where the group's turn carries it; the
-            // text itself stays upright), unless the box budget says no (a box inside itself,
+            // group's turn doesn't turn the text itself), unless the box budget says no (a box inside itself,
             // too deep, too many).
             let centre = Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
             let boxes: Vec<textbox::Shown> = match obj {
@@ -1070,7 +1070,8 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
                                 id,
                                 rect: carried(r, float.spin(), centre),
                                 spin: c.frame().map(|(_, _, f)| f.spin()).unwrap_or_default(),
-                                member: true,
+                                // WordArt's letters are bent, and turned, as one.
+                                member: !matches!(c, InlineObject::Shape { extra, .. } if extra.warped()),
                             }
                         })
                     })

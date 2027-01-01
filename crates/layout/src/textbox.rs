@@ -156,6 +156,12 @@ fn level(mut body: TextBody, rect: Rect, spin: Spin, member: bool) -> (TextBody,
     (body, if on_side { Rect::new(cx - rect.h / 2.0, cy - rect.w / 2.0, rect.h, rect.w) } else { rect })
 }
 
+/// Whether [`level`] lays the text of a group's member turned by `spin` out running up or down,
+/// or upright, in the frame it takes on the page: nothing is left to turn.
+pub(crate) fn runs_sideways(body: &TextBody, spin: Spin) -> bool {
+    body.upright || level(*body, Rect::default(), spin, true).0.vert != body.vert
+}
+
 /// A text box to show: its id, its unturned frame on the page, how it turns and whether it is a
 /// group's.
 #[derive(Clone, Copy)]
