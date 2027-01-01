@@ -1,4 +1,4 @@
-use super::boxes::{BoxInput, clear_of_float_tables, layout_box};
+use super::boxes::{BoxInput, FloatPlace, clear_of_float_tables, layout_box};
 use super::ctx::{Ctx, with_pct_base};
 use super::floats::{AreaKind, WrapArea, align_in, body_wraps, rel_exclusions};
 use super::flow::{again, drops_space_after};
@@ -7,7 +7,7 @@ use super::kept_rows::KeptTable;
 use super::merge_flow::{self, MergeFlow};
 use super::notes::{NoteBox, keep_table_notes, measure_table_notes, table_notes};
 use super::page::{PageBuilder, PageFrame, margin_y, page_frame};
-use super::para::{MIN_SPAN, block_spans};
+use super::para::block_spans;
 use super::placed::Placed;
 use super::reuse::{Noting, Place};
 use super::{Anchor, Arc, Block, HeightRule, Path, Rect, StoryRef, TableFloat, ViewMode, WrapText, table};
@@ -543,14 +543,14 @@ pub(crate) fn place_table(
         // Before Word 2013 layout (compatibility mode 15) an offset places the first cell's text,
         // so the edge sits a cell margin further out (and the indent further); from it the edge,
         // half its border in.
-        let legacy = table::float_offset_shift(ctx, t);
+        let place = FloatPlace::of(ctx, t);
         let h: f32 = tl.rows.iter().map(|r| r.height).sum();
         // Against a whole page, though a continuous section starts partway down this one; and one
         // raised above its paragraph stands that much higher at the top of a page too.
         let raised = if f.v_rel == Anchor::Paragraph && f.v_align.is_none() { (-f.y).clamp(0.0, pb.page_top) } else { 0.0 };
         if h <= pb.uncapped_bottom() - pb.page_top + raised + 0.01 {
             let column = (pb.pages.len(), pb.col);
-            let placed = place_floating_table(ctx, pb, (t, &tl), &f, legacy, block, body_top);
+            let placed = place_floating_table(ctx, pb, (t, &tl), &f, place, block, body_top);
             // Moved on, it leaves the paragraph above it behind.
             if (pb.pages.len(), pb.col) != column {
                 pb.prev = None;
@@ -566,7 +566,7 @@ pub(crate) fn place_table(
             // its own left edge and top.
             tall = Some(f).filter(|f| f.v_align.is_none());
             at_offset = tall.is_some_and(|f| start_tall_float(ctx, pb, (t, &tl), &f, block, body_top));
-            tl.x = float_table_x(pb, tl.width, &f, legacy, ctx.mirror) - pb.col_x();
+            tl.x = float_table_x(pb, tl.width, &f, place, ctx.mirror) - pb.col_x();
         }
         page_x = matches!(f.h_rel, Anchor::Page | Anchor::Margin).then(|| pb.col_x() + tl.x);
         pb.prev = None;
@@ -1165,6 +1165,11 @@ fn tall_float_start(
     Some(top)
 }
 
+/// The room beside a floating table, points, below which one that runs off the page goes on across
+/// the pages in the text: an inch (by the breaks and page counts Word saved in published
+/// documents, those with less run on and those with more mostly move whole).
+const RUNS_ON_BESIDE: f32 = 72.0;
+
 /// Place floating table `tl` (`w:tblpPr`): at its own position, which takes no room in the text
 /// flow; the text it meets before and after it wraps around it. `None` once placed; for a table
 /// placed relative to the paragraph that would run off the page and leaves no usable width beside
@@ -1175,7 +1180,7 @@ fn place_floating_table(
     pb: &mut PageBuilder,
     (t, tl): (&wordcraft_doc::Table, &table::TableLayout),
     f: &TableFloat,
-    legacy: f32,
+    place: FloatPlace,
     block: usize,
     body_top: f32,
 ) -> Option<(f32, f32)> {
@@ -1186,7 +1191,7 @@ fn place_floating_table(
         let h_area = float_table_h_area(pb, f, ctx.mirror);
         // The text a table anchored to it stands in: where the next paragraph starts.
         let v_area = float_table_v_area(pb, f, anchor_top(ctx, pb, block));
-        let x = float_table_x(pb, w, f, legacy, ctx.mirror);
+        let x = float_table_x(pb, w, f, place, ctx.mirror);
         let mut obstacles = if f.overlap { Vec::new() } else { header_table_areas(ctx, pb) };
         obstacles.extend_from_slice(&pb.float_tables);
         // Moved below another, it keeps its distance from the text's edge, half its border in.
@@ -1194,7 +1199,7 @@ fn place_floating_table(
             Rect::new(x, align_in(v_area, f.y, h, f.v_align), w, h),
             f,
             ctx.doc.settings.effective_compat_mode() >= 15,
-            h_area.0 - legacy,
+            h_area.0 - place.out(None),
             &obstacles,
         );
         let r = if f.overlap && f.v_rel == Anchor::Paragraph { below_tables_before(r, dt, &pb.float_table_boxes) } else { r };
@@ -1231,7 +1236,7 @@ fn place_floating_table(
                             .zip(tl.rows.first())
                             .is_some_and(|(row, laid)| row_can_start(ctx.doc, row, laid, pb.bottom - r.y, pb.bottom - body_top, false))
                     };
-                    if side_room < MIN_SPAN && !raised && starts() {
+                    if side_room < RUNS_ON_BESIDE && !raised && starts() {
                         return Some((r.x, r.y));
                     }
                     // No column of a section that starts too far down this page has the room.
@@ -1345,12 +1350,10 @@ fn float_table_h_area(pb: &PageBuilder, f: &TableFloat, mirror: bool) -> (f32, f
     }
 }
 
-/// A floating table's left edge on the page (`legacy`: how far left of an offset its edge stands,
-/// [`table::float_offset_shift`]).
-fn float_table_x(pb: &PageBuilder, w: f32, f: &TableFloat, legacy: f32, mirror: bool) -> f32 {
+/// A floating table's left edge on the page (`place`: how it stands from an offset).
+fn float_table_x(pb: &PageBuilder, w: f32, f: &TableFloat, place: FloatPlace, mirror: bool) -> f32 {
     let align = PageFrame::h_align(Some(&page_frame(pb, mirror)), f.h_align);
-    let x = align_in(float_table_h_area(pb, f, mirror), f.x, w, align);
-    if f.h_align.is_none() { x - legacy } else { x }
+    align_in(float_table_h_area(pb, f, mirror), f.x, w, align) - place.out(align)
 }
 
 /// Limit extra fit checks for complex contours, independently of the rectangular fallback.

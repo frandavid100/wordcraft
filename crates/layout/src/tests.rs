@@ -10704,11 +10704,18 @@ fn picture(w: f32, h: f32, float: wordcraft_doc::para::Float) -> InlineObject {
 /// page and leaving page 1 half empty. The text after it follows below it, not beside it.
 #[test]
 fn a_paragraph_anchored_floating_table_that_doesnt_fit_runs_on_to_the_next_page() {
+    // The second leaves room beside it, but less than an inch.
+    for width in [450.0, 410.0] {
+        runs_on_to_the_next_page(width);
+    }
+}
+
+fn runs_on_to_the_next_page(width: f32) {
     use wordcraft_doc::para::Anchor;
     use wordcraft_doc::props::TableFloat;
     let text: Vec<String> = (0..18).map(|i| format!("Paragraph {i} before the table.")).collect();
     let mut d = Document::from_text(&(text.join("\n") + "\nAfter the table."));
-    let mut t = Table::new(30, 1, 450.0);
+    let mut t = Table::new(30, 1, width);
     for (i, r) in t.rows.iter_mut().enumerate() {
         r.cells[0].blocks = vec![wordcraft_doc::para_block(wordcraft_doc::Paragraph::with_text(&format!("Row {i}"), Default::default()))];
     }
@@ -27697,15 +27704,15 @@ fn header_text_covers_the_whole_band_of_centred_and_right_lines() {
 #[test]
 fn a_floating_table_placed_by_an_offset_takes_its_indent_before_word_2013_only() {
     crate::test_fonts();
-    use wordcraft_doc::para::Anchor;
+    use wordcraft_doc::para::{Anchor, FloatAlign};
     use wordcraft_doc::props::TableFloat;
-    let text_x = |mode: u32, indent: Option<f32>| {
+    let text_x = |mode: u32, indent: Option<f32>, h_align: Option<FloatAlign>| {
         let mut t = Table::new(1, 2, 300.0);
         t.props.fixed = true;
         t.props.indent = indent;
         t.props.cell_margins = Some([0.0, 5.4, 0.0, 5.4]);
         t.props.borders = Some(wordcraft_doc::props::Borders::all(wordcraft_doc::props::Border::single(0.5)));
-        t.props.float = Some(TableFloat { h_rel: Anchor::Margin, v_rel: Anchor::Paragraph, ..Default::default() });
+        t.props.float = Some(TableFloat { h_rel: Anchor::Margin, v_rel: Anchor::Paragraph, h_align, ..Default::default() });
         for c in &mut t.rows[0].cells {
             c.blocks = vec![wordcraft_doc::para_block(wordcraft_doc::Paragraph::with_text("Cell", Default::default()))];
         }
@@ -27722,10 +27729,14 @@ fn a_floating_table_placed_by_an_offset_takes_its_indent_before_word_2013_only()
             .expect("the first cell's text")
     };
     let margin = 72.0;
-    assert!((text_x(14, None) - margin).abs() < 0.01, "mode 14: {}", text_x(14, None));
-    assert!((text_x(14, Some(-5.4)) - (margin - 5.4)).abs() < 0.01, "mode 14, indent: {}", text_x(14, Some(-5.4)));
-    assert!((text_x(15, None) - (margin + 0.25 + 5.4)).abs() < 0.01, "mode 15: {}", text_x(15, None));
-    assert!((text_x(15, Some(-5.4)) - (margin + 0.25 + 5.4)).abs() < 0.01, "mode 15, indent: {}", text_x(15, Some(-5.4)));
+    assert!((text_x(14, None, None) - margin).abs() < 0.01, "mode 14: {}", text_x(14, None, None));
+    assert!((text_x(14, Some(-5.4), None) - (margin - 5.4)).abs() < 0.01, "mode 14, indent: {}", text_x(14, Some(-5.4), None));
+    assert!((text_x(15, None, None) - (margin + 0.25 + 5.4)).abs() < 0.01, "mode 15: {}", text_x(15, None, None));
+    assert!((text_x(15, Some(-5.4), None) - (margin + 0.25 + 5.4)).abs() < 0.01, "mode 15, indent: {}", text_x(15, Some(-5.4), None));
+    // One aligned on the left stands as one at an offset of 0 before Word 2013.
+    let left = Some(FloatAlign::Start);
+    assert_eq!(text_x(14, None, left), text_x(14, None, None));
+    assert!(text_x(15, None, left) > margin + 5.0, "mode 15, left: {}", text_x(15, None, left));
 }
 
 /// #8517: a floating right-to-left table placed by an offset has its left edge at the offset,

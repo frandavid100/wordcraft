@@ -175,7 +175,7 @@ fn layout_table_block(input: TableBlockContext<'_, '_, '_>) -> bool {
     let layout = table::layout_table(ctx, story, t, path, width, depth + 1, in_cell);
     let (tx, ty) = match t.props.float {
         Some(float) => {
-            let place = FloatPlace { shift: table::float_offset_shift(ctx, t), modern: ctx.doc.settings.effective_compat_mode() >= 15 };
+            let place = FloatPlace::of(ctx, t);
             let (rect, area) = box_float_table_rect(frame, width, *y, &layout, &float, place, float_tables);
             exclusions.push((area, false, None, WrapText::BothSides, AreaKind::Table));
             float_tables.push(area);
@@ -834,11 +834,23 @@ pub(crate) struct BoxLayout {
 
 /// How a floating table placed by an offset stands from it.
 #[derive(Clone, Copy)]
-struct FloatPlace {
+pub(crate) struct FloatPlace {
     /// How far left of the offset its edge stands ([`table::float_offset_shift`]).
     shift: f32,
     /// Word 2013 layout (compatibility mode 15).
     modern: bool,
+}
+
+impl FloatPlace {
+    pub(crate) fn of(ctx: &Ctx, t: &wordcraft_doc::Table) -> Self {
+        FloatPlace { shift: table::float_offset_shift(ctx, t), modern: ctx.doc.settings.effective_compat_mode() >= 15 }
+    }
+
+    /// How far left of where `align` puts it the table's edge stands. Before Word 2013 layout one
+    /// aligned on the left has its first cell's text there, as one at an offset of 0.
+    pub(crate) fn out(self, align: Option<FloatAlign>) -> f32 {
+        if align.is_none() || !self.modern && align == Some(FloatAlign::Start) { self.shift } else { 0.0 }
+    }
 }
 
 /// Where floating table `tl` goes in a box `width` wide whose next paragraph starts at `y`, and
@@ -882,7 +894,8 @@ fn box_float_table_rect(
     };
     // Nor is there an area to align in: the table starts where the text is.
     let v_align = if frame.is_none() && matches!(f.v_rel, Anchor::Page | Anchor::Margin) { None } else { f.v_align };
-    let x = align_in(h_area, f.x, w, PageFrame::h_align(frame.as_ref(), f.h_align)) - if f.h_align.is_none() { place.shift } else { 0.0 };
+    let align = PageFrame::h_align(frame.as_ref(), f.h_align);
+    let x = align_in(h_area, f.x, w, align) - place.out(align);
     let r = clear_of_float_tables(Rect::new(x, align_in(v_area, y_off, h, v_align), w, h), f, place.modern, h_area.0 - place.shift, float_tables);
     let [dl, dt, dr, db] = f.dist_from_text();
     (r, r.inset(-dl, -dt, -dr, -db))

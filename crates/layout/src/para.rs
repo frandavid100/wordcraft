@@ -46,7 +46,7 @@ pub use cluster::{Cluster, Glyphs};
 pub use grid::{Exclusion, Grid, is_east_asian};
 #[cfg(test)]
 use lines::break_lines;
-pub(crate) use lines::{MIN_SPAN, block_spans, takes_room};
+pub(crate) use lines::{block_spans, takes_room};
 pub use model::{CellText, ClKind, Enclosed, Glyph, Label, LabelRun, Line, LineEnd, PARA_MARK_WIDTH, ParaEnv, RubyLayout, StyleRun, VisCl};
 #[cfg(test)]
 pub(crate) use paragraph::glue_objects;
