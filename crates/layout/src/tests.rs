@@ -28978,6 +28978,35 @@ fn turned_text_asks_a_column_for_its_lines_height() {
 
 /// Page borders stand on the pages their section asks for, around the paper or around its text.
 #[test]
+fn the_lines_of_a_double_page_border_close_their_own_corners() {
+    use wordcraft_doc::props::{Border, BorderStyle, Borders};
+    crate::test_fonts();
+    let mut d = Document::from_text("one");
+    let line = Border { style: BorderStyle::Double, space: 24.0, ..Border::single(2.0) };
+    let rules = |d: &Document| -> Vec<(f32, f32, f32, f32, f32)> {
+        let rule = |i: &Placed| match i {
+            Placed::Rule { x0, y0, x1, y1, border } => Some((*x0, *y0, *x1, *y1, border.width)),
+            _ => None,
+        };
+        lay(d).pages[0].items.iter().filter_map(rule).collect()
+    };
+    d.last_section.page_borders = Some(Borders::box_(line));
+    let v = rules(&d);
+    assert_eq!(v.len(), 8);
+    for side in v.chunks(4) {
+        let [top, bottom, left, right] = side else { unreachable!() };
+        let half = top.4 / 2.0;
+        for (a, b) in [(top.0, left.0 - half), (top.2, right.0 + half), (left.1, top.1 - half), (left.3, bottom.1 + half)] {
+            assert!((a - b).abs() < 0.01, "{a} {b}");
+        }
+    }
+    assert!((v[4].1 - v[0].1 - 3.6).abs() < 0.01);
+    // Sides that differ stay compound lines.
+    d.last_section.page_borders = Some(Borders { left: Some(Border { width: 1.0, ..line }), ..Borders::box_(line) });
+    assert_eq!(rules(&d).len(), 4);
+}
+
+#[test]
 fn page_borders_stand_where_the_section_says() {
     use wordcraft_doc::section::{PageBorderPages, PageBorderPlace};
     crate::test_fonts();

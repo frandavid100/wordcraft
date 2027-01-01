@@ -162,12 +162,40 @@ pub(crate) fn page_border_rules(s: &SectionProps, body: Rect) -> Vec<Placed> {
         } else {
             (sp(&b.left), s.page_w - sp(&b.right), sp(&b.top), s.page_h - sp(&b.bottom))
         };
-        box_rules(&mut v, (x0, y0, x1, y1), [b.top, b.bottom, b.left, b.right], [false; 2]);
+        let sides = [b.top, b.bottom, b.left, b.right];
+        match nested_lines(sides) {
+            // Each line of the border closes its own corners, as Word draws them: four compound
+            // sides would cross there.
+            Some((line, out)) => {
+                for d in out {
+                    box_rules(&mut v, (x0 - d, y0 - d, x1 + d, y1 + d), [Some(line); 4], [false; 2]);
+                }
+            }
+            None => box_rules(&mut v, (x0, y0, x1, y1), sides, [false; 2]),
+        }
         if s.page_border_place.shadow {
             box_shadow(&mut v, (x0, y0, x1, y1), [b.top, b.bottom, b.right]);
         }
     }
     v
+}
+
+/// A double or triple border that is the same on the four sides, as one plain line and how far
+/// out each of its boxes stands: where the painters put the lines of a compound rule.
+fn nested_lines(sides: [Option<Border>; 4]) -> Option<(Border, Vec<f32>)> {
+    use wordcraft_doc::props::BorderStyle;
+    let [Some(b), rest @ ..] = sides else { return None };
+    let same = |o: &Option<Border>| o.is_some_and(|o| (o.style, o.width, o.color) == (b.style, b.width, b.color));
+    if !rest.iter().all(same) {
+        return None;
+    }
+    let w = crate::display::rule_width(&b);
+    let out = match b.style {
+        BorderStyle::Double => vec![w * 0.9, w * -0.9],
+        BorderStyle::Triple => vec![w * 1.8, 0.0, w * -1.8],
+        _ => return None,
+    };
+    Some((Border { style: BorderStyle::Single, width: w * 0.6, ..b }, out))
 }
 
 impl<'a> PageBuilder<'a> {
