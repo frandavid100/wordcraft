@@ -556,6 +556,11 @@ impl<'e> Breaker<'e> {
             {
                 end
             }
+            // A Word 6 number with neither a width nor a space goes by the paragraph's own indents and
+            // tab stops: documents with them hang their text, which would touch the number.
+            LevelSuffix::Tab if let Some([width, space]) = self.level.and_then(|l| l.legacy).filter(|[w, s]| w + s > 0.0) => {
+                (left + width).max(end + space)
+            }
             LevelSuffix::Tab => {
                 // Text can't be aligned on a right or centre stop here: those are for the tabs after it.
                 let tabs: Vec<TabStop> = self.rp.tabs.iter().copied().filter(|t| t.align == TabAlign::Left).collect();

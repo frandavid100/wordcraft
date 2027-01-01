@@ -872,6 +872,15 @@ impl StyleSheet {
             (l || set(s.para.indent_left, s.para.indent_left_chars), f || set(s.para.indent_first, s.para.indent_first_chars))
         })
     }
+    /// Whether a paragraph with `p` takes out the tab stop at `pos` that its list level puts after
+    /// the number: it clears it itself or, when the list is its style's, the style giving the list or
+    /// one based on that does.
+    pub fn clears_list_tab(&self, p: &ParaProps, pos: f32) -> bool {
+        let clears = |p: &ParaProps| p.tabs.iter().flatten().any(|t| t.align == TabAlign::Clear && (t.pos - pos).abs() <= 1.25);
+        let chain = if p.numbering.is_some() { Vec::new() } else { self.chain(p.style.as_deref().unwrap_or("Normal")) };
+        let list = chain.iter().rposition(|s| s.para.numbering.is_some());
+        clears(p) || list.and_then(|k| chain.get(k..)).unwrap_or_default().iter().any(|s| clears(&s.para))
+    }
     /// Table style `id` with its based-on chain merged, base styles first (`None` when there is no
     /// such table style). Styles of other kinds in the chain are skipped.
     pub fn table_style(&self, id: &str) -> Option<TableStyleProps> {

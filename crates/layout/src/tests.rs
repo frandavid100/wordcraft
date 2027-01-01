@@ -3410,6 +3410,43 @@ fn the_text_after_a_label_skips_right_tab_stops() {
     assert!(number.x > 72.0 + 300.0 && number.top == text.top, "{number:?}");
 }
 
+/// Where the text of a numbered paragraph "1. X" starts from its first line's indent, with the level
+/// and the paragraph as `f` leaves them.
+fn text_after_number(f: impl Fn(&mut wordcraft_doc::numbering::Level, &mut ParaProps)) -> f32 {
+    crate::test_fonts();
+    let mut d = Document::from_text("X");
+    let mut levels = wordcraft_doc::numbering::levels_for(wordcraft_doc::ListKind::Numbered);
+    let mut props = ParaProps { indent_left: Some(60.0), indent_first: Some(-60.0), ..Default::default() };
+    f(&mut levels[0], &mut props);
+    let num = Arc::make_mut(&mut d.numbering).try_add_levels(None, levels).unwrap();
+    props.numbering = Some(wordcraft_doc::props::NumRef { num, level: 0 });
+    d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props = props;
+    lay(&d).caret(&Pos::body(0, 0)).unwrap().x - 72.0
+}
+
+/// The tab stop a list level puts after its number doesn't hold in a paragraph that clears it, as
+/// one does whose indents were changed in Word: the text goes on to the hanging indent.
+#[test]
+fn a_cleared_list_tab_lets_the_text_reach_the_indent() {
+    use wordcraft_doc::props::{TabAlign, TabLeader, TabStop};
+    let clear = vec![TabStop { pos: 30.0, align: TabAlign::Clear, leader: TabLeader::None }];
+    let at = |tabs: Option<Vec<TabStop>>| text_after_number(|l, p| (l.tab, p.tabs) = (Some(30.0), tabs.clone()));
+    assert!((at(None) - 30.0).abs() < 0.1, "{}", at(None));
+    assert!((at(Some(clear.clone())) - 60.0).abs() < 0.1, "{}", at(Some(clear)));
+}
+
+/// A number made in Word 6 takes the width its level gives it, or its own and the least space after
+/// it when that is more, whatever the indents; one with neither goes by the indents.
+#[test]
+fn a_word_6_number_takes_its_own_width() {
+    let at = |legacy: [f32; 2]| text_after_number(|l, _| l.legacy = Some(legacy));
+    assert!((at([25.0, 0.0]) - 25.0).abs() < 0.1, "{}", at([25.0, 0.0]));
+    let near = at([0.0, 7.0]);
+    assert!(near > 7.0 && near < 25.0, "{near}");
+    assert!((at([0.0, 12.0]) - near - 5.0).abs() < 0.1);
+    assert!((at([0.0, 0.0]) - 60.0).abs() < 0.1, "{}", at([0.0, 0.0]));
+}
+
 #[test]
 fn a_list_number_is_never_kerned() {
     // The test fonts have kerning pairs: with a fallback face without them both widths would match.

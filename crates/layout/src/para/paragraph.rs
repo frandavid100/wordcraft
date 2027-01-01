@@ -946,10 +946,17 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
     let gone = mark_left_out && (p.text.is_empty() || left.first() == Some(&(0..p.text.len())));
     pl.left_out = left;
     keep_graphemes_whole(&mut pl);
+    // The level without its tab stop after the number where the paragraph takes that out.
+    let untabbed = env
+        .label
+        .as_ref()
+        .filter(|(_, l)| l.tab.is_some_and(|t| doc.styles.clears_list_tab(&p.props, t)))
+        .map(|(_, l)| wordcraft_doc::numbering::Level { tab: None, ..l.clone() });
+    let level = untabbed.as_ref().or(env.label.as_ref().map(|(_, l)| l));
     if let Some(resume) = resume {
-        break_lines_from(&mut pl, env, mark_style, env.label.as_ref().map(|(_, l)| l), &p.text, resume);
+        break_lines_from(&mut pl, env, mark_style, level, &p.text, resume);
     } else {
-        break_lines(&mut pl, env, mark_style, env.label.as_ref().map(|(_, l)| l), &p.text);
+        break_lines(&mut pl, env, mark_style, level, &p.text);
     }
     if gone {
         collapse(&mut pl);
