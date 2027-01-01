@@ -801,6 +801,11 @@ impl<'a> Flow<'a> {
         // A paragraph closing a section that the next one starts on a new page keeps with
         // nothing: what follows is not on this page (Word ignores Keep with next there; measured for a next-page break, odd and even by analogy).
         let closes_page = pb.next_starts_page && self.p.section.is_some();
+        // An empty one stays at the bottom of a full page (`stays_at_bottom`), also when it is to
+        // keep its lines together, as a heading style's are: it has no others.
+        if closes_page && !pb.web && only_ends_section(self.p) {
+            return before;
+        }
         // Nor does Keep with next move it alone: `next_first_line` gives an empty one no room (#3934).
         if !(rp.keep_lines || (keep_next && !closes_page && pb.y + own <= pb.bottom + 0.01)) {
             return before;
@@ -1942,9 +1947,8 @@ fn chain_room(
                     return None;
                 }
                 // The empty paragraph closing a section before a new page stays at the bottom of a
-                // full page anyway: it needs no room, unless it keeps its lines together, which
-                // moves it (#3934).
-                if new_page && p.section.is_some() && !pl.rp.keep_lines && p.text.is_empty() {
+                // full page anyway: it needs no room (#3934).
+                if new_page && p.section.is_some() && p.text.is_empty() {
                     return Some(same(total));
                 }
                 // The room this one needs to start on the page with the kept paragraph before
