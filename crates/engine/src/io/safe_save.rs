@@ -118,6 +118,8 @@ fn write_checked_with_ops(
     mut check: impl FnMut(Option<&fs::Metadata>) -> io::Result<()>,
     ops: &mut impl SaveOps,
 ) -> io::Result<fs::Metadata> {
+    let target = link_target(path)?;
+    let path = target.as_deref().unwrap_or(path);
     let existing = match fs::metadata(path) {
         Ok(meta) if meta.is_file() => Some(meta),
         Ok(_) => None,
@@ -153,6 +155,9 @@ fn write_checked_with_ops(
         &mut check,
         |file| {
             file.write_all(bytes)?;
+            if let Some(existing) = &existing {
+                preserve_owner(file, existing);
+            }
             if let Some(permissions) = permissions {
                 preserve_permissions(file, permissions)?;
             }
@@ -163,6 +168,41 @@ fn write_checked_with_ops(
         ops,
     );
     written.map_err(explain)
+}
+
+/// The file a symbolic link at `path` leads to, or `None` when `path` is no link or leads nowhere.
+/// Replacing the link itself would leave that file with its old contents, apart from the document.
+fn link_target(path: &Path) -> io::Result<Option<PathBuf>> {
+    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Ok(None);
+    }
+    let Ok(target) = fs::canonicalize(path) else { return Ok(None) };
+    // The link may have changed since the caller's check, and must not lead out of the write root.
+    if let Some(name) = target.to_str() {
+        crate::file_access::check_write(name).map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
+    }
+    Ok(Some(target))
+}
+
+/// Gives the new file the owner and group of the one it replaces, as far as this user may: in a
+/// shared folder, a file readable by its group would otherwise be closed to the others in it.
+/// Only an administrator can give a file away, and some file systems keep no owners at all, so a
+/// refusal doesn't stop the save. Called before the mode is set, because it can clear mode bits.
+fn preserve_owner(file: &File, existing: &fs::Metadata) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, fchown};
+        let Ok(new) = file.metadata() else { return };
+        let (uid, gid) = (existing.uid(), existing.gid());
+        if new.uid() != uid && fchown(file, Some(uid), Some(gid)).is_ok() {
+            return;
+        }
+        if new.gid() != gid {
+            let _ = fchown(file, None, Some(gid));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (file, existing);
 }
 
 /// Mask for Windows `FILE_ATTRIBUTE_HIDDEN` (`0x2`) and `FILE_ATTRIBUTE_SYSTEM` (`0x4`), which
@@ -2511,6 +2551,45 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_through_a_link_replaces_the_file_it_leads_to() {
+        let (d, elsewhere) = (Scratch::new(), Scratch::new());
+        let (real, link) = (elsewhere.target(), d.target());
+        fs::write(&real, b"Original bytes.").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write(&link, b"New bytes.").unwrap();
+        assert_eq!(fs::read_link(&link).unwrap(), real);
+        assert_eq!(fs::read(&real).unwrap(), b"New bytes.");
+        assert_eq!(fs::read_dir(&d.0).unwrap().count() + fs::read_dir(&elsewhere.0).unwrap().count(), 2);
+        // One that leads nowhere gives way to the new file.
+        fs::remove_file(&real).unwrap();
+        write(&link, b"Newer bytes.").unwrap();
+        assert!(!real.exists());
+        assert_eq!(fs::read(&link).unwrap(), b"Newer bytes.");
+    }
+
+    /// Says nothing where the user may neither give files away nor belongs to a second group.
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_file_keeps_its_owner_and_group() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+        let d = Scratch::new();
+        let path = d.target();
+        fs::write(&path, b"Original bytes.").unwrap();
+        let groups = std::process::Command::new("id").arg("-G").output().unwrap().stdout;
+        let second = String::from_utf8(groups).unwrap().split_whitespace().last().and_then(|g| g.parse().ok());
+        if chown(&path, Some(1), Some(2)).is_err() {
+            chown(&path, None, second).unwrap();
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        let of = |path: &Path| fs::metadata(path).map(|m| (m.uid(), m.gid(), m.mode() & 0o7777)).unwrap();
+        let before = of(&path);
+        write(&path, b"New bytes.").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"New bytes.");
+        assert_eq!(of(&path), before);
     }
 
     #[test]
