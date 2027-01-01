@@ -29312,6 +29312,62 @@ fn page_borders_stand_where_the_section_says() {
     assert_eq!(top(&d), text);
 }
 
+/// A border of a thin and a thick line is drawn as two lines with room between them, the thick
+/// one outside all around, each meeting its own one at the corners; so is one in a table.
+#[test]
+fn thin_and_thick_borders_are_two_lines_that_meet_at_the_corners() {
+    use wordcraft_doc::props::{
+        Border,
+        BorderStyle::{self, Single, ThickThinSmallGap, ThinThickMediumGap, ThinThickSmallGap, ThinThickThinLargeGap},
+        Borders,
+    };
+    crate::test_fonts();
+    let mut d = Document::from_text("in a box");
+    let line = |style: BorderStyle| Some(Border { style, width: 3.0, space: 24.0, color: None });
+    let (out, back) = (line(ThinThickSmallGap), line(ThickThinSmallGap));
+    d.last_section.page_borders = Some(Borders { top: out, left: out, bottom: back, right: back, ..Default::default() });
+    let mut rules: Vec<(f32, [f32; 4])> = lay(&d).pages[0]
+        .items
+        .iter()
+        .filter_map(|i| if let Placed::Rule { x0, y0, x1, y1, border } = i { Some((border.width, [*x0, *y0, *x1, *y1])) } else { None })
+        .collect();
+    assert_eq!(rules.len(), 8);
+    rules.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // The outer edges of the four lines of one width: they enclose one box.
+    let frame = |w: f32, r: &[(f32, [f32; 4])]| {
+        let (across, down): (Vec<_>, Vec<_>) = r.iter().map(|(_, r)| *r).partition(|r| r[1] == r[3]);
+        let edges = |v: Vec<[f32; 4]>, i: usize| [v[0][i].min(v[1][i]) - w / 2.0, v[0][i].max(v[1][i]) + w / 2.0];
+        let (x, y) = (edges(down.clone(), 0), edges(across.clone(), 1));
+        for r in across {
+            assert!((r[0] - x[0]).abs() < 0.01 && (r[2] - x[1]).abs() < 0.01, "{r:?} {x:?}");
+        }
+        for r in down {
+            assert!((r[1] - y[0]).abs() < 0.01 && (r[3] - y[1]).abs() < 0.01, "{r:?} {y:?}");
+        }
+        [x[0], y[0], x[1], y[1]]
+    };
+    let (thin, thick) = (frame(rules[0].0, &rules[..4]), frame(rules[7].0, &rules[4..]));
+    assert!(thick[0] + 3.0 < thin[0] && thick[1] + 3.0 < thin[1] && thick[2] - 3.0 > thin[2] && thick[3] - 3.0 > thin[3], "{thick:?} {thin:?}");
+    let lines = |style| {
+        let mut t = Table::new(1, 1, 100.0);
+        t.props.borders = Some(Borders { top: line(style), ..Default::default() });
+        (t.props.style, d.last_section.page_borders) = (None, None);
+        d.body = vec![Arc::new(Block::Table(t)), wordcraft_doc::para_block(Default::default())];
+        let l = lay(&d);
+        crate::display::page_display(&d, &l.pages[0], &crate::display::DisplayOptions::default())
+            .iter()
+            .filter(|i| matches!(i, crate::display::Draw::Line { .. }))
+            .count()
+    };
+    assert_eq!(
+        [Single, ThinThickMediumGap, ThinThickThinLargeGap].map({
+            let mut lines = lines;
+            move |s| lines(s)
+        }),
+        [1, 2, 3]
+    );
+}
+
 /// A box with a shadow draws it past its right side and below it.
 #[test]
 fn a_boxs_shadow_lies_right_of_it_and_below() {

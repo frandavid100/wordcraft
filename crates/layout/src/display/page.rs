@@ -689,12 +689,35 @@ fn border_stroke(s: BorderStyle) -> Stroke {
 
 /// The width a border line is drawn at.
 pub(crate) fn rule_width(b: &Border) -> f32 {
-    if b.style == BorderStyle::Thick { b.width.max(1.5) } else { b.width.max(0.25) }
+    match b.bands() {
+        Some(_) => b.full_width(),
+        None if b.style == BorderStyle::Thick => b.width.max(1.5),
+        None => b.width.max(0.25),
+    }
 }
 
-/// A border line from `(x0, y0)` to `(x1, y1)` (paragraph rules and character borders).
-fn rule(x0: f32, y0: f32, x1: f32, y1: f32, b: &Border, alpha: f32) -> Draw {
-    Draw::Line { x0, y0, x1, y1, width: rule_width(b), color: b.color.unwrap_or(Rgb::BLACK), stroke: border_stroke(b.style), alpha, text_bg: None }
+/// A border line from `(x0, y0)` to `(x1, y1)` (paragraph rules and character borders), each of
+/// its lines on its own when it is a compound of thin and thick ones.
+fn rule((x0, y0, x1, y1): (f32, f32, f32, f32), b: &Border, alpha: f32, out: &mut Vec<Draw>) {
+    let color = b.color.unwrap_or(Rgb::BLACK);
+    let Some(strokes) = b.strokes() else {
+        out.push(Draw::Line { x0, y0, x1, y1, width: rule_width(b), color, stroke: border_stroke(b.style), alpha, text_bg: None });
+        return;
+    };
+    for (off, width) in strokes {
+        let (dx, dy) = if x0 == x1 { (off, 0.0) } else { (0.0, off) };
+        out.push(Draw::Line {
+            x0: x0 - dx,
+            y0: y0 - dy,
+            x1: x1 - dx,
+            y1: y1 - dy,
+            width: width.max(0.25),
+            color,
+            stroke: Stroke::Solid,
+            alpha,
+            text_bg: None,
+        });
+    }
 }
 
 /// Closed box around one line segment of a character-border group, widened by `space`.
@@ -703,10 +726,10 @@ pub(super) fn char_box(b: &Border, x0: f32, x1: f32, top: f32, bottom: f32, alph
     let (l, r) = (x0 - b.space, x1 + b.space);
     // The top and bottom lines run on over half the side lines, closing the corners.
     let half = rule_width(b) / 2.0;
-    out.push(rule(l - half, top, r + half, top, b, alpha));
-    out.push(rule(l - half, bottom, r + half, bottom, b, alpha));
-    out.push(rule(l, top, l, bottom, b, alpha));
-    out.push(rule(r, top, r, bottom, b, alpha));
+    rule((l - half, top, r + half, top), b, alpha, out);
+    rule((l - half, bottom, r + half, bottom), b, alpha, out);
+    rule((l, top, l, bottom), b, alpha, out);
+    rule((r, top, r, bottom), b, alpha, out);
 }
 
 fn item(doc: &Document, it: &Placed, opts: &DisplayOptions, authors: &Authors, alpha: f32, out: &mut Vec<Draw>) {
@@ -718,7 +741,7 @@ fn item(doc: &Document, it: &Placed, opts: &DisplayOptions, authors: &Authors, a
 fn item_in(doc: &Document, it: &Placed, opts: &DisplayOptions, authors: &Authors, alpha: f32, outer: Spin, out: &mut Vec<Draw>) {
     match it {
         Placed::Fill { rect, color, .. } => out.push(Draw::Fill { rect: *rect, color: *color, alpha, text_bg: false }),
-        Placed::Rule { x0, y0, x1, y1, border } => out.push(rule(*x0, *y0, *x1, *y1, border, alpha)),
+        Placed::Rule { x0, y0, x1, y1, border } => rule((*x0, *y0, *x1, *y1), border, alpha, out),
         Placed::Image { rect, media, crop, spin, fx, story, path, off } => {
             let alpha = alpha * fx.opacity();
             // A floating picture keeps its anchor character's link, as an inline picture keeps its

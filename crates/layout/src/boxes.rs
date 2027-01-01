@@ -1394,22 +1394,48 @@ pub(crate) fn join_shading(items: &mut Vec<Placed>, reading: &mut Vec<usize>) {
 /// line it meets, or half its own width where there is none, so single-line boxes close at the
 /// corners; a side line runs on to the outer edge of the top or bottom line it meets, or by half
 /// its own width where there is none, unless the box goes on there (`joined`: at the top, at the
-/// bottom).
+/// bottom). The lines of a compound border are placed on their own, each meeting its own one of
+/// the sides.
 pub(crate) fn box_rules(items: &mut Vec<Placed>, (x0, y0, x1, y1): (f32, f32, f32, f32), sides: [Option<Border>; 4], joined: [bool; 2]) {
     let [top, bottom, left, right] = sides.map(|b| b.filter(Border::is_visible));
     let half = |t: &Border| display::rule_width(t) / 2.0;
-    for (t, y) in [(top, y0), (bottom, y1)] {
-        if let Some(t) = t {
-            let over = |side: Option<Border>| half(&side.unwrap_or(t));
-            items.push(Placed::Rule { x0: x0 - over(left), y0: y, x1: x1 + over(right), y1: y, border: t });
+    for (t, y, outwards) in [(top, y0, 1.0), (bottom, y1, -1.0)] {
+        for (off, rank, t) in t.map(|t| box_lines(t, outwards)).unwrap_or_default() {
+            let over =
+                |side: Option<Border>, outwards: f32| side.and_then(|s| line_reach(s, outwards, rank)).unwrap_or_else(|| half(&side.unwrap_or(t)));
+            items.push(Placed::Rule { x0: x0 - over(left, 1.0), y0: y - off, x1: x1 + over(right, -1.0), y1: y - off, border: t });
         }
     }
-    for (t, x) in [(left, x0), (right, x1)] {
-        if let Some(t) = t {
-            let end = |o: Option<Border>, joined: bool| if joined { 0.0 } else { half(&o.unwrap_or(t)) };
-            items.push(Placed::Rule { x0: x, y0: y0 - end(top, joined[0]), x1: x, y1: y1 + end(bottom, joined[1]), border: t });
+    for (t, x, outwards) in [(left, x0, 1.0), (right, x1, -1.0)] {
+        for (off, rank, t) in t.map(|t| box_lines(t, outwards)).unwrap_or_default() {
+            let end = |o: Option<Border>, outwards: f32, joined: bool| match o {
+                _ if joined => 0.0,
+                o => o.and_then(|o| line_reach(o, outwards, rank)).unwrap_or_else(|| half(&o.unwrap_or(t))),
+            };
+            items.push(Placed::Rule {
+                x0: x - off,
+                y0: y0 - end(top, 1.0, joined[0]),
+                x1: x - off,
+                y1: y1 + end(bottom, -1.0, joined[1]),
+                border: t,
+            });
         }
     }
+}
+
+/// The lines side `t` of a box is drawn with: how far each is above or to the left of the side,
+/// its rank from the inside, and the line itself. `outwards` is 1 for a top or left side, where
+/// that is out of the box, and -1 for the others.
+fn box_lines(t: Border, outwards: f32) -> Vec<(f32, Option<usize>, Border)> {
+    let Some(strokes) = t.strokes() else { return vec![(0.0, None, t)] };
+    let last = strokes.len().saturating_sub(1);
+    let line = |width| Border { style: wordcraft_doc::props::BorderStyle::Single, width, ..t };
+    strokes.iter().enumerate().map(|(i, (off, width))| (*off, Some(if outwards > 0.0 { i } else { last - i }), line(*width))).collect()
+}
+
+/// How far out of the box the line of rank `rank` of compound side `t` reaches ([`box_lines`]).
+fn line_reach(t: Border, outwards: f32, rank: Option<usize>) -> Option<f32> {
+    box_lines(t, outwards).iter().find(|(_, r, _)| rank.is_some() && *r == rank).map(|(off, _, line)| off * outwards + line.width / 2.0)
 }
 
 /// The shadow of a box with its sides at `x0, y0, x1, y1`: a line as wide as the border, along

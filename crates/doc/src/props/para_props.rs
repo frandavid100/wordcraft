@@ -203,8 +203,8 @@ pub enum BorderStyle {
     DotDash,
     Wave,
     /// The compound lines of thin and thick strokes (`thinThickSmallGap` to
-    /// `thinThickThinLargeGap`), kept so a file writes back the line it read; drawn as a single
-    /// line of the border's width.
+    /// `thinThickThinLargeGap`), named from the inner edge of a box's top or left side outwards.
+    /// [`Border::bands`] gives their lines and gaps.
     ThinThickSmallGap,
     ThickThinSmallGap,
     ThinThickThinSmallGap,
@@ -288,8 +288,42 @@ impl Border {
         match self.style {
             BorderStyle::Double => 3.0 * self.width,
             BorderStyle::Triple => 5.0 * self.width,
-            _ => self.width,
+            _ => self.bands().map_or(self.width, |bands| bands.iter().sum()),
         }
+    }
+    /// The widths of the lines of a compound of thin and thick ones, with the gaps between them,
+    /// points, from the bottom or the right: line, gap, line, and gap and line again in those of
+    /// three. `width` is that of the thick line with a small gap or a medium one, whose other
+    /// bands take 0.75 pt or half of it, and that of the gaps with a large one.
+    pub fn bands(&self) -> Option<Vec<f32>> {
+        use BorderStyle::*;
+        let (w, thin) = (self.width, 0.75);
+        Some(match self.style {
+            ThinThickSmallGap => vec![thin, thin, w],
+            ThickThinSmallGap => vec![w, thin, thin],
+            ThinThickThinSmallGap => vec![thin, thin, w, thin, thin],
+            ThinThickMediumGap => vec![w / 2.0, w / 2.0, w],
+            ThickThinMediumGap => vec![w, w / 2.0, w / 2.0],
+            ThinThickThinMediumGap => vec![w / 2.0, w / 2.0, w, w / 2.0, w / 2.0],
+            ThinThickLargeGap => vec![thin, w, 2.0 * thin],
+            ThickThinLargeGap => vec![2.0 * thin, w, thin],
+            ThinThickThinLargeGap => vec![thin, w, 2.0 * thin, w, thin],
+            _ => return Option::None,
+        })
+    }
+    /// The lines of a compound border ([`Border::bands`]): how far the middle of each is above
+    /// the border's own, or to its left, and how wide it is.
+    pub fn strokes(&self) -> Option<Vec<(f32, f32)>> {
+        let bands = self.bands()?;
+        let mut at = -bands.iter().sum::<f32>() / 2.0;
+        let mut out = Vec::new();
+        for (i, width) in bands.into_iter().enumerate() {
+            if i % 2 == 0 {
+                out.push((at + width / 2.0, width));
+            }
+            at += width;
+        }
+        Some(out)
     }
 }
 
