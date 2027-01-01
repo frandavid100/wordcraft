@@ -1936,6 +1936,7 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
                 // clips them, as Word does, rather than letting them run past its edges. So does one
                 // with more turned lines than fit across it, which would cover the next cell's.
                 clip: turned_over || (exact && c.h > span_h + 0.01) || (t.props.fixed && c.w - c.margins[1] - c.margins[3] < 4.0),
+                foot: bottoms.get(at).copied().unwrap_or(0.0),
             });
             let top = c.gap[0] + c.margins[0] + top.map_or(0.0, |b| b.full_width().clamp(0.0, 12.0));
             // Every item of a row is in one of its cells: the table's own borders go in the last.
@@ -2021,6 +2022,25 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
     let (mut cells, mut ends, realign) = cells_from_top(row, limit);
     // A nested table's cell is deeper than the row's own.
     let own_depth = row.items.iter().filter_map(|it| if let Placed::Cell { table, .. } = it { Some(table.0.len()) } else { None }).min();
+    // Where text at `it` has to end: a nested table's cell that the cut runs through keeps its own
+    // bottom margin below the lines left in it too (the page breaks Word saved).
+    let nested: Vec<Vec<(Rect, f32)>> = cells
+        .iter()
+        .map(|items| {
+            let inner = |it: &Placed| match it {
+                Placed::Cell { rect, table, foot, covered: false, .. } if Some(table.0.len()) > own_depth && *foot > 0.0 && !fits(rect.bottom()) => {
+                    Some((*rect, *foot))
+                }
+                _ => None,
+            };
+            items.iter().filter_map(inner).collect()
+        })
+        .collect();
+    let limit_in = |nested: &[(Rect, f32)], it: &Placed| {
+        let Placed::Lines { x, y, .. } = it else { return limit };
+        let holds = |r: &Rect| r.x - 0.01 <= *x && *x < r.right() && r.y - 0.01 <= *y && *y < r.bottom();
+        limit - nested.iter().filter(|(r, _)| holds(r)).map(|(_, foot)| foot).sum::<f32>()
+    };
     // The first line of each paragraph that moves on (`l1` when all of them stay), by cell and
     // item.
     // The top of a cell's text on this page decides which paragraph starts the cell's part of the
@@ -2038,7 +2058,8 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
     let splits: Vec<Vec<usize>> = cells
         .iter()
         .zip(&ends)
-        .map(|(items, end)| {
+        .zip(&nested)
+        .map(|((items, end), nested)| {
             // Where the cell's text ends: the paragraph ending lowest is the cell's last.
             let lowest =
                 items.iter().filter_map(|it| text_lines(it).and_then(|(p, l0, l1, y)| crate::item_bottom(y, p, l0, l1))).fold(f32::MIN, f32::max);
@@ -2069,7 +2090,7 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
                     } else {
                         None
                     };
-                    line_split(para, (l0, l1), y, limit, own_end, first)
+                    line_split(para, (l0, l1), y, limit_in(nested, it), own_end, first)
                 })
                 .collect()
         })
@@ -2259,10 +2280,10 @@ fn try_split_row(row: &RowLayout, cut: f32, whole_cells: bool) -> Result<(RowLay
                     a.extend(above.map(|rect| Placed::Fill { rect, color: *color, story: *story }));
                     b.extend(below.map(|rect| Placed::Fill { rect, color: *color, story: *story }));
                 }
-                Placed::Cell { rect, covered, table, row: r, cell, story, clip } => {
+                Placed::Cell { rect, covered, table, row: r, cell, story, clip, foot } => {
                     let (above, below) = split_rect(*rect, cut, geo_shift(rect.bottom(), shift));
-                    let cell_at =
-                        |rect| Placed::Cell { rect, covered: *covered, table: table.clone(), row: *r, cell: *cell, story: *story, clip: *clip };
+                    let (covered, row, cell, story, clip, foot) = (*covered, *r, *cell, *story, *clip, *foot);
+                    let cell_at = |rect| Placed::Cell { rect, covered, table: table.clone(), row, cell, story, clip, foot };
                     a.extend(above.map(cell_at));
                     b.extend(below.map(cell_at));
                 }

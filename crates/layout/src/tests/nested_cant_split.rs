@@ -18,6 +18,11 @@ fn one_line_paras(what: &str, n: usize) -> Vec<Arc<Block>> {
 /// `prefix` one-line paragraphs and a nested table of one row with `nested` of them. Returns,
 /// per cell, the prefix lines and the nested lines on each page.
 fn lines_per_page(push: f32, cells: &[(usize, usize)], cant_split: bool) -> Vec<(Vec<usize>, Vec<usize>)> {
+    lines_above_margin(push, cells, cant_split, 0.0)
+}
+
+/// [`lines_per_page`], the nested cells having a bottom margin of `foot`.
+fn lines_above_margin(push: f32, cells: &[(usize, usize)], cant_split: bool, foot: f32) -> Vec<(Vec<usize>, Vec<usize>)> {
     let mut d = Document::from_text("Filler");
     if let Some(Block::Para(p)) = d.body.first_mut().map(Arc::make_mut) {
         p.props.space_before = Some(push);
@@ -27,6 +32,7 @@ fn lines_per_page(push: f32, cells: &[(usize, usize)], cant_split: bool) -> Vec<
         let mut inner = Table::new(1, 1, 200.0);
         inner.rows[0].props.cant_split = cant_split;
         inner.rows[0].cells[0].blocks = one_line_paras("Nested", nested);
+        inner.rows[0].cells[0].props.margins = (foot > 0.0).then_some([0.0, 5.4, foot, 5.4]);
         cell.blocks = one_line_paras("Prefix", prefix);
         cell.blocks.push(Arc::new(Block::Table(inner)));
         cell.blocks.push(para_block(Paragraph::with_text("", Default::default())));
@@ -64,6 +70,16 @@ fn nested_cant_split_row_moves_on_with_its_outer_row() {
     let split = &lines_per_page(520.0, &[(0, 20)], false)[0].1;
     assert!(split[0] > 0 && split[1] > 0, "a splittable nested row splits with its outer row: {split:?}");
     assert_eq!(lines_per_page(520.0, &[(0, 20)], true)[0].1[..2], [0, 20], "a can't-split nested row moves on whole");
+}
+
+/// The part of a nested cell left on the page keeps its own bottom margin, as the row's own cells
+/// do: where Word broke the pages of newsletters laid out in nested tables.
+#[test]
+fn a_nested_cell_split_with_its_outer_row_keeps_its_bottom_margin() {
+    let lines = |foot: f32| lines_above_margin(520.0, &[(2, 20)], false, foot)[0].1.clone();
+    let (plain, margin) = (lines(0.0), lines(40.0));
+    assert!(margin[0] > 0 && margin[0] < plain[0], "fewer lines above the margin: {margin:?}, {plain:?}");
+    assert_eq!(margin.iter().sum::<usize>(), 20, "the rest goes on: {margin:?}");
 }
 
 #[test]

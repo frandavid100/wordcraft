@@ -95,6 +95,9 @@ pub enum Placed {
         /// Its row is exactly as tall as it says and the content is taller: what runs past the
         /// cell is cut off when drawn, as in Word.
         clip: bool,
+        /// The room its row keeps below its text, the bottom cell margin and border band: a row
+        /// this cell's table is nested in, split across pages, keeps it below the lines that stay.
+        foot: f32,
     },
     /// The area of a picture, shape or text box, for hit testing, selection handles and dragging
     /// (drawn by `Image`/`Shape`/`Lines`). The object is the U+FFFC at byte `off` of paragraph

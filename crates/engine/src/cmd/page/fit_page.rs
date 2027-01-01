@@ -1163,6 +1163,7 @@ mod tests {
                 cell: 0,
                 story: StoryRef::Body,
                 clip: false,
+                foot: 0.0,
             }],
             ..Default::default()
         };
