@@ -768,6 +768,8 @@ impl<'e> Breaker<'e> {
                 let (a, d) = st.line_extent();
                 let a = a.max(c.obj_h() + st.shift);
                 let d = d.max(c.obj_d());
+                let room = st.rc.border.filter(wordcraft_doc::props::Border::is_visible).map_or(0.0, |b| b.space + b.full_width());
+                let (a, d) = (a + room, d + room);
                 let h = if c.run_h() > 0.0 { c.run_h() } else { a + d };
                 (a, d, h)
             };

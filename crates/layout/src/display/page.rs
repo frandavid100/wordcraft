@@ -77,7 +77,7 @@ impl<'a> ItemDisplay<'a> {
             }
         }
         let lists = [&page.items, &page.header, &page.footer];
-        let turned = lists.into_iter().flat_map(|items| text_frames(items)).collect();
+        let turned = lists.into_iter().flat_map(|items| text_frames(doc, items)).collect();
         let boxes = lists.into_iter().flat_map(|items| box_fills(items)).collect();
         ItemDisplay { doc, page, authors: Authors::new(doc), clips: clipped_cells(&cells), warps, turned, boxes }
     }
@@ -177,7 +177,7 @@ fn stories_display(
     let hidden = opts.hide_object.as_ref().map(|p| Hidden::new(doc, p));
     for items in stories {
         let warps = warped_boxes(doc, items);
-        let frames = text_frames(items);
+        let frames = text_frames(doc, items);
         let mut spun_frames: Vec<usize> = Vec::new();
         let own;
         let clips = match shared {
@@ -294,13 +294,14 @@ fn stories_display(
 /// The text boxes among `items`: the story each shows, its frame (unturned) and how its text
 /// turns with it (not at all for most). As in Word, the text turns with the box but isn't
 /// mirrored: a box flipped across turns its text upside down, one flipped side to side leaves it
-/// readable. Linked boxes all show the first box's story, so a story can have several frames.
-fn text_frames(items: &[Placed]) -> Vec<(u32, Rect, Spin)> {
+/// readable. One that doesn't turn its text leaves it upright. Linked boxes all show the first box's story, so a story can have several frames.
+fn text_frames(doc: &Document, items: &[Placed]) -> Vec<(u32, Rect, Spin)> {
     items
         .iter()
         .filter_map(|it| {
             let Placed::Object { rect, spin, text_box: Some(id), .. } = it else { return None };
-            let text = Spin::new(spin.deg + if spin.flip_v { 180.0 } else { 0.0 }, false, false);
+            let upright = doc.parts.get(id).is_some_and(|p| p.body.upright);
+            let text = if upright { Spin::default() } else { Spin::new(spin.deg + if spin.flip_v { 180.0 } else { 0.0 }, false, false) };
             Some((*id, *rect, text))
         })
         .collect()

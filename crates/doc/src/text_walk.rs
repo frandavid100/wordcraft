@@ -190,8 +190,7 @@ pub(crate) fn story_word_count_of(
     for b in bl {
         match &**b {
             Block::Para(p) => {
-                let n = p.props.numbering.or_else(|| styles.resolve_para(&p.props).numbering).filter(|n| n.num != 0);
-                if let Some(n) = n
+                if let Some(n) = styles.counted_list(p)
                     && let Some((label, def)) = counters.next_label(numbering, n.num, n.level)
                     && !matches!(def.format, section::NumFormat::Bullet | section::NumFormat::None)
                 {

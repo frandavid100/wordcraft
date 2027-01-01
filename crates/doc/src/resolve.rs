@@ -436,6 +436,18 @@ impl StyleSheet {
         diff_patch(&chain(with), &chain(self.default_chr.clone()))
     }
 
+    /// The list `p` is in, and its level: its own or its style's.
+    pub fn list_of(&self, p: &crate::Paragraph) -> Option<crate::props::NumRef> {
+        p.props.numbering.or_else(|| self.resolve_para(&p.props).numbering).filter(|n| n.num != 0)
+    }
+
+    /// The list `p` takes a number from, and its level. An empty paragraph that only ends a section
+    /// takes none, and the next item goes on from the one before it (the contents tables Word
+    /// saved in real documents).
+    pub fn counted_list(&self, p: &crate::Paragraph) -> Option<crate::props::NumRef> {
+        self.list_of(p).filter(|_| !p.only_ends_section())
+    }
+
     /// Resolve a paragraph's properties.
     pub fn resolve_para(&self, p: &ParaProps) -> ResolvedPara {
         self.resolve_para_in(p, None)

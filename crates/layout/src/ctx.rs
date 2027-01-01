@@ -330,14 +330,24 @@ impl Ctx<'_> {
     /// The list `p` is an item of, when it gets a label: its definition, which a list started over
     /// shares.
     pub(crate) fn list_of(&self, p: &Paragraph) -> Option<u32> {
-        p.props
-            .numbering
-            .or_else(|| self.doc.styles.resolve_para(&p.props).numbering)
-            .filter(|n| n.num != 0 && self.numbering.shows_label(n.num, n.level))
+        self.doc
+            .styles
+            .list_of(p)
+            .filter(|n| self.numbering.shows_label(n.num, n.level))
             .map(|n| self.numbering.num(n.num).map_or(n.num, |l| l.abstract_id))
     }
+
+    /// The list whose label `p` shows. An empty paragraph that only ends a section shows no number
+    /// ([`wordcraft_doc::StyleSheet::counted_list`]), but it keeps its bullet.
+    pub(crate) fn labelled_list(&self, p: &Paragraph) -> Option<wordcraft_doc::props::NumRef> {
+        let bullet = |n: &wordcraft_doc::props::NumRef| {
+            self.numbering.level(n.num, n.level).is_some_and(|l| l.format == wordcraft_doc::section::NumFormat::Bullet)
+        };
+        self.doc.styles.list_of(p).filter(|n| !p.only_ends_section() || bullet(n))
+    }
+
     pub(crate) fn next_label(&mut self, p: &Paragraph) -> Option<(String, Level)> {
-        let n = p.props.numbering.or_else(|| self.doc.styles.resolve_para(&p.props).numbering).filter(|n| n.num != 0)?;
+        let n = self.labelled_list(p)?;
         if let Some(log) = &mut self.num_log
             && !log.contains(&n.num)
         {
