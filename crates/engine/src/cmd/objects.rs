@@ -19,6 +19,7 @@ mod group;
 mod order;
 mod picture;
 mod select;
+mod several;
 mod shape;
 mod specs;
 
@@ -40,6 +41,7 @@ use select::{has_group, holds_ink, obj_size, with_obj};
 pub use select::{
     has_picture_format_target, min_size, object_selection, picked_objects, selected, selected_all, selected_or_text_box, target_objects,
 };
+pub(crate) use several::{copy_together, delete_together};
 #[cfg(test)]
 use shape::can_link;
 pub(crate) use shape::set_text_body;

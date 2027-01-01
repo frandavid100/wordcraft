@@ -3501,3 +3501,35 @@ fn a_thin_member_is_as_thin_after_ungrouping() {
     let after: Vec<[f32; 4]> = all_objects(&s).iter().map(|(p, _)| rect_of(&mut s, p)).collect();
     assert!(after.iter().any(|r| near(*r, thin)), "{thin:?} {after:?}");
 }
+
+/// Cut takes every object selected, and they are pasted as far from each other, in the order
+/// they covered each other.
+#[test]
+fn objects_cut_together_are_pasted_together() {
+    let mut s = shapes_at(&[(100.0, 100.0), (150.0, 220.0)]);
+    // One is anchored in another paragraph, so its place is counted from there.
+    s.sel = Selection::caret(s.doc.end_of(StoryRef::Body));
+    s.run("insert.shape", &json!({"kind": "rectangle", "width": 110, "height": 50})).unwrap();
+    s.run("arrange.wrap", &json!({"wrap": "inFrontOfText"})).unwrap();
+    s.run("arrange.bounds", &json!({"page": 0, "x": 120, "y": 130})).unwrap();
+    let start = drawn(&mut s);
+    let gap = |s: &mut Session| {
+        let (a, b) = (width_rect(s, start[0]), width_rect(s, start[2]));
+        (b[0] - a[0], b[1] - a[1])
+    };
+    let before = gap(&mut s);
+    pick_width(&mut s, &[start[0] as f32, start[2] as f32]);
+    s.run("edit.cut", &json!({})).unwrap();
+    assert_eq!(drawn(&mut s), [start[1]]);
+    s.run("edit.paste", &json!({})).unwrap();
+    let now = drawn(&mut s);
+    assert_eq!(now.len(), 3);
+    assert!(now.iter().position(|w| *w == start[0]) < now.iter().position(|w| *w == start[2]), "{now:?}");
+    let after = gap(&mut s);
+    assert!((before.0 - after.0).abs() < 1.0 && (before.1 - after.1).abs() < 1.0, "{before:?} {after:?}");
+}
+
+fn width_rect(s: &mut Session, width: i32) -> [f32; 4] {
+    let pos = all_objects(s).into_iter().find(|(_, o)| obj_size(o).0 as i32 == width).unwrap().0;
+    rect_of(s, &pos)
+}

@@ -199,6 +199,7 @@ fn copy(s: &mut Session, _: &Value) -> CmdResult {
 /// Copy, `whole` being the table the selection covers whole, if it does.
 fn copy_with(s: &mut Session, whole: Option<&Path>) -> CmdResult {
     let (a, b) = s.sel.ordered();
+    let together = super::objects::copy_together(s);
     // Whole table cells selected copy as a table, even empty ones (their selection has no
     // length): the whole table, or a table of just the selected rows or cells (#1744).
     let table = match (whole, s.cell_range()) {
@@ -206,7 +207,7 @@ fn copy_with(s: &mut Session, whole: Option<&Path>) -> CmdResult {
         (None, Some(r)) => s.doc.copy_table_cells(r.story, &r.table, r.rows, r.cols),
         (None, None) => None,
     };
-    let f = match table {
+    let f = match together.or(table) {
         Some(f) => f,
         None if a == b => return Ok(json!({"text": ""})),
         None => s.doc.copy_range(&a, &b),
@@ -266,6 +267,9 @@ pub(crate) fn copy_result(s: &mut Session, mut f: Fragment, text: String) -> Cmd
 fn cut(s: &mut Session, _: &Value) -> CmdResult {
     let whole = super::table::selected_table(s);
     let r = copy_with(s, whole.as_ref())?;
+    if super::objects::delete_together(s)? {
+        return Ok(r);
+    }
     // A whole table selected: Cut removes the table, as Delete Table does (#1744). With Track
     // Changes on, the cut below marks its text deleted (a tracked cut may become a move).
     if !s.doc.settings.track_changes
