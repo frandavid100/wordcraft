@@ -30,7 +30,7 @@ pub(super) fn has_floating(s: &Session) -> Option<&'static str> {
         return None;
     }
     match selected_or_text_box(s) {
-        Some((_, InlineObject::Graphic { .. })) => Some(FROZEN),
+        Some((_, o)) if frozen(&o) => Some(FROZEN),
         Some((_, o)) if o.is_floating() => None,
         _ => Some("select a floating picture or shape first"),
     }
@@ -47,33 +47,41 @@ pub(super) fn movable_story(s: &Session, story: StoryRef) -> bool {
     }
 }
 
-/// Charts and diagrams are not written back on save yet, so their size, position and wrapping stay
-/// as imported: they can be selected and deleted, not moved, resized or arranged.
-pub(super) const FROZEN: &str = "charts and diagrams can't be moved or resized yet";
+/// Diagrams and ink keep their size, position and wrapping as imported: they can be selected and
+/// deleted, not moved, resized or arranged. A chart takes them: its frame is written from the
+/// model, and what it shows is laid out again at its size (see [`crate::cmd::chart::redraw`]).
+pub(super) const FROZEN: &str = "diagrams can't be moved or resized yet";
 
-/// `has_movable` for Size: charts and SmartArt WordCraft can edit are laid out again at their
-/// new size.
+/// Is `o` a graphic that stays where and as big as it was read?
+pub(super) fn frozen(o: &InlineObject) -> bool {
+    matches!(o, InlineObject::Graphic { graphic, .. } if graphic.kind != GraphicKind::Chart)
+}
+
+/// `has_movable` for Size: SmartArt WordCraft can edit is laid out again at its new size too.
 pub(super) fn has_sizable(s: &Session) -> Option<&'static str> {
     match selected(s) {
-        Some((_, InlineObject::Graphic { graphic, .. })) if graphic.chart.is_some() || graphic.smart_art.is_some() => None,
+        Some((_, InlineObject::Graphic { graphic, .. })) if graphic.smart_art.is_some() => None,
         _ => has_movable(s),
     }
 }
 
-/// `has_object` for the geometry commands: a chart or diagram is frozen.
+/// `has_object` for the geometry commands: a diagram is frozen.
 pub(super) fn has_movable(s: &Session) -> Option<&'static str> {
     match selected(s) {
-        Some((_, InlineObject::Graphic { .. })) => Some(FROZEN),
+        Some((_, o)) if frozen(&o) => Some(FROZEN),
         _ => has_object(s),
     }
 }
 
-/// Guard returning `None` when at least one selected target (or active text box) is movable.
+/// Guard returning `None` when at least one selected target (or active text box) can turn.
 pub(super) fn has_any_movable(s: &Session) -> Option<&'static str> {
     if !target_objects(s, |o| !matches!(o, InlineObject::Graphic { .. }) && o.is_drawing()).is_empty() {
         return None;
     }
-    has_movable(s)
+    match selected(s) {
+        Some((_, InlineObject::Graphic { .. })) => Some("charts and diagrams can't be rotated"),
+        _ => has_movable(s),
+    }
 }
 
 /// `has_movable` for what places an object in the text (wrapping, position, alignment, Move with

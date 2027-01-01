@@ -29,6 +29,7 @@ pub(super) fn bounds(s: &mut Session, v: &Value) -> CmdResult {
     let shared = obj.frame().map_or((false, false), |(_, _, f)| (f.rel_w.is_some(), f.rel_h.is_some()));
     let (set_w, set_h) = (p::f32(v, "width").is_some() && shared.0, p::f32(v, "height").is_some() && shared.1);
     if (w, h) != (w0, h0) || set_w || set_h {
+        let theme = s.doc.settings.theme_colors.clone();
         with_obj(s, |o| {
             o.set_size(w, h);
             if let Some(f) = o.float_mut() {
@@ -39,6 +40,7 @@ pub(super) fn bounds(s: &mut Session, v: &Value) -> CmdResult {
                     f.rel_h = None;
                 }
             }
+            crate::cmd::chart::redraw(o, &theme);
         })?;
     }
     let pos = match (to, in_text) {

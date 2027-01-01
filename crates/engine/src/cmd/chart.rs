@@ -69,11 +69,12 @@ pub fn specs() -> Vec<CommandSpec> {
                     c.categories = cats.clone();
                 }
                 if let Some(series) = &series {
-                    // Each series keeps the formatting of the one it replaces.
+                    // Each series keeps the formatting of the one it replaces, or of the one it
+                    // says it comes from.
                     c.series = series
                         .iter()
                         .enumerate()
-                        .map(|(i, (name, values))| match c.series.get(i) {
+                        .map(|(i, SeriesData { name, values, from })| match from.map_or(c.series.get(i), |from| from.and_then(|i| c.series.get(i))) {
                             Some(old) => ChartSeries { name: name.clone(), values: values.clone(), ..old.clone() },
                             None => ChartSeries::new(c.kind, name.clone(), values.clone()),
                         })
@@ -82,7 +83,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 Ok(())
             })
         })
-        .params(r#"{"data": {"categories"?: [string], "series"?: [{"name": string, "values": [number|null]}]}}"#)
+        .params(r#"{"data": {"categories"?: [string], "series"?: [{"name": string, "values": [number|null], "from"?: n|null}]}} (from: the series, counted from 0, whose formatting it keeps, null for a new one; the one in its place by default)"#)
         .when(has_chart),
         CommandSpec::new("chart.title", "Chart Title", "Chart Design › Chart Layouts › Add Chart Element", |s, v| {
             let text = match v.get("text") {
@@ -181,14 +182,8 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
     let mut spec = ChartSpec::sample(kind);
     if let Some(d) = v.get("data") {
         spec.categories = d.get("categories").map(categories).transpose()?.unwrap_or_default();
-        spec.series = d
-            .get("series")
-            .map(series_list)
-            .transpose()?
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(name, values)| ChartSeries::new(kind, name, values))
-            .collect();
+        spec.series =
+            d.get("series").map(series_list).transpose()?.unwrap_or_default().into_iter().map(|s| ChartSeries::new(kind, s.name, s.values)).collect();
         if spec.series.is_empty() {
             return Err(CmdError::Params(format!("`data.series` needs at least one series: {DATA}")));
         }
@@ -230,6 +225,13 @@ fn edit(s: &mut Session, f: impl Fn(&mut ChartSpec) -> Result<(), CmdError>) -> 
     Ok(out)
 }
 
+/// A chart drawn `w` × `h` points at `scale` pixels per point, on nothing.
+pub fn chart_image(doc: &wordcraft_doc::Document, graphic: &Graphic, w: f32, h: f32, scale: f32) -> wordcraft_render::Rendered {
+    let area = wordcraft_geom::Rect::new(0.0, 0.0, w, h);
+    let items = wordcraft_layout::display::graphic_draws(doc, graphic, area, 1.0);
+    wordcraft_render::render_items(doc, &items, area, scale, &Default::default())
+}
+
 /// Draw the chart of `o` again at its current size (after a resize, or when it opens), if it
 /// has a model. It keeps the chart as read (its `source`): the chart itself is unchanged, and
 /// saving writes that back with the look WordCraft doesn't model.
@@ -256,8 +258,16 @@ fn cell_text(v: &Value) -> String {
     }
 }
 
+/// A series as the commands take it.
+struct SeriesData {
+    name: String,
+    values: Vec<Option<f64>>,
+    /// The series it was: `None` when it isn't said, `Some(None)` for a new one.
+    from: Option<Option<usize>>,
+}
+
 /// Series names and values from JSON: `[{"name", "values": [number|null|numeric string]}]`.
-fn series_list(v: &Value) -> Result<Vec<(String, Vec<Option<f64>>)>, CmdError> {
+fn series_list(v: &Value) -> Result<Vec<SeriesData>, CmdError> {
     let a = v.as_array().ok_or_else(|| CmdError::Params(format!("`series`: {DATA}")))?;
     a.iter()
         .take(MAX_SERIES)
@@ -268,7 +278,8 @@ fn series_list(v: &Value) -> Result<Vec<(String, Vec<Option<f64>>)>, CmdError> {
                 None | Some(Value::Null) => Vec::new(),
                 Some(_) => return Err(CmdError::Params("`values`: an array of numbers (null for none)".into())),
             };
-            Ok((name, values))
+            let from = s.get("from").map(|f| f.as_u64().and_then(|i| usize::try_from(i).ok()));
+            Ok(SeriesData { name, values, from })
         })
         .collect()
 }

@@ -187,7 +187,7 @@ pub(super) fn size(s: &mut Session, v: &Value) -> CmdResult {
         s,
         v,
         |o| match o {
-            InlineObject::Graphic { graphic, .. } => graphic.chart.is_some() || graphic.smart_art.is_some(),
+            InlineObject::Graphic { graphic, .. } => graphic.kind == wordcraft_doc::graphic::GraphicKind::Chart || graphic.smart_art.is_some(),
             _ => o.is_drawing(),
         },
         "no object",

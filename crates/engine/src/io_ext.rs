@@ -122,11 +122,9 @@ fn with_chart_pictures(doc: &Document) -> Document {
     };
     output.objects_mut(&visible_chart, &mut |obj| {
         let InlineObject::Graphic { w, h, alt, float, graphic } = obj else { return };
-        let area = wordcraft_geom::Rect::new(0.0, 0.0, *w, *h);
-        let items = wordcraft_layout::display::graphic_draws(doc, graphic, area, 1.0);
         // Keep high-resolution appearances for common chart sizes and cap large rasters.
         let scale = 2.0_f32.min(1024.0 / w.max(*h));
-        let png = wordcraft_render::render_items(doc, &items, area, scale, &Default::default()).to_png();
+        let png = crate::cmd::chart::chart_image(doc, graphic, *w, *h, scale).to_png();
         if !png.is_empty() {
             *obj = InlineObject::Image {
                 media: media.add_media(png, "png"),
