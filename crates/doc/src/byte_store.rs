@@ -44,19 +44,19 @@ impl<'de> Visitor<'de> for StoreVisitor {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Store, A::Error> {
         let mut store = Store::new();
-        while let Some((name, Bytes(bytes))) = map.next_entry::<String, Bytes>()? {
+        while let Some((name, PartBytes(bytes))) = map.next_entry::<String, PartBytes>()? {
             store.insert(name, Arc::new(bytes));
         }
         Ok(store)
     }
 }
 
-/// A part's bytes as either form.
-struct Bytes(Vec<u8>);
+/// A part's bytes as either form, for who reads the parts one by one.
+pub struct PartBytes(pub Vec<u8>);
 
-impl<'de> de::Deserialize<'de> for Bytes {
+impl<'de> de::Deserialize<'de> for PartBytes {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        d.deserialize_any(BytesVisitor).map(Bytes)
+        d.deserialize_any(BytesVisitor).map(PartBytes)
     }
 }
 

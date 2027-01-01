@@ -67,6 +67,13 @@ impl<T: Clone> MediaCache<T> {
         });
     }
 
+    /// Keeps only what was decoded from the sources `wanted`.
+    fn keep(&mut self, wanted: impl Fn(*const Vec<u8>) -> bool) {
+        self.map.retain(|_, e| e.src.strong_count() > 0 && wanted(e.src.as_ptr()));
+        self.bytes = self.map.values().map(|e| e.size).sum();
+        self.map.shrink_to_fit();
+    }
+
     /// Stores `val` (about `size` bytes) for `src`, reclaiming dropped sources and evicting
     /// least-recently-used entries incrementally within the entry and byte caps.
     pub(crate) fn insert(&mut self, key: &str, src: &Arc<Vec<u8>>, val: T, size: usize) {
@@ -1201,6 +1208,34 @@ fn wanted(doc: &Document, it: &Draw, view: Affine, visible: &kurbo::Rect, jobs: 
         }
         _ => {}
     }
+}
+
+/// Lets go of the decoded pictures of `doc` that none of `shown` draws. Those of other documents stay.
+pub(crate) fn keep_pictures<'a>(doc: &Document, shown: impl Iterator<Item = &'a Draw>, background: Option<&str>) {
+    fn collect<'a>(draws: impl Iterator<Item = &'a Draw>, names: &mut HashSet<&'a str>) {
+        for d in draws {
+            match d {
+                Draw::Image { media, .. } => {
+                    names.insert(media);
+                }
+                Draw::Figure { draws: inner, .. }
+                | Draw::Clip { items: inner, .. }
+                | Draw::Turned { items: inner, .. }
+                | Draw::Rotated { items: inner, .. } => collect(inner.iter(), names),
+                _ => {}
+            }
+        }
+    }
+    let mut names = HashSet::new();
+    collect(shown, &mut names);
+    let unseen: HashSet<_> = doc
+        .media
+        .iter()
+        .filter(|(name, _)| !names.contains(name.as_str()) && background != Some(name.as_str()))
+        .map(|(_, src)| Arc::as_ptr(src))
+        .collect();
+    lock(images()).levels.keep(|src| !unseen.contains(&src));
+    lock(vectors()).keep(|src| !unseen.contains(&src));
 }
 
 /// A decoded picture at a size the media cache keeps. One too large for the whole cache is
