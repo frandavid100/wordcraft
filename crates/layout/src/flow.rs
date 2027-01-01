@@ -788,7 +788,7 @@ impl<'a> Flow<'a> {
         // Keep lines together holds only the lines down to its first page or column break: the
         // rest starts after it wherever this goes, and moving it all would leave an empty page.
         let broken = if pb.web { None } else { first_break(&self.pl) };
-        if broken.is_some_and(|l| l.start == 0 && self.stays_at_bottom(pb, l)) {
+        if broken.is_some_and(|l| l.start == 0 && self.stays_at_bottom(pb)) {
             return before;
         }
         let height = match broken {
@@ -998,7 +998,7 @@ impl<'a> Flow<'a> {
                 break;
             }
             let kept_over = over && fit.l1 == l0 && !self.fresh_start(pb) && !split;
-            if kept_over && !self.stays_at_bottom(pb, l) {
+            if kept_over && !self.stays_at_bottom(pb) {
                 break;
             }
             // Kept without room and not a break: the empty mark closing the section (#3974). A
@@ -1021,19 +1021,8 @@ impl<'a> Flow<'a> {
     /// page (measured in Word: it stays on a full page instead of starting one of its own).
     /// Measured in Word: a paragraph of only a page break is an ordinary line, and when its mark's
     /// text doesn't fit it goes to the next page, blank page and all.
-    fn stays_at_bottom(&self, pb: &PageBuilder, l: &para::Line) -> bool {
-        let p = self.p;
-        let mark_only_after = l.end == LineEnd::PageBreak
-            && !pb.split_break_mark
-            && self.pl.lines.get(self.l0 + 1..).is_some_and(|rest| rest.iter().all(|m| only_markers(p, m.start..m.stop)));
-        let only_break = matches!(l.end, LineEnd::PageBreak | LineEnd::ColumnBreak)
-            && !mark_only_after
-            && p.text.get(l.start..l.stop).is_some_and(|t| {
-                // Bookmarks and other marks that draw nothing don't count beside the break.
-                let text = t.trim_end_matches([wordcraft_doc::para::PAGE_BREAK, wordcraft_doc::para::COLUMN_BREAK]);
-                text.is_empty() || only_markers(p, l.start..l.start + text.len())
-            });
-        only_break || (pb.next_starts_page && p.only_ends_section())
+    fn stays_at_bottom(&self, pb: &PageBuilder) -> bool {
+        stays_as_break(self.p, &self.pl, self.l0, pb.split_break_mark) || (pb.next_starts_page && self.p.only_ends_section())
     }
 
     /// Whether the line (just taken, `fit.l1` is after it) forces a break, noted in `fit`.
@@ -1789,6 +1778,22 @@ fn holds_break(pl: &ParaLayout) -> bool {
     first_break(pl).is_some()
 }
 
+/// Whether line `k` of `p` (`pl`) holds nothing but a page or column break and ends the page where it
+/// is, with room for it or not. Not when only the paragraph's mark comes after a page break, unless
+/// the break and the mark part (`split_mark`).
+fn stays_as_break(p: &Paragraph, pl: &ParaLayout, k: usize, split_mark: bool) -> bool {
+    let Some(l) = pl.lines.get(k) else { return false };
+    let mark_only_after =
+        l.end == LineEnd::PageBreak && !split_mark && pl.lines.get(k + 1..).is_some_and(|rest| rest.iter().all(|m| only_markers(p, m.start..m.stop)));
+    matches!(l.end, LineEnd::PageBreak | LineEnd::ColumnBreak)
+        && !mark_only_after
+        && p.text.get(l.start..l.stop).is_some_and(|t| {
+            // Bookmarks and other marks that draw nothing don't count beside the break.
+            let text = t.trim_end_matches([wordcraft_doc::para::PAGE_BREAK, wordcraft_doc::para::COLUMN_BREAK]);
+            text.is_empty() || only_markers(p, l.start..l.start + text.len())
+        })
+}
+
 /// Whether `pl` ends with a page break and then only its mark, which stays with the break and
 /// draws no bottom border there.
 fn ends_in_break_mark(p: &Paragraph, pl: &ParaLayout) -> bool {
@@ -1974,6 +1979,10 @@ fn chain_room(
                 // The empty paragraph closing a section before a new page stays at the bottom of a
                 // full page anyway: it needs no room (#3934).
                 if new_page && p.section.is_some() && p.text.is_empty() {
+                    return Some(same(total));
+                }
+                // Nor does one that starts with a page break: the break ends the page where it is.
+                if !web_view(ctx) && stays_as_break(p, &pl, 0, ctx.doc.settings.split_page_break_mark) {
                     return Some(same(total));
                 }
                 // The room this one needs to start on the page with the kept paragraph before

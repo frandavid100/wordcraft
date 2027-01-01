@@ -19810,6 +19810,36 @@ fn a_kept_heading_stays_above_a_page_break_that_fits() {
     assert_eq!((page(fillers), page(fillers + 1), page(fillers + 2)), (0, 0, 1));
 }
 
+/// A paragraph that starts with a page break and goes on after it ends the page where it is, with
+/// room for its line or not, so a kept heading above it needs none for it. With only its mark after
+/// the break it is an ordinary line, and the heading goes over with it.
+#[test]
+fn a_kept_heading_needs_no_room_for_a_break_that_ends_its_page() {
+    use wordcraft_doc::props::LineSpacing;
+    crate::test_fonts();
+    let heading_page = |next: &str| {
+        let mut d = Document::new();
+        let para = |text: &str, keep_next: bool| {
+            let mut x = wordcraft_doc::Paragraph::with_text(text, Default::default());
+            x.props = ParaProps {
+                space_before: Some(0.0),
+                space_after: Some(0.0),
+                line_spacing: Some(LineSpacing::Exactly(12.0)),
+                keep_next: Some(keep_next),
+                ..Default::default()
+            };
+            wordcraft_doc::para_block(x)
+        };
+        // All the lines of the page but one.
+        let fillers = (d.last_section.text_height() / 12.0) as usize - 1;
+        d.body = (0..fillers).map(|i| para(&format!("F{i}"), false)).collect();
+        d.body.extend([para("Heading", true), para(next, false)]);
+        lay(&d).caret(&Pos::body(fillers, 0)).unwrap().page
+    };
+    assert_eq!(heading_page("\u{C}After"), 0);
+    assert_eq!(heading_page("\u{C}"), 1);
+}
+
 /// #6937 review: a kept heading before a kept paragraph that holds a break and is kept together
 /// counts that paragraph's bottom border, as the paragraph does when it moves whole: the heading
 /// goes over with it rather than staying alone at the foot of the page, at every place on the
