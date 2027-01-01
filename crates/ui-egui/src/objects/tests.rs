@@ -1334,6 +1334,7 @@ fn nothing_to_snap_to() {
         off,
         text_box: None,
         wrap: Wrap::InFrontOfText,
+        z: (true, 0),
         origin: GeomPoint::default(),
         group_boxes: Vec::new(),
     };

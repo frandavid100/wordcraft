@@ -862,6 +862,7 @@ mod tests_warp_lookups {
             off,
             text_box: id,
             wrap: Default::default(),
+            z: (true, 0),
             origin: Default::default(),
             group_boxes: Vec::new(),
         }

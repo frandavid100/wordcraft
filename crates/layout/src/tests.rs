@@ -8185,6 +8185,7 @@ fn grouped_text_box_areas_turn_with_the_group_and_work_in_headers() {
         off: 0,
         text_box: None,
         wrap: Default::default(),
+        z: (true, 0),
         origin: Default::default(),
         group_boxes: vec![(wordcraft_geom::Rect::new(0.0, 40.0, 200.0, 60.0), id)],
     };
@@ -8214,6 +8215,7 @@ fn click_in_overlapping_grouped_text_boxes_enters_the_top_one() {
         off: 0,
         text_box: None,
         wrap: Default::default(),
+        z: (true, 0),
         origin: Default::default(),
         group_boxes: vec![(wordcraft_geom::Rect::new(0.0, 0.0, 100.0, 100.0), low), (wordcraft_geom::Rect::new(50.0, 50.0, 100.0, 100.0), top)],
     };
@@ -21888,6 +21890,24 @@ fn a_floating_object_of_a_cell_is_drawn_over_the_cells_after_it() {
     assert!(fill.max(body) < shape && shape < text, "fill {fill}, text of the page {body}, box {shape}, its text {text}");
 }
 
+/// Objects of different paragraphs are stacked as the file says, those behind the text too: the one
+/// anchored last covered the rest.
+#[test]
+fn objects_of_different_paragraphs_stack_as_the_file_says() {
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    crate::test_fonts();
+    for wrap in [Wrap::InFrontOfText, Wrap::BehindText] {
+        let mut d = Document::from_text("One\nTwo\nThree");
+        for (i, (z, w)) in [(7, 100.0), (3, 200.0), (0, 50.0)].into_iter().enumerate() {
+            let f = Float { wrap, h_rel: Anchor::Column, v_rel: Anchor::Margin, x: 100.0, y: 100.0, z, ..Default::default() };
+            d.insert_object(&Pos::body(i, 0), rect_shape(w, 50.0, f), &Default::default()).unwrap();
+        }
+        let l = lay(&d);
+        let widths: Vec<f32> = l.pages[0].items.iter().filter_map(|i| if let Placed::Shape { rect, .. } = i { Some(rect.w) } else { None }).collect();
+        assert_eq!(widths, [200.0, 100.0, 50.0], "{wrap:?}: lowest first, one without a place over those before it");
+    }
+}
+
 /// Gap #5 review: a paragraph left out whole draws no shading and no borders (they would be
 /// lines across the page at its zero height).
 #[test]
@@ -22035,6 +22055,7 @@ fn split_cell_moves_image_frame() {
             off: 0,
             text_box: None,
             wrap: Wrap::Square,
+            z: (true, 0),
             origin: wordcraft_geom::Point::new(3.0, 145.0),
             group_boxes: Vec::new(),
         };
@@ -22398,8 +22419,10 @@ fn first_para_controls_row_keep() {
     assert_eq!(row_keep_pages(&d), [0, 1], "a later paragraph cannot keep its row");
 }
 
+/// The first paragraph of a row is the one it starts with, in a table inside its first cell too: where
+/// Word broke the pages of documents with a title in such a table, its row went with the next one.
 #[test]
-fn nested_keep_leaves_outer_row() {
+fn nested_keep_keeps_the_outer_row() {
     crate::test_fonts();
     let mut d = row_keep_doc();
     let t = d.table_mut(StoryRef::Body, &Path::top(1)).unwrap();
@@ -22409,7 +22432,7 @@ fn nested_keep_leaves_outer_row() {
     let mut p = Paragraph::with_text("Outer tail", Default::default());
     p.props.keep_next = Some(false);
     t.rows[0].cells[0].blocks = vec![Arc::new(Block::Table(nested)), wordcraft_doc::para_block(p)];
-    assert_eq!(row_keep_pages(&d), [0, 1]);
+    assert_eq!(row_keep_pages(&d), [1, 1]);
 }
 
 #[test]

@@ -551,7 +551,7 @@ impl PageBuilder<'_> {
         true
     }
     /// Draw each page's floating objects that are not behind the text over all of its text, in
-    /// their own order: Word draws them on top, and the shading, borders and lines of the
+    /// the order the file stacks them in: Word draws them on top, and the shading, borders and lines of the
     /// paragraphs and tables after their anchor would otherwise cover them (#5534). Once all
     /// pages are laid out, so going back to a [`Snap`] still finds the items where they went.
     /// Those of table cells go up too, over the rows below theirs and the cells beside them.
@@ -559,17 +559,28 @@ impl PageBuilder<'_> {
     pub(crate) fn raise_front(&mut self) {
         for ((pg, ranges), behind) in self.pages.iter_mut().zip(&mut self.front).zip(&self.behind) {
             let in_cells = crate::placed::front_objects_in_cells(&pg.items);
-            if ranges.is_empty() && in_cells.is_empty() {
+            let behind = (*behind).min(pg.items.len());
+            if ranges.is_empty() && in_cells.is_empty() && behind == 0 {
                 continue;
             }
             let mut raised = vec![false; pg.items.len()];
             in_cells.into_iter().for_each(|r| raised.get_mut(r).into_iter().flatten().for_each(|f| *f = true));
             for r in ranges.drain(..) {
-                let (start, end) = (r.start.saturating_add(*behind), r.end.saturating_add(*behind));
+                let (start, end) = (r.start.saturating_add(behind), r.end.saturating_add(behind));
                 raised.get_mut(start..end.min(pg.items.len())).into_iter().flatten().for_each(|f| *f = true);
             }
-            let (top, under): (Vec<_>, Vec<_>) = std::mem::take(&mut pg.items).into_iter().zip(raised).enumerate().partition(|(_, (_, up))| *up);
-            (pg.reading, pg.items) = under.into_iter().chain(top).map(|(at, (it, _))| (at, it)).unzip();
+            let (mut top, mut under): (Vec<usize>, Vec<usize>) = (0..pg.items.len()).partition(|&i| raised.get(i).is_some_and(|f| *f));
+            crate::placed::stack(&pg.items, &mut top);
+            if let Some(back) = under.get_mut(..behind) {
+                crate::placed::stack(&pg.items, back);
+            }
+            under.append(&mut top);
+            if under.is_sorted() {
+                continue;
+            }
+            let mut items: Vec<Option<Placed>> = std::mem::take(&mut pg.items).into_iter().map(Some).collect();
+            pg.items = under.iter().filter_map(|&i| items.get_mut(i)?.take()).collect();
+            pg.reading = under;
         }
     }
     /// Finish the current page: the lines between its columns, its vertical alignment and its

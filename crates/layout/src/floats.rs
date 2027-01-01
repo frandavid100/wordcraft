@@ -1081,6 +1081,7 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
                 off: c.start(),
                 text_box: shown,
                 wrap: float.wrap,
+                z: (!float.is_under(), float.z),
                 origin,
                 group_boxes,
             });

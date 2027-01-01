@@ -1232,6 +1232,7 @@ mod object_index_tests {
             off: pos.off,
             text_box: None,
             wrap: Wrap::InFrontOfText,
+            z: (true, 0),
             origin: Point::new(5.0, 6.0),
             group_boxes: Vec::new(),
         }

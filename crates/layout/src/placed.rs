@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::{Arc, Border, ParaLayout, Path, Point, Rect, Rgb, Spin, StoryRef, TextDirection, Wrap};
 
 /// Something placed on a page (page coordinates, points, y down).
@@ -106,6 +108,9 @@ pub enum Placed {
         /// The text box story it shows (`Document::parts` id).
         text_box: Option<u32>,
         wrap: Wrap,
+        /// Whether it goes over the objects behind the text, and its place among those of its layer
+        /// ([`wordcraft_doc::para::Float::z`], 0 for none).
+        z: (bool, u32),
         /// Its paragraph's column left and top: where offsets relative to the column and the
         /// paragraph (`Anchor::Column` / `Anchor::Paragraph`) start.
         origin: wordcraft_geom::Point,
@@ -320,4 +325,44 @@ pub(crate) fn front_objects_in_cells(items: &[Placed]) -> Vec<std::ops::Range<us
         out.push(start..end);
     }
     out
+}
+
+/// Sort `order`, the indices in `items` of floating objects and their text, as the file stacks the
+/// objects: a higher [`Placed::Object::z`] over a lower one, whatever their paragraphs. One without
+/// a place goes over those before it in the text.
+pub(crate) fn stack(items: &[Placed], order: &mut [usize]) {
+    // Whether over, its place and its turn in the text.
+    let mut places: HashMap<(&Path, usize), (bool, u32, usize)> = HashMap::new();
+    let mut top = 0;
+    for it in items {
+        if let Placed::Object { story: StoryRef::Body, path, off, wrap, z: (over, z), .. } = it
+            && *wrap != Wrap::Inline
+        {
+            top = top.max(*z);
+            let turn = places.len();
+            places.entry((path, *off)).or_insert((*over, if *z > 0 { *z } else { top }, turn));
+        }
+    }
+    if places.len() < 2 {
+        return;
+    }
+    let mut at = (false, 0, 0);
+    let keys: HashMap<usize, (bool, u32, usize)> = order
+        .iter()
+        .map(|&i| {
+            let of = match items.get(i) {
+                Some(
+                    Placed::Object { story: StoryRef::Body, path, off, .. }
+                    | Placed::Image { story: StoryRef::Body, path, off, .. }
+                    | Placed::Graphic { story: StoryRef::Body, path, off, .. },
+                ) => places.get(&(path, *off)),
+                Some(Placed::Shape { object: Some(o), .. }) if o.story == StoryRef::Body => places.get(&(&o.path, o.off)),
+                // Its text, and what is in it.
+                _ => None,
+            };
+            at = of.copied().unwrap_or(at);
+            (i, at)
+        })
+        .collect();
+    order.sort_by_key(|i| keys.get(i).copied());
 }
