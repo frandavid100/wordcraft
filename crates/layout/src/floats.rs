@@ -202,10 +202,19 @@ pub(crate) enum AreaKind {
 /// was laid out without it: the pass is done again with these known from the page's start.
 pub(crate) type EarlyFloats = HashMap<usize, Vec<(usize, usize, WrapArea)>>;
 
+/// The entry of [`EarlyFloats`] (no page's) for the floats that don't stay on the page of the text
+/// above them: the room kept there for the float pushed its own paragraph onto a later page. Word
+/// keeps no room there; the paragraph starts the next page with its float.
+pub(crate) const MOVED_ON: usize = usize::MAX;
+
 /// Layout passes made again at most for [`EarlyFloats`] (a float moving with the text it pushes
 /// down may move again). The pass after the last one keeps each float clear of the text laid
 /// out before it ([`settle_early`]).
 pub(crate) const MAX_REWRAP_PASSES: usize = 3;
+
+/// Passes made again at most for floats that go on with their paragraph ([`MOVED_ON`]), not
+/// counted among those of [`MAX_REWRAP_PASSES`]: each settles one page, and those after it change.
+pub(crate) const MAX_MOVED_ON_PASSES: usize = 20;
 
 /// Whether the text kept clear of `seed` is kept clear of `area` too: the same table-contact
 /// rule and wrap side, `area` inside `seed`, and no outline on `seed` other than `area`'s own
@@ -253,13 +262,16 @@ pub(crate) fn early_covered(found: &EarlyFloats, early: &EarlyFloats) -> bool {
     })
 }
 
-/// Adds the early floats a pass found to those pages start with (#2048). Nothing is taken away:
-/// a float whose wrap area pushes its own anchor onto the next page has no settled place (back
-/// on the first page, its anchor fits there again), so the first page keeps the room it was
-/// given and the float goes on the next, rather than the passes swapping between the two. A
+/// Adds the early floats a pass found to those pages start with (#2048). Nothing is taken away,
+/// except for a float whose wrap area pushes its own anchor onto the next page: it has no settled
+/// place (back on the first page, its anchor fits there again), so its paragraph goes to the next
+/// page for good ([`MOVED_ON`]), rather than the passes swapping between the two. A
 /// float found somewhere else on the same page keeps text clear of both places (one plain
 /// rectangle around them), so the areas only grow.
 pub(crate) fn merge_early(early: &mut EarlyFloats, found: EarlyFloats) {
+    for (b, ..) in found.get(&MOVED_ON).into_iter().flatten() {
+        early.values_mut().for_each(|v| v.retain(|(eb, ..)| eb != b));
+    }
     for (page, v) in found {
         let have = early.entry(page).or_default();
         for (b, k, area) in v {

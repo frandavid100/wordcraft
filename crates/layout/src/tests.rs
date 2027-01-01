@@ -23615,6 +23615,34 @@ fn early_float_wrap_stays_valid_wherever_the_page_breaks() {
     }
 }
 
+/// The room kept for that picture pushed its anchor paragraph onto the next page: the picture goes
+/// there with its paragraph, which starts that page, and leaves no empty room on the page before
+/// (page breaks Word saved in two documents).
+#[test]
+fn an_early_float_pushed_onto_the_next_page_leaves_no_room_behind() {
+    let text = "Earlier text must stay clear of the anchored picture while pagination moves its paragraph. ".repeat(4);
+    let mut pushed = 0;
+    for count in 4..=18 {
+        let d = picture_above_anchor(&text, count, 72.0);
+        let mut plain = d.clone();
+        plain.delete_range(&Pos::body(count, 0), &Pos::body(count, wordcraft_doc::para::OBJ.len_utf8())).unwrap();
+        let (l, bare) = (lay(&d), lay(&plain));
+        let on = |l: &DocLayout| {
+            let own = |it: &Placed| matches!(it, Placed::Lines { story: StoryRef::Body, path, .. } if path.0 == [count as u32]);
+            l.pages.iter().position(|p| p.items.iter().any(own)).unwrap()
+        };
+        let (at, was) = (on(&l), on(&bare));
+        if at > was {
+            pushed += 1;
+            let text_of = |l: &DocLayout| line_spots(l, was, 0.0);
+            let (with, without) = (text_of(&l), text_of(&bare));
+            assert!(without.starts_with(&with), "{count} paragraphs before the anchor: the page before reads as without the picture");
+            assert!(!shapes(&l.pages[at].items).is_empty(), "{count}: the picture is with its paragraph");
+        }
+    }
+    assert!(pushed > 0, "the picture pushes its paragraph on at some count");
+}
+
 /// #2048 (review): a pass with no passes left for floats above their anchors (here none known
 /// from the page's start) still keeps them clear of the text laid out before them: the float
 /// moves down to its paragraph rather than over that text.

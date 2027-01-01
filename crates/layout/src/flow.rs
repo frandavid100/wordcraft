@@ -2,7 +2,7 @@ use super::boxes::{BoxInput, BoxLayout, Edges, FrameText, Joint, frame_float, fr
 use super::cache::has_page_number_fields;
 use super::ctx::{Ctx, Joining};
 use super::floats::{
-    AnchoredFloat, AreaKind, FloatAnchor, LateFloats, ObjFrame, ObjectPlacement, WrapArea, anchor_floats, body_wraps, continued_exclusions,
+    AnchoredFloat, AreaKind, FloatAnchor, LateFloats, MOVED_ON, ObjFrame, ObjectPlacement, WrapArea, anchor_floats, body_wraps, continued_exclusions,
     drawing_wrap, drawn_size, fitting, float_rect, floating, late_floats, left_out_objects, place_late, place_objects, rel_exclusions, wrap_area,
 };
 use super::notes::{DECOR_STORY, NoteBox, para_notes};
@@ -1557,8 +1557,10 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
         f.anchor_y = y0 - applied_before;
     }
     // An object that only fits on the paper over the text before its paragraph goes to the next
-    // page, and the paragraph with it.
-    if std::mem::take(&mut pb.raised_over_text) && f.l0 == 0 && !f.fresh_start(pb) && !pb.web {
+    // page, and the paragraph with it; so does one whose room higher up leaves none for its
+    // paragraph ([`MOVED_ON`]).
+    let moved_on = pb.early.get(&MOVED_ON).is_some_and(|v| v.iter().any(|(b, ..)| *b == block));
+    if (std::mem::take(&mut pb.raised_over_text) || moved_on) && f.l0 == 0 && !f.fresh_start(pb) && !pb.web {
         f.move_on(ctx, pb);
     }
     while f.l0 < f.n() {
