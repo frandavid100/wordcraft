@@ -198,7 +198,7 @@ struct Turned {
 
 /// The minimum height of the rows a vertically merged cell starting at row `ri`, grid column
 /// `g`, spans, when it spans more than one and each has a minimum (`w:hRule="atLeast"`): Word
-/// wraps the cell's turned text to it when the lines fit across the column.
+/// wraps the cell's turned text to it.
 fn merged_min_height(t: &Table, ri: usize, g: usize) -> Option<f32> {
     let starts = t.cell_at_grid(ri, g).and_then(|ci| t.rows.get(ri)?.cells.get(ci)).is_some_and(|c| c.props.vmerge == VMerge::Restart);
     if !starts {
@@ -1312,22 +1312,17 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
             } else if turn.is_turned() {
                 collapsed = false;
                 // Turned text: its lines run along the cell's height. An exact row height sets
-                // their length, and a minimum height (`AtLeast`, or the combined minimum of a
-                // vertical merge) does when the lines fit across the column; otherwise they get
-                // the length the text needs unwrapped and the row grows to fit (the second pass
-                // lays them out again if the row ends up taller). Checked in Word (#6528): in an
-                // "At least" row, turned text wraps to the minimum height instead of growing the
-                // row, and a word longer than that minimum runs past the row (tested at 0.3 cm)
-                // without growing it.
+                // their length, and so does a minimum height (`AtLeast`, or the combined minimum
+                // of a vertical merge), whether or not the lines fit across the column: Word
+                // doesn't grow the row for them (#6528, and the page breaks it saved in real
+                // files), nor for a word longer than that minimum, which runs past the row (tested
+                // at 0.3 cm). Otherwise they get the length the text needs unwrapped and the row
+                // grows to fit. The second pass lays them out again if the row ends up taller.
                 let snap = (ctx.counters.clone(), ctx.eq_count);
                 let merged = merged_min_height(t, ri, g);
                 let preferred = merged.or(row.props.height.filter(|h| h.is_finite() && *h > 0.0)).map(|h| h.clamp(4.0, TURNED_LIMIT));
                 let at_least = merged.is_some() || row.props.height_rule == HeightRule::AtLeast;
-                let wrapped = preferred.filter(|_| !ctx.boxes.inside() && at_least).filter(|h| {
-                    let probe = layout_box(ctx, BoxInput::cell(story, &cell.blocks, &cpath, *h, text, depth));
-                    (ctx.counters, ctx.eq_count) = (snap.0.clone(), snap.1);
-                    turned_across(cell, &probe) <= cw + 0.01
-                });
+                let wrapped = preferred.filter(|_| !ctx.boxes.inside() && at_least);
                 let len = match (row.props.height, row.props.height_rule, wrapped) {
                     (Some(h), HeightRule::Exact, _) if h > 0.0 => (h + row_bottom - insets).clamp(4.0, TURNED_LIMIT),
                     (_, _, Some(h)) => h,
@@ -1719,6 +1714,8 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
             let end = (c.vmerge != VMerge::Continue && c.turned.is_none()).then_some(c.end + dy);
             let mut cell_items = c.items;
             let mut turned_meta = None;
+            // Turned lines that don't all fit across the cell.
+            let mut turned_over = false;
             if let Some(tn) = c.turned {
                 dy = 0.0;
                 let m = c.margins;
@@ -1748,6 +1745,7 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
                 let cw = (c.w - m[1] - m[3]).max(0.0);
                 let frame = TurnedFrame { turn: tn.turn, valign: c.valign, x: c.x, left_margin: m[1], cw, top: tn.top };
                 place_turned(&mut cell_items, frame, len, across);
+                turned_over = across > cw + 0.01;
                 if let Some(snap) = snap {
                     turned_meta = Some(MergedTurned { content: 0..0, len, insets, frame, region: tn.region, snap });
                 }
@@ -1833,8 +1831,9 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
                 cell: ci,
                 story,
                 // A fixed table's cell too narrow for any text (its lines are laid out 4 pt wide)
-                // clips them, as Word does, rather than letting them run past its edges.
-                clip: (exact && c.h > span_h + 0.01) || (t.props.fixed && c.w - c.margins[1] - c.margins[3] < 4.0),
+                // clips them, as Word does, rather than letting them run past its edges. So does one
+                // with more turned lines than fit across it, which would cover the next cell's.
+                clip: turned_over || (exact && c.h > span_h + 0.01) || (t.props.fixed && c.w - c.margins[1] - c.margins[3] < 4.0),
             });
             let top = c.gap[0] + c.margins[0] + top.map_or(0.0, |b| b.full_width().clamp(0.0, 12.0));
             // Every item of a row is in one of its cells: the table's own borders go in the last.

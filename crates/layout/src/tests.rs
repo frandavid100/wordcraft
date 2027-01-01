@@ -5754,11 +5754,11 @@ fn turned_text_uses_min_height() {
     }
 }
 
-/// A minimum height is the turned text's length only while the lines wrapped to it fit across the
-/// column. In a narrow cell they would pile up sideways, so the text keeps its unwrapped length
-/// instead: it runs on past the minimum and the row grows to hold it, rather than spilling out.
+/// A minimum height is the turned text's length also when the lines wrapped to it don't fit across
+/// the column: the row keeps the minimum, as the page breaks Word saved in real files show, and the
+/// lines that don't fit are cut off at the cell's edge instead of covering the next cell's.
 #[test]
-fn turned_text_in_a_narrow_cell_keeps_its_unwrapped_length() {
+fn turned_text_in_a_narrow_cell_keeps_the_row_height() {
     use wordcraft_doc::props::HeightRule;
     crate::test_fonts();
     for turn in [TextDirection::Up, TextDirection::Down] {
@@ -5771,12 +5771,20 @@ fn turned_text_in_a_narrow_cell_keeps_its_unwrapped_length() {
         t.rows[0].cells[1].blocks = vec![wordcraft_doc::para_block(Paragraph::with_text(&"word ".repeat(12), Default::default()))];
         d.insert_block(StoryRef::Body, &Path::top(0), wordcraft_doc::Block::Table(t)).unwrap();
         let l = lay(&d);
-        let it = l.pages[0].items.iter().find(|it| matches!(it, Placed::Lines { path, .. } if path.0 == [0, 0, 1, 0])).unwrap();
-        let lines = if let Placed::Lines { l0, l1, .. } = it { l1 - l0 } else { 0 };
-        assert_eq!(lines, 1, "{turn:?}: the lines at 80pt would not fit across the narrow cell");
+        let items = &l.pages[0].items;
+        let cell = |n: usize| {
+            let found = items.iter().find_map(|it| match it {
+                Placed::Cell { rect, clip, cell, .. } if *cell == n => Some((*rect, *clip)),
+                _ => None,
+            });
+            found.unwrap()
+        };
+        let it = items.iter().find(|it| matches!(it, Placed::Lines { path, .. } if path.0 == [0, 0, 1, 0])).unwrap();
         let b = it.turned_bounds().unwrap();
-        assert!(b.w < 20.0, "{turn:?}: one line across the cell, not a stack spilling sideways: {b:?}");
-        assert!(b.h > 80.0, "{turn:?}: the text keeps its unwrapped length and the row grows: {b:?}");
+        let (rect, clip) = cell(1);
+        assert!(b.w > rect.w, "{turn:?}: more lines than fit across the cell: {b:?}");
+        assert!((rect.h - 80.0).abs() < 2.0, "{turn:?}: the row keeps its minimum height: {rect:?}");
+        assert!(clip && !cell(0).1, "{turn:?}: only the cell with too many lines is cut");
     }
 }
 
@@ -19243,9 +19251,8 @@ fn turned_cells_honour_hide_mark_for_closing_break_and_empty_last_paragraph() {
         }
     }
 
-    // At-least-height probe: "Hello world" wraps into 2 lines (~26pt <= 30pt) at 40pt, while
-    // adding the hidden mark's line (~39pt > 30pt) would fail the probe and grow the row to the
-    // unwrapped length (~55pt). With hide_mark, the row stays at 40pt.
+    // At least 40pt: "Hello world" wraps into 2 lines there, with or without the mark's own line,
+    // which doesn't fit across the cell.
     let at_least_row_height = |hide: bool| -> f32 {
         let mut d = Document::new();
         d.last_section.margin_top = 0.0;
@@ -19266,10 +19273,10 @@ fn turned_cells_honour_hide_mark_for_closing_break_and_empty_last_paragraph() {
         let l = lay(&d);
         l.caret(&Pos { story: StoryRef::Body, path: Path(vec![0, 1, 0, 0]), off: 0 }).unwrap().top
     };
-    let hidden_h = at_least_row_height(true);
-    let shown_h = at_least_row_height(false);
-    assert!((hidden_h - 40.0).abs() < 0.5, "hideMark lets the wrapped line fit at 40pt: {hidden_h}");
-    assert!(shown_h > 45.0, "without hideMark the mark line overflows 20pt and grows the row: {shown_h}");
+    for hide in [true, false] {
+        let h = at_least_row_height(hide);
+        assert!((h - 40.0).abs() < 0.5, "hideMark {hide}: the row keeps its height: {h}");
+    }
 }
 
 /// A text frame in a header, footer or cell (NIH's footers put the page number in one, centred,
