@@ -1,12 +1,75 @@
 use super::{Arc, Deserialize, Paragraph, Serialize, Table};
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{DeserializeSeed, Deserializer, Error, IntoDeserializer, MapAccess, Visitor};
 
 /// A block in a story. (Blocks are always behind an `Arc`, so the size difference is fine.)
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Block {
     Para(Paragraph),
     Table(Table),
+}
+
+/// A block whose kind isn't said first: it is kept whole, several times its size, until it is.
+#[allow(clippy::large_enum_variant)]
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum AnyOrder {
+    Para(Paragraph),
+    Table(Table),
+}
+
+/// A block's fields, with the first key already read.
+struct KeyRead<M> {
+    key: Option<String>,
+    map: M,
+}
+
+impl<'de, M: MapAccess<'de>> MapAccess<'de> for KeyRead<M> {
+    type Error = M::Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, M::Error> {
+        match self.key.take() {
+            Some(key) => seed.deserialize(key.into_deserializer()).map(Some),
+            None => self.map.next_key_seed(seed),
+        }
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, M::Error> {
+        self.map.next_value_seed(seed)
+    }
+}
+
+/// As derived for a tagged enum, but a block that says its kind first, as they are written, is
+/// read straight into place.
+impl<'de> Deserialize<'de> for Block {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Fields;
+        impl<'de> Visitor<'de> for Fields {
+            type Value = Block;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a block")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Block, M::Error> {
+                let key = map.next_key::<String>()?;
+                if key.as_deref() != Some("kind") {
+                    return Ok(match AnyOrder::deserialize(MapAccessDeserializer::new(KeyRead { key, map }))? {
+                        AnyOrder::Para(p) => Block::Para(p),
+                        AnyOrder::Table(t) => Block::Table(t),
+                    });
+                }
+                match map.next_value::<String>()?.as_str() {
+                    "para" => Paragraph::deserialize(MapAccessDeserializer::new(map)).map(Block::Para),
+                    "table" => Table::deserialize(MapAccessDeserializer::new(map)).map(Block::Table),
+                    other => Err(M::Error::unknown_variant(other, &["para", "table"])),
+                }
+            }
+        }
+        d.deserialize_map(Fields)
+    }
 }
 
 impl Block {

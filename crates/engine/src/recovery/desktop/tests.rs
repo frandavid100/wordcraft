@@ -266,6 +266,39 @@ fn failed_write_keeps_last_valid_generation_and_discovery_falls_back() {
 }
 
 #[test]
+fn a_copy_read_back_a_piece_at_a_time_is_only_the_document_written() {
+    let mut s = snapshot(&new_id().unwrap(), "First\nSecond");
+    let mut t = wordcraft_doc::Table::new(3, 2, 200.0);
+    t.rows[1].props.header = true;
+    s.document.body.insert(1, std::sync::Arc::new(wordcraft_doc::Block::Table(t)));
+    s.document.add_part(wordcraft_doc::PartKind::Header, s.document.body.clone());
+    s.document.add_media(vec![1, 2, 3], "png");
+    let json = serde_json::to_string(&s).unwrap();
+    let reads = |s: Option<&Snapshot>| ReadThrough(s).deserialize(&mut serde_json::Deserializer::from_str(&json));
+    reads(None).unwrap();
+    reads(Some(&s)).unwrap();
+    let broken = json.replacen("\"cells\":[", "\"cells\":[7,", 1);
+    assert_ne!(broken, json);
+    assert!(ReadThrough(None).deserialize(&mut serde_json::Deserializer::from_str(&broken)).is_err(), "a cell that isn't one");
+    let changes: [(&str, fn(&mut Document)); 5] = [
+        ("a paragraph", |d| d.body[0] = d.body[2].clone()),
+        ("one block less", |d| drop(d.body.pop())),
+        ("one block more", |d| d.body.push(d.body[0].clone())),
+        ("the title", |d| d.core.title.push('x')),
+        ("a cell", |d| {
+            if let wordcraft_doc::Block::Table(t) = std::sync::Arc::make_mut(&mut d.body[1]) {
+                t.rows[2].cells[1].blocks.push(wordcraft_doc::para_block(Default::default()));
+            }
+        }),
+    ];
+    for (what, change) in changes {
+        let mut other = Snapshot { version: 1, info: s.info.clone(), generation: s.generation, document: s.document.clone() };
+        change(&mut other.document);
+        assert!(reads(Some(&other)).is_err(), "{what}");
+    }
+}
+
+#[test]
 fn size_limit_and_lossy_values_fail_without_committing() {
     let mut out = Limited { inner: Vec::new(), remaining: 3, exceeded: false };
     assert!(out.write_all(b"four").is_err());
