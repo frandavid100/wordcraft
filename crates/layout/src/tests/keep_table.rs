@@ -101,3 +101,16 @@ fn a_kept_row_is_not_split_where_the_page_ends() {
     };
     assert_eq!((split(false), split(true)), (0, 1));
 }
+
+#[test]
+fn a_heading_goes_with_a_table_kept_with_what_follows_it() {
+    // A table of one row with six lines, below its heading, and room for some of them.
+    let at = |keep| {
+        let mut t = rows(20.0, &[keep]);
+        t.rows[0].props.height = None;
+        t.rows[0].cells[0].blocks = (0..6).map(|i| para_block(line(&format!("text {i}"), keep))).collect();
+        pages(FULL - 5, vec![para_block(line("Heading", true)), table(t), para_block(line("After", false))])
+    };
+    assert_eq!(at(false)[..2], [0, 0]);
+    assert_eq!(at(true), [1, 1, 1], "the row isn't split, and its heading stays with it");
+}

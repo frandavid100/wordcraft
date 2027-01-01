@@ -106,11 +106,13 @@ pub(crate) fn table_start_need(ctx: &mut Ctx, t: &wordcraft_doc::Table, block: u
 
 /// The room a table needs to start on a page: that of its header rows and the start of its first
 /// row (`least`), and with the rows that keep with the next, up to where the one after them can
-/// start (`whole`).
+/// start (`whole`). `through` is the height of the whole table, when all its rows keep with the next
+/// and the last with what follows it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StartNeed {
     pub(crate) least: f32,
     pub(crate) whole: f32,
+    pub(crate) through: Option<f32>,
 }
 
 /// Most rows of a table looked at ahead of placing it for those that keep with the next.
@@ -145,7 +147,7 @@ fn start_need_from_layout(
     legacy_headers_only: bool,
     page: f32,
 ) -> StartNeed {
-    let same = |need: f32| StartNeed { least: need, whole: need };
+    let same = |need: f32| StartNeed { least: need, whole: need, through: None };
     // A table forced onto a new page by a page break before its first cell always starts on a
     // later page than any preceding kept paragraph, so the paragraph reserves no room (#11068, #11452).
     if table_page_break_before(doc, t) {
@@ -177,7 +179,10 @@ fn start_need_from_layout(
     } else {
         head + kept + row_start_need(doc, t, tl, end)
     };
-    StartNeed { least, whole }
+    // The last row keeps with what follows the table.
+    let last = tl.rows.get(end).filter(|r| end + 1 == t.rows.len() && t.props.float.is_none() && row_keeps_next(doc, t, end, r));
+    let through = last.map(|r| head + kept + r.height + r.edge).filter(|h| *h <= page);
+    StartNeed { least, whole, through }
 }
 
 /// The least room row `ri` starts in.
@@ -588,11 +593,12 @@ pub(crate) fn place_table(
         }
     }
     // The last row keeps with what follows the table, as far as its rows lead there.
-    let tail = if inline && tl.rows.len() > header_rows.len() && tl.rows.last().is_some_and(|r| row_keeps_next(ctx.doc, t, tl.rows.len() - 1, r)) {
-        super::flow::room_below_table(ctx, block, width, pb)
-    } else {
-        0.0
-    };
+    let (tail, holds_tail) =
+        if inline && tl.rows.len() > header_rows.len() && tl.rows.last().is_some_and(|r| row_keeps_next(ctx.doc, t, tl.rows.len() - 1, r)) {
+            super::flow::room_below_table(ctx, block, width, pb)
+        } else {
+            (0.0, false)
+        };
     let (repeated_height, header_content_top, header_content_bottom) =
         tl.rows.iter().take(header_rows.len()).fold((0.0f32, 0.0f32, 0.0f32), |(y, top, bottom), row| {
             let (a, b) = merged_content_span(row, false);
@@ -627,9 +633,13 @@ pub(crate) fn place_table(
             !row_can_start(doc, next, laid, room - height, page_height, fit_merge_content)
         })
     };
-    // Whether row `ri` keeps with the next one: it isn't split where the page ends, but starts the
-    // next page with the rows it is kept with (from the page breaks Word saved).
-    let keeps = |ri: usize| kept.get(ri).is_some_and(|&(end, _)| end > ri);
+    // Whether row `ri` keeps with the next one, or the last with what follows the table: it isn't
+    // split where the page ends, but starts the next page with what it is kept with (from the page
+    // breaks Word saved).
+    let keeps = |ri: usize, page_height: f32| {
+        let last = tl.rows.get(ri).filter(|_| holds_tail && tail > 0.0 && ri + 1 == t.rows.len());
+        last.is_some_and(|r| r.height + r.edge + tail <= page_height + 0.01) || kept.get(ri).is_some_and(|&(end, _)| end > ri)
+    };
     let first_painted_row = |row: &table::RowLayout, headers: f32| {
         let (content_top, content_bottom) = merged_content_span(row, true);
         let (header_top, header_bottom) = if headers > 0.0 { (header_content_top, header_content_bottom) } else { (0.0, 0.0) };
@@ -824,7 +834,7 @@ pub(crate) fn place_table(
         let row_cannot_start =
             row.height + row.edge > room + 0.01 && (short_of_min(first, room) || !(splittable && split_keeping_nested(ctx.doc, row, room).is_some()));
         let kept_rows_move_on = !pb.web
-            && (row.height + row.edge <= room + 0.01 || keeps(first))
+            && (row.height + row.edge <= room + 0.01 || keeps(first, pb.bottom - body_top - repeated_height))
             && kept_next_cannot_start(first, room, pb.bottom - body_top - repeated_height, fragment_bottom < pb.bottom);
         // The body row starts a page: its header rows go there with it.
         let to_page = !pb.web && row_page_break_before(ctx.doc, t, first);
@@ -929,7 +939,7 @@ pub(crate) fn place_table(
             // Move only the prefix's start; an oversized follower cannot separate its kept rows.
             let to_page = page_break && rest.is_none() && !pb.at_page_top() && !fresh;
             let defer_kept = to_page
-                || ((pb.y + cur.height <= bottom + 0.01 || keeps(ri))
+                || ((pb.y + cur.height <= bottom + 0.01 || keeps(ri, pb.bottom - body_top - repeated_height))
                     && !pb.web
                     && (obstructed || (!pb.at_top() && !fresh))
                     && rest.is_none()

@@ -1845,11 +1845,12 @@ fn next_first_line(ctx: &mut Ctx, block: usize, width: f32, prev: PrevGap, new_p
 }
 
 /// The room what follows the table at `block` needs under its last row, when that row keeps with
-/// the next.
-pub(crate) fn room_below_table(ctx: &mut Ctx, block: usize, width: f32, pb: &PageBuilder) -> f32 {
+/// the next, and whether a page can hold all that keeps together there.
+pub(crate) fn room_below_table(ctx: &mut Ctx, block: usize, width: f32, pb: &PageBuilder) -> (f32, bool) {
     let room = pb.bottom - pb.top;
     let prev = PrevGap { style: String::new(), contextual: false, after: 0.0, after_auto: false, listed: None };
-    next_first_line(ctx, block, width, prev, pb.next_starts_page, &mut ctx.counters.clone(), room).whole
+    let next = next_first_line(ctx, block, width, prev, pb.next_starts_page, &mut ctx.counters.clone(), room);
+    (next.whole, next.through.is_none())
 }
 
 /// Most paragraphs of a keep-with-next chain measured to tell whether it fits on a page; a longer
@@ -1993,7 +1994,19 @@ fn chain_room(
                 } else {
                     same(24.0)
                 };
-                return Some(StartNeed { least: total + after + need.least, whole: total + after + need.whole });
+                let (least, mut whole) = (total + after + need.least, total + after + need.whole);
+                // A table kept through to its last row goes on to what follows it, if a page holds
+                // that much (#6593) and it isn't another such table: Word doesn't move those
+                // together (from the page breaks it saved).
+                let through = need.through.map(|h| total + after + h);
+                if let Some(table) = through.filter(|h| *h < limit) {
+                    let below = PrevGap { style: String::new(), contextual: false, after: 0.0, after_auto: false, listed: None };
+                    let next = next_first_line(ctx, block, width, below, new_page, counters, limit - table + 0.02);
+                    if table + next.whole <= limit + 0.01 && next.through.is_none() {
+                        whole = whole.max(table + next.whole);
+                    }
+                }
+                return Some(StartNeed { least, whole, through });
             }
             None => return Some(same(total)),
         }
@@ -2002,7 +2015,7 @@ fn chain_room(
 }
 
 fn same(need: f32) -> StartNeed {
-    StartNeed { least: need, whole: need }
+    StartNeed { least: need, whole: need, through: None }
 }
 
 /// Whether the whole keep-with-next chain `block` is in, from the paragraph that starts it, needs
