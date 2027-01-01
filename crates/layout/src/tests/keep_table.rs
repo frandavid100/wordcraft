@@ -114,3 +114,17 @@ fn a_heading_goes_with_a_table_kept_with_what_follows_it() {
     assert_eq!(at(false)[..2], [0, 0]);
     assert_eq!(at(true), [1, 1, 1], "the row isn't split, and its heading stays with it");
 }
+
+#[test]
+fn a_row_keeps_as_the_table_that_starts_its_first_cell_says() {
+    // The heading is in a table inside the first cell.
+    let first_row = |keep| {
+        let mut inner = rows(20.0, &[keep, false, false]);
+        inner.rows.iter_mut().for_each(|r| r.props.height = None);
+        let mut t = rows(20.0, &[false, false]);
+        t.rows[0].props.height = None;
+        t.rows[0].cells[0].blocks = vec![table(inner), para_block(line("below", false))];
+        pages(FULL - 3, vec![table(t)])[0]
+    };
+    assert_eq!((first_row(false), first_row(true)), (0, 1));
+}

@@ -120,7 +120,12 @@ const MAX_KEPT_ROWS: usize = 128;
 
 /// [`row_keeps_next`] before the row is laid out.
 fn model_keeps_next(doc: &wordcraft_doc::Document, row: &wordcraft_doc::Row) -> bool {
-    row.cells.first().and_then(|c| c.blocks.first()).and_then(|b| b.as_para()).is_some_and(|p| doc.styles.resolve_para(&p.props).keep_next)
+    match row.cells.first().and_then(|c| c.blocks.first()).map(|b| &**b) {
+        Some(wordcraft_doc::Block::Para(p)) => doc.styles.resolve_para(&p.props).keep_next,
+        // The first paragraph of a table that starts the cell (from the page breaks Word saved).
+        Some(wordcraft_doc::Block::Table(t)) => t.rows.first().is_some_and(|r| model_keeps_next(doc, r)),
+        None => false,
+    }
 }
 
 fn table_page_break_before(doc: &wordcraft_doc::Document, t: &wordcraft_doc::Table) -> bool {
@@ -211,7 +216,11 @@ fn row_start_need(doc: &wordcraft_doc::Document, t: &wordcraft_doc::Table, tl: &
 
 fn row_keeps_next(doc: &wordcraft_doc::Document, t: &wordcraft_doc::Table, ri: usize, row: &table::RowLayout) -> bool {
     // The paragraph of a cell merged into the one above isn't laid out, and still counts.
-    if let Some(r) = t.rows.get(ri).filter(|r| r.cells.first().is_some_and(|c| c.props.vmerge == wordcraft_doc::props::VMerge::Continue)) {
+    if let Some(r) = t.rows.get(ri).filter(|r| {
+        r.cells.first().is_some_and(|c| {
+            c.props.vmerge == wordcraft_doc::props::VMerge::Continue || matches!(c.blocks.first().map(|b| &**b), Some(wordcraft_doc::Block::Table(_)))
+        })
+    }) {
         return model_keeps_next(doc, r);
     }
     let Some(items) = row.cells.first().and_then(|cell| row.items.get(cell.items.clone())) else { return false };
