@@ -1356,6 +1356,19 @@ impl Scan {
         })
     }
 
+    /// How far left the text after a right or centre tab moves to take `advance` more: the tab
+    /// gives the room it has left, and only what goes past it moves the end of the line.
+    fn given_by_tab(&self, pl: &ParaLayout, advance: f32) -> f32 {
+        self.pending_tab.map_or(0.0, |(tj, stop, _)| {
+            let room = pl.clusters.get(tj).map_or(0.0, |t| t.adv);
+            match stop.align {
+                TabAlign::Right => room.min(advance),
+                TabAlign::Center => room.min(advance / 2.0),
+                _ => 0.0,
+            }
+        })
+    }
+
     /// A text or object cluster. True when the line ends before or at it.
     fn cluster(&mut self, bk: &mut Breaker, pl: &mut ParaLayout, c: &Cluster) -> bool {
         let (j, c0) = (self.j, self.c0);
@@ -1375,7 +1388,7 @@ impl Scan {
             0.0
         };
         let fits = absorbs
-            || self.x + advance - pl.auto_space_after(j) - line_end_kern(pl, j) <= self.far_edge + shrink + 0.01
+            || self.x + advance - self.given_by_tab(pl, advance) - pl.auto_space_after(j) - line_end_kern(pl, j) <= self.far_edge + shrink + 0.01
             || c.kind() == ClKind::Space
             || c.kind() == ClKind::Marker
             // Takes no room, nor does a letter joined to it: a floating object anchored after a

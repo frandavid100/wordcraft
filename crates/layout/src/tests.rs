@@ -2885,6 +2885,33 @@ fn right_tab_whose_text_does_not_fit_moves_to_the_next_line_with_it() {
     }
 }
 
+/// After a right tab, an object wider than the room the tab has left takes that room and goes on
+/// to the right of the stop: what counts is where the line ends then, also beside a floating
+/// object (a letterhead's logos, on one line in Word).
+#[test]
+fn an_object_wider_than_its_right_tabs_room_stays_on_the_line() {
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    use wordcraft_doc::props::{TabAlign, TabLeader, TabStop};
+    // The floating object leaves 340 pt of the line. Before the tab 200 pt, after it spaces and
+    // an object `w` wide, with the stop at 286 pt.
+    let lines = |w: f32| {
+        let mut d = Document::from_text("\t          ");
+        d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+            p.tabs = Some(vec![TabStop { pos: 286.0, align: TabAlign::Right, leader: TabLeader::None }])
+        })
+        .unwrap();
+        let inline = || Float { wrap: Wrap::Inline, ..Default::default() };
+        let side = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 340.0, y: 0.0, ..Default::default() };
+        d.insert_object(&Pos::body(0, 11), rect_shape(w, 30.0, inline()), &Default::default()).unwrap();
+        d.insert_object(&Pos::body(0, 0), rect_shape(200.0, 30.0, inline()), &Default::default()).unwrap();
+        d.insert_object(&Pos::body(0, 0), rect_shape(120.0, 90.0, side), &Default::default()).unwrap();
+        let l = lay(&d);
+        l.pages[0].items.iter().filter_map(|i| if let Placed::Lines { l0, l1, .. } = i { Some(l1 - l0) } else { None }).sum::<usize>()
+    };
+    assert_eq!(lines(85.0), 1, "it ends past the stop, before the floating object");
+    assert!(lines(135.0) > 1, "it would run into the floating object");
+}
+
 /// Measured in Word: in a Word 2013 document (compatibility mode 15) the text after a right or
 /// centre tab past the right margin ends at the right indent, with the tab's leader; a stop
 /// between the indent and the margin stays. In Word 2010 mode it ends at the stop.
