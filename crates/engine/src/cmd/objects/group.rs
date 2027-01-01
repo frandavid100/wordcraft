@@ -44,6 +44,9 @@ pub(super) fn add_object(s: &mut Session, v: &Value) -> CmdResult {
 /// Put each of the objects back at its place on `page`, where the text moving around them took
 /// them from it. What keeps one off the edge of the paper still does.
 fn hold(s: &mut Session, page: usize, objects: &[(Pos, f32, f32)]) -> Result<(), CmdError> {
+    let float =
+        |s: &Session, pos: &Pos| s.doc.para_at(pos).and_then(|p| p.object_at(pos.off)).and_then(InlineObject::frame).map(|(_, _, f)| f.clone());
+    let before: Vec<Option<Float>> = objects.iter().map(|(pos, ..)| float(s, pos)).collect();
     for _ in 0..2 {
         s.touch();
         let layout = s.layout();
@@ -68,6 +71,16 @@ fn hold(s: &mut Session, page: usize, objects: &[(Pos, f32, f32)]) -> Result<(),
         }
     }
     s.touch();
+    // Nearly there is better than on another page, where their paragraph can go with the change.
+    let layout = s.layout();
+    if objects.iter().any(|(pos, ..)| layout.object(pos, page).is_none_or(|hit| hit.page != page)) {
+        for ((pos, ..), old) in objects.iter().zip(before) {
+            if let Some(old) = old {
+                edit_float(s, pos, |f| *f = old.clone())?;
+            }
+        }
+        s.touch();
+    }
     Ok(())
 }
 
