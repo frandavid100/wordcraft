@@ -67,6 +67,13 @@ fn add_source(s: &mut Session, a: &Value) -> Result<String, CmdError> {
         Some(i) => {
             let was = current(s);
             if let Some(x) = s.doc.sources.get_mut(i) {
+                // An edit that doesn't name what else the source has leaves it.
+                if a.get("more").is_none() {
+                    src.more = std::mem::take(&mut x.more);
+                }
+                if a.get("translator").is_none() {
+                    src.translator = std::mem::take(&mut x.translator);
+                }
                 *x = src;
             }
             carry(s, &was)?;
