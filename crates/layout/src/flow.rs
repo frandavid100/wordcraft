@@ -803,7 +803,7 @@ impl<'a> Flow<'a> {
         let closes_page = pb.next_starts_page && self.p.section.is_some();
         // An empty one stays at the bottom of a full page (`stays_at_bottom`), also when it is to
         // keep its lines together, as a heading style's are: it has no others.
-        if closes_page && !pb.web && only_ends_section(self.p) {
+        if closes_page && !pb.web && self.p.only_ends_section() {
             return before;
         }
         // Nor does Keep with next move it alone: `next_first_line` gives an empty one no room (#3934).
@@ -1033,7 +1033,7 @@ impl<'a> Flow<'a> {
                 let text = t.trim_end_matches([wordcraft_doc::para::PAGE_BREAK, wordcraft_doc::para::COLUMN_BREAK]);
                 text.is_empty() || only_markers(p, l.start..l.start + text.len())
             });
-        only_break || (pb.next_starts_page && only_ends_section(p))
+        only_break || (pb.next_starts_page && p.only_ends_section())
     }
 
     /// Whether the line (just taken, `fit.l1` is after it) forces a break, noted in `fit`.
@@ -1266,7 +1266,7 @@ impl<'a> Flow<'a> {
         // section's page is the one the break starts, as in Word, and none is left blank.
         let section_ends = || {
             pb.next_starts_page
-                && ctx.doc.body.get(block + 1).and_then(|b| b.as_para()).is_some_and(|p| only_ends_section(p) && !in_page_frame(ctx, p))
+                && ctx.doc.body.get(block + 1).and_then(|b| b.as_para()).is_some_and(|p| p.only_ends_section() && !in_page_frame(ctx, p))
         };
         match forced {
             Some(LineEnd::PageBreak) if mark_with_break && section_ends() => {}
@@ -1535,7 +1535,7 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
     // apply either: the frame's wrap area moves the text below or beside it (#8577).
     // Nor does it to an empty one that only closes a section before a new page, as a heading style
     // that starts one leaves behind (the page counts Word saved).
-    let only_closes = pb.next_starts_page && only_ends_section(p);
+    let only_closes = pb.next_starts_page && p.only_ends_section();
     let broke_before = f.pl.rp.page_break_before && !pb.at_page_top() && !pb.web && !only_closes;
     if broke_before {
         pb.new_page(block, body_top);
@@ -1622,11 +1622,6 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
         f.after_lines(ctx, pb, forced, mark_with_break);
     }
     f.finish(ctx, pb, rooms);
-}
-
-/// Whether `p` closes a section and holds nothing else.
-fn only_ends_section(p: &Paragraph) -> bool {
-    p.section.is_some() && only_markers(p, 0..p.text.len())
 }
 
 /// Whether `range` of `p`'s text holds nothing but zero-width markers (bookmarks, field and
@@ -1924,8 +1919,7 @@ fn chain_room(
                 // Placed at its page position, as `place_page_text_frame` does, and it takes its
                 // list number there: the paragraphs either side of it settle their spacing as if
                 // it weren't there (#6593 review).
-                let numbering = p.props.numbering.or(ctx.doc.styles.resolve_para(&p.props).numbering).filter(|n| n.num != 0);
-                if let Some(n) = numbering {
+                if let Some(n) = ctx.labelled_list(p) {
                     counters.next_label_indexed(&ctx.numbering, n.num, n.level);
                 }
                 block += 1;
@@ -1936,12 +1930,8 @@ fn chain_room(
                 if block > first && rp.page_break_before {
                     return Some(same(total));
                 }
-                let label = p
-                    .props
-                    .numbering
-                    .or(rp.numbering)
-                    .filter(|n| n.num != 0)
-                    .and_then(|n| counters.next_label_indexed(&ctx.numbering, n.num, n.level));
+                let list = ctx.labelled_list(p);
+                let label = list.and_then(|n| counters.next_label_indexed(&ctx.numbering, n.num, n.level));
                 let listed = label.as_ref().and_then(|_| ctx.list_of(p));
                 let pl = para_ahead_or_lay(ctx, p, width, label);
                 let gap = match &prev {

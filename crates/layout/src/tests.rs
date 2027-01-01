@@ -2517,9 +2517,9 @@ fn footnotes_below_text_stay_put_below_an_empty_section_mark_without_room() {
 }
 
 #[test]
-fn a_numbered_empty_section_mark_keeps_its_label_clear_of_notes_below_the_text() {
-    // #3974's saved floor is for a mark that draws nothing. Numbered, the empty mark closing the
-    // section draws its list label; with a large space after and the footnotes set below the
+fn a_bulleted_empty_section_mark_keeps_its_label_clear_of_notes_below_the_text() {
+    // #3974's saved floor is for a mark that draws nothing. In a bulleted list, the empty mark
+    // closing the section draws its bullet; with a large space after and the footnotes set below the
     // text, the note goes below the label, not over it, wherever the label's line fits.
     use wordcraft_doc::props::NumRef;
     use wordcraft_doc::section::{NotePos, NoteProps};
@@ -2527,7 +2527,7 @@ fn a_numbered_empty_section_mark_keeps_its_label_clear_of_notes_below_the_text()
     for before in (400..=700).map(|b| b as f32) {
         let (mut d, id, at) = section_mark_note_doc(before, &["One", "Two"], true, true);
         d.settings.footnote_pr = NoteProps { pos: Some(NotePos::BeneathText), ..Default::default() };
-        let num = para_props(&mut d, at - 1).numbering.expect("the list items are numbered").num;
+        let num = Arc::make_mut(&mut d.numbering).add_list(wordcraft_doc::ListKind::Bullet);
         let mark = para_props(&mut d, at);
         (mark.numbering, mark.space_after) = (Some(NumRef { num, level: 0 }), Some(200.0));
         let l = lay(&d);
@@ -3523,6 +3523,50 @@ fn a_list_flagged_to_restart_after_a_section_break_starts_over_there() {
             .collect();
         assert_eq!(labels, want, "flag {flag}");
     }
+}
+
+/// An empty item that only ends a section shows no number and isn't counted, as the contents tables
+/// Word saved in real documents have it; one with text is.
+#[test]
+fn an_empty_item_that_only_ends_a_section_is_not_counted() {
+    crate::test_fonts();
+    for (text, want) in [("a\n\nb", vec!["1.", "2."]), ("a\nends\nb", vec!["1.", "2.", "3."])] {
+        let mut d = Document::from_text(text);
+        let id = Arc::make_mut(&mut d.numbering).add_list(wordcraft_doc::ListKind::Numbered);
+        d.format_paragraphs(&Pos::body(0, 0), &Pos::body(2, 1), &|p| p.numbering = Some(wordcraft_doc::props::NumRef { num: id, level: 0 })).unwrap();
+        d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().section = Some(Box::default());
+        let l = lay(&d);
+        let labels: Vec<String> = l
+            .pages
+            .iter()
+            .flat_map(|page| &page.items)
+            .filter_map(|it| if let Placed::Lines { para, .. } = it { para.label.as_ref().map(|x| x.text.clone()) } else { None })
+            .collect();
+        assert_eq!(labels, want, "{text:?}");
+    }
+}
+
+/// A border round some words takes its room above and below them (the page breaks Word saved in a
+/// real document), except in a line of an exact height.
+#[test]
+fn a_border_round_words_makes_their_line_taller() {
+    crate::test_fonts();
+    use wordcraft_doc::props::{Border, LineSpacing};
+    let height = |space: Option<f32>, spacing: LineSpacing| {
+        let mut d = Document::from_text("Boxed words");
+        let p = d.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
+        p.props.line_spacing = Some(spacing);
+        for r in &mut p.runs {
+            r.props.border = space.map(|space| Border { space, ..Border::single(1.0) });
+        }
+        let l = lay(&d);
+        l.pages[0].items.iter().find_map(|i| if let Placed::Lines { para, .. } = i { Some(para.lines[0].height) } else { None }).unwrap()
+    };
+    let auto = LineSpacing::Multiple(1.0);
+    assert!(height(Some(5.0), auto) >= height(None, auto) + 10.0);
+    assert!(height(Some(5.0), auto) > height(Some(0.0), auto));
+    let exact = LineSpacing::Exactly(14.0);
+    assert_eq!(height(Some(5.0), exact), height(None, exact));
 }
 
 /// #7382: the list starts over too when the section it ends has balanced columns, which are laid
@@ -9961,6 +10005,57 @@ fn a_turned_text_box_turns_its_text_with_it() {
         matches!(&x, display::Draw::Rotated { items, .. } if items.iter().any(|g| matches!(g, display::Draw::Glyphs { text, .. } if text.contains("Turned"))))
     });
     assert!(turned);
+}
+
+/// Do not rotate text: the words read as if the shape weren't turned, in the room it takes. They
+/// were upside down in a flipped callout.
+#[test]
+fn a_turned_shape_that_keeps_its_text_upright_shows_it_level() {
+    crate::test_fonts();
+    use wordcraft_doc::para::{Float, Wrap};
+    let drawn = |float: Float| {
+        let mut d = Document::from_text("Body text.");
+        let id = text_box(&mut d, 0, "Words", 140.0, 40.0, Float { wrap: Wrap::Square, x: 60.0, y: 90.0, ..float.clone() });
+        d.parts.get_mut(&id).unwrap().body.upright = true;
+        let l = lay(&d);
+        let turned = display::page_display(&d, &l.pages[0], &display::DisplayOptions::default()).iter().any(|x| {
+            matches!(x, display::Draw::Rotated { items, .. } if items.iter().any(|g| matches!(g, display::Draw::Glyphs { text, .. } if text.contains("Words"))))
+        });
+        let room = float.spin().bounds(box_rect(&l, id));
+        let line = l.pages[0].items.iter().find_map(|i| match i {
+            Placed::Lines { story: StoryRef::Part(_), x, y, .. } => Some((*x, *y)),
+            _ => None,
+        });
+        let (x, y) = line.unwrap();
+        (turned, x - room.x, y - room.y)
+    };
+    let (_, x, y) = drawn(Float::default());
+    for float in
+        [Float { flip_v: true, ..Default::default() }, Float { rot: 270.0, ..Default::default() }, Float { rot: 180.0, ..Default::default() }]
+    {
+        let (turned, bx, by) = drawn(float);
+        assert!(!turned && (bx - x).abs() < 0.1 && (by - y).abs() < 0.1, "{turned} {bx} {by}, level at {x} {y}");
+    }
+}
+
+/// A chart's axis title, a text box on its side in a group, runs up the page and takes clicks there.
+#[test]
+fn a_groups_text_box_on_its_side_turns_its_text() {
+    crate::test_fonts();
+    use wordcraft_doc::para::{Anchor, Float, GroupChild, Wrap};
+    let mut d = Document::from_text("x");
+    let id = text_box(&mut d, 1, "Budget", 80.0, 20.0, Float { rot: 270.0, ..Default::default() });
+    let (at, obj) = d.para(StoryRef::Body, &Path::top(0)).map(|p| (p.objects.len() - 1, p.objects.last().unwrap().clone())).unwrap();
+    let float = Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Page, v_rel: Anchor::Page, x: 100.0, y: 300.0, ..Default::default() };
+    let children = vec![GroupChild { x: 20.0, y: 40.0, obj }];
+    d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().objects[at] =
+        InlineObject::Group { w: 200.0, h: 100.0, float, ch_w: 200.0, ch_h: 100.0, children, canvas: None };
+    let l = lay(&d);
+    let turn = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { story: StoryRef::Part(_), turn, .. } = i { Some(*turn) } else { None });
+    assert_eq!(turn, Some(wordcraft_doc::props::TextDirection::Up));
+    // Its frame lies across 120..200 by 340..360; turned, it takes 150..170 by 310..390.
+    assert_eq!(l.story_at(0, 160.0, 320.0), Some(StoryRef::Part(id)));
+    assert_ne!(l.story_at(0, 125.0, 350.0), Some(StoryRef::Part(id)));
 }
 
 fn box_rect(l: &DocLayout, id: u32) -> wordcraft_geom::Rect {

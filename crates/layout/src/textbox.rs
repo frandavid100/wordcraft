@@ -15,7 +15,7 @@ use wordcraft_doc::para::{Float, InlineObject, Wrap};
 use wordcraft_doc::props::{TextDirection, TextVert, VAlign};
 use wordcraft_doc::section::SectionStart;
 use wordcraft_doc::{Block, Blocks, Path, StoryRef, TextBody};
-use wordcraft_geom::Rect;
+use wordcraft_geom::{Rect, Spin};
 
 use crate::boxes::fit_last_box;
 use crate::{BoxInput, Ctx, Placed, fit_box, layout_box};
@@ -114,10 +114,73 @@ fn lay(ctx: &mut Ctx, id: u32, blocks: &Blocks, len: f32, vert: TextVert, depth:
     layout_box(ctx, BoxInput::other(story, blocks, len, depth + 1, None)).items
 }
 
-/// The items showing text box `id` in its frame `rect` (page coordinates): its text, or its
-/// share of a linked chain's, cut to what fits, aligned and turned as the box says.
-pub(crate) fn box_items(ctx: &mut Ctx, id: u32, rect: Rect, depth: usize) -> Vec<Placed> {
-    let body = ctx.doc.parts.get(&id).map(|p| p.body).unwrap_or_default();
+/// Where and how a shape turned by `spin` shows its text, `rect` being its unturned frame.
+///
+/// Text that stays upright ([`TextBody::upright`]) goes in the frame the shape takes on the page:
+/// the other way round when it lies on its side, with what its geometry keeps free of text turned
+/// and flipped with it. So does the text of a `member` of a group, which turns with the member:
+/// it runs up or down there. (A text box of its own is drawn turned, whatever its angle.)
+fn level(mut body: TextBody, rect: Rect, spin: Spin, member: bool) -> (TextBody, Rect) {
+    let quarter = ((spin.deg / 90.0).round() as i64).rem_euclid(4);
+    let on_side = quarter % 2 == 1;
+    let turned = |[l, t, r, b]: [u32; 4]| match quarter {
+        1 => [b, l, t, r],
+        2 => [r, b, l, t],
+        3 => [t, r, b, l],
+        _ => [l, t, r, b],
+    };
+    if body.upright {
+        body.area = body.area.map(|[l, t, r, b]| {
+            let (l, r) = if spin.flip_h { (r, l) } else { (l, r) };
+            let (t, b) = if spin.flip_v { (b, t) } else { (t, b) };
+            turned([l, t, r, b])
+        });
+    } else {
+        let square = (spin.deg / 90.0 - (spin.deg / 90.0).round()).abs() < 0.01;
+        let vert = match (quarter, body.vert) {
+            (1, TextVert::Horz) => TextVert::Vert,
+            (3, TextVert::Horz) => TextVert::Vert270,
+            (1, TextVert::Vert270) | (3, TextVert::Vert) => TextVert::Horz,
+            _ => return (body, rect),
+        };
+        if !member || !square || spin.flip_v {
+            return (body, rect);
+        }
+        body.vert = vert;
+        body.area = body.area.map(turned);
+        body.inset = body.inset.or(Some(wordcraft_doc::TEXT_BOX_INSET)).map(turned);
+    }
+    let (cx, cy) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    (body, if on_side { Rect::new(cx - rect.h / 2.0, cy - rect.w / 2.0, rect.h, rect.w) } else { rect })
+}
+
+/// A text box to show: its id, its unturned frame on the page, how it turns and whether it is a
+/// group's.
+#[derive(Clone, Copy)]
+pub(crate) struct Shown {
+    pub id: u32,
+    pub rect: Rect,
+    pub spin: Spin,
+    pub member: bool,
+}
+
+/// How a text box shows its text and the frame it goes in ([`level`]); a linked box's as they are.
+fn shown_in(ctx: &mut Ctx, shown: Shown) -> (TextBody, Rect) {
+    let body = ctx.doc.parts.get(&shown.id).map(|p| p.body).unwrap_or_default();
+    ctx.chains.build(ctx.doc);
+    if ctx.chains.member.contains_key(&shown.id) { (body, shown.rect) } else { level(body, shown.rect, shown.spin, shown.member) }
+}
+
+/// Where the text of a group's text box is, for a click on it.
+pub(crate) fn text_room(ctx: &mut Ctx, shown: Shown) -> Rect {
+    shown_in(ctx, shown).1
+}
+
+/// The items showing a text box in its frame (page coordinates): its text, or its share of a
+/// linked chain's, cut to what fits, aligned and turned as the box says.
+pub(crate) fn box_items(ctx: &mut Ctx, shown: Shown, depth: usize) -> Vec<Placed> {
+    let id = shown.id;
+    let (body, rect) = shown_in(ctx, shown);
     let (len, across) = frame(&body, rect.w, rect.h);
     let items = match chain_share(ctx, id, depth) {
         Some(items) => items,
