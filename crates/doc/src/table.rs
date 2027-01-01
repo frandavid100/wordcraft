@@ -1,6 +1,8 @@
 //! Tables: a column grid, rows and cells (cells hold block lists). Merges follow OOXML: a cell
 //! spans `span` grid columns; vertical merges are `Restart` + `Continue` cells.
 
+use std::sync::{Arc, Weak};
+
 use serde::{Deserialize, Serialize};
 
 use crate::control::ControlWrap;
@@ -37,10 +39,105 @@ impl Cell {
 pub struct Row {
     #[serde(default)]
     pub props: RowProps,
-    pub cells: Vec<Cell>,
+    pub cells: Cells,
     /// Content controls around the row (repeating sections; see [`crate::control`]).
     #[serde(default, skip_serializing_if = "ControlWrap::is_empty")]
     pub controls: ControlWrap,
+}
+
+/// A row's cells, shared between copies of it until one changes them: an edit in a long table then
+/// copies its rows without their thousands of cells, and an undo step keeps only the ones that changed.
+#[derive(Clone, PartialEq, Default)]
+pub struct Cells(Arc<Vec<Cell>>);
+
+impl Cells {
+    /// Whether these are the same cells, not only equal ones: neither copy has changed them.
+    pub fn same_as(&self, other: &Cells) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// What tells later whether a row still has these cells, without keeping them.
+    pub fn downgrade(&self) -> KnownCells {
+        KnownCells(Arc::downgrade(&self.0))
+    }
+}
+
+/// Cells seen before ([`Cells::downgrade`]).
+#[derive(Clone, Debug, Default)]
+pub struct KnownCells(Weak<Vec<Cell>>);
+
+impl KnownCells {
+    /// Whether `cells` are these, unchanged: no others can have their address while this is held.
+    pub fn are(&self, cells: &Cells) -> bool {
+        self.0.as_ptr() == Arc::as_ptr(&cells.0)
+    }
+}
+
+impl std::fmt::Debug for Cells {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::ops::Deref for Cells {
+    type Target = Vec<Cell>;
+    fn deref(&self) -> &Vec<Cell> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Cells {
+    fn deref_mut(&mut self) -> &mut Vec<Cell> {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl From<Vec<Cell>> for Cells {
+    fn from(cells: Vec<Cell>) -> Self {
+        Cells(Arc::new(cells))
+    }
+}
+
+impl FromIterator<Cell> for Cells {
+    fn from_iter<I: IntoIterator<Item = Cell>>(cells: I) -> Self {
+        Vec::from_iter(cells).into()
+    }
+}
+
+impl IntoIterator for Cells {
+    type Item = Cell;
+    type IntoIter = std::vec::IntoIter<Cell>;
+    fn into_iter(self) -> Self::IntoIter {
+        Arc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Cells {
+    type Item = &'a Cell;
+    type IntoIter = std::slice::Iter<'a, Cell>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Cells {
+    type Item = &'a mut Cell;
+    type IntoIter = std::slice::IterMut<'a, Cell>;
+    fn into_iter(self) -> Self::IntoIter {
+        Arc::make_mut(&mut self.0).iter_mut()
+    }
+}
+
+impl Serialize for Cells {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        self.0.as_slice().serialize(to)
+    }
+}
+
+impl<'de> Deserialize<'de> for Cells {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Vec::deserialize(from).map(Cells::from)
+    }
 }
 
 impl Row {
@@ -164,7 +261,7 @@ impl Table {
                 g = end;
             }
             if !cells.is_empty() {
-                out_rows.push(Row { props: row.props.clone(), cells, controls: ControlWrap::default() });
+                out_rows.push(Row { props: row.props.clone(), cells: cells.into(), controls: ControlWrap::default() });
             }
         }
         if let Some(first) = out_rows.first_mut() {
@@ -245,7 +342,7 @@ impl Table {
         if self.rows.len() >= MAX_ROWS {
             return;
         }
-        let mut row = Row { props: src.props.clone(), cells: Vec::with_capacity(src.cells.len()), controls: ControlWrap::default() };
+        let mut row = Row { props: src.props.clone(), cells: Vec::with_capacity(src.cells.len()).into(), controls: ControlWrap::default() };
         row.props.header = false;
         for c in &src.cells {
             let mut nc = Cell::empty();
@@ -571,7 +668,8 @@ impl Table {
                 let mut nc = Cell::empty();
                 nc.props.span = (b - a) as u32;
                 nc.props.width = width(a, b);
-                row.cells.insert((c + k).min(row.cells.len()), nc);
+                let at = (c + k).min(row.cells.len());
+                row.cells.insert(at, nc);
             }
         }
         parts.iter().map(|&(a, b)| b - a).collect()
@@ -639,7 +737,7 @@ impl Table {
             }
         } else if k == 1 && rows > 1 {
             let Some(src) = self.rows.get_mut(top) else { return false };
-            let mut like = Row { props: src.props.clone(), cells: Vec::with_capacity(src.cells.len()), controls: ControlWrap::default() };
+            let mut like = Row { props: src.props.clone(), cells: Vec::with_capacity(src.cells.len()).into(), controls: ControlWrap::default() };
             like.props.header = false;
             for (i, cell) in src.cells.iter_mut().enumerate() {
                 let mut nc = Cell::empty();
@@ -782,7 +880,7 @@ mod tests {
         let mut t = Table::new(2, 4, 400.0);
         t.grid = vec![30.0, 80.0, 90.0, 200.0];
         let row = &mut t.rows[1];
-        row.cells = vec![Cell::with_text("X"), Cell::with_text("Y")];
+        row.cells = vec![Cell::with_text("X"), Cell::with_text("Y")].into();
         row.props.grid_before = 1;
         row.props.w_before = t.grid.first().copied();
         row.props.grid_after = 1;

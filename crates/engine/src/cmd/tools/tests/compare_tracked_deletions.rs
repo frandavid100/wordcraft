@@ -349,7 +349,7 @@ fn combine_preserves_base_pending_deletions_in_matched_table_cells() {
         }
         let mut cell = wordcraft_doc::table::Cell::empty();
         cell.blocks = vec![para_block(p)];
-        let row = wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() };
+        let row = wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() };
         let tbl = wordcraft_doc::table::Table { grid: vec![200.0], rows: vec![row], ..Default::default() };
         d.body = vec![Arc::new(Block::Table(tbl)), para_block(Paragraph::new())];
         d
@@ -1044,7 +1044,7 @@ fn compare_collapses_trailing_deleted_paragraphs_like_accept_all() {
         cell.blocks = paras.into_iter().map(para_block).collect();
         let tbl = wordcraft_doc::table::Table {
             grid: vec![200.0],
-            rows: vec![wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() }],
+            rows: vec![wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() }],
             ..Default::default()
         };
         let mut d = Document::new();
@@ -1096,7 +1096,7 @@ fn compare_pre_table_deleted_paragraph_only_preserves_two_table_separator() {
         cell.blocks = vec![para_block(Paragraph::with_text(label, CharProps::default()))];
         Arc::new(Block::Table(wordcraft_doc::table::Table {
             grid: vec![200.0],
-            rows: vec![wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() }],
+            rows: vec![wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() }],
             ..Default::default()
         }))
     };
@@ -1415,7 +1415,7 @@ fn compare_equal_path_strips_foreign_insertions_across_adjacent_authors_tables_a
         cell.blocks = vec![para_block(p)];
         let tbl = wordcraft_doc::table::Table {
             grid: vec![200.0],
-            rows: vec![wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() }],
+            rows: vec![wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() }],
             ..Default::default()
         };
         Arc::new(Block::Table(tbl))
@@ -1511,7 +1511,7 @@ fn doc_with_nested_table_leaf(depth: usize, leaf: Paragraph) -> (Document, wordc
         cell.blocks = if level == 0 { vec![current] } else { vec![current, para_block(Paragraph::new())] };
         let tbl = wordcraft_doc::table::Table {
             grid: vec![120.0],
-            rows: vec![wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() }],
+            rows: vec![wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() }],
             ..Default::default()
         };
         current = Arc::new(Block::Table(tbl));
@@ -2682,7 +2682,7 @@ fn compare_matched_table_strips_foreign_formatting_revisions() {
         let mut cell = wordcraft_doc::table::Cell::empty();
         cell.props.shading = Some(shading);
         cell.blocks = vec![para_block(p)];
-        let mut row = wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() };
+        let mut row = wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() };
         row.props.cant_split = true;
         let mut tbl = wordcraft_doc::table::Table { grid: vec![200.0], rows: vec![row], ..Default::default() };
         tbl.props.align = Some(wordcraft_doc::props::Align::Center);
@@ -2764,7 +2764,7 @@ fn compare_diff_table_unchanged_cell_strips_foreign_formatting_and_preserves_bas
         c1.blocks = vec![para_block(cell1_para)];
         let tbl = wordcraft_doc::table::Table {
             grid: vec![150.0, 150.0],
-            rows: vec![wordcraft_doc::table::Row { cells: vec![c0, c1], ..Default::default() }],
+            rows: vec![wordcraft_doc::table::Row { cells: vec![c0, c1].into(), ..Default::default() }],
             ..Default::default()
         };
         d.body = vec![Arc::new(Block::Table(tbl)), para_block(Paragraph::new())];
@@ -2870,7 +2870,7 @@ fn compare_diff_table_preserves_base_table_row_cell_and_equal_block_fmt_changes(
             },
         ))];
 
-        let mut row = wordcraft_doc::table::Row { cells: vec![c0, c1], ..Default::default() };
+        let mut row = wordcraft_doc::table::Row { cells: vec![c0, c1].into(), ..Default::default() };
         row.props.cant_split = true;
         row.props.fmt_change = rev_id.and_then(|r| wordcraft_doc::props::PropChange::boxed(r, wordcraft_doc::props::RowProps::default()));
         let ex = wordcraft_doc::props::TableProps {
@@ -2981,7 +2981,7 @@ fn compare_matched_table_preserves_base_merge_and_num_changes() {
 
         let tbl = wordcraft_doc::table::Table {
             grid: vec![150.0, 150.0],
-            rows: vec![wordcraft_doc::table::Row { cells: vec![c0, c1], ..Default::default() }],
+            rows: vec![wordcraft_doc::table::Row { cells: vec![c0, c1].into(), ..Default::default() }],
             ..Default::default()
         };
         d.body = vec![Arc::new(Block::Table(tbl)), para_block(Paragraph::new())];
@@ -3043,7 +3043,7 @@ fn compare_table_fallback_preserves_base_pending_insertions() {
         cell.blocks = vec![para_block(p)];
         let tbl = wordcraft_doc::table::Table {
             grid,
-            rows: vec![wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() }],
+            rows: vec![wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() }],
             ..Default::default()
         };
         d.body = vec![Arc::new(Block::Table(tbl)), para_block(Paragraph::new())];
@@ -3135,7 +3135,7 @@ fn compare_whole_block_insertion_strips_foreign_formatting_revisions() {
     cell.blocks = vec![para_block(cell_p)];
     let added_tbl = wordcraft_doc::table::Table {
         grid: vec![200.0],
-        rows: vec![wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() }],
+        rows: vec![wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() }],
         ..Default::default()
     };
     rev.body.push(para_block(added_p));
@@ -3189,7 +3189,7 @@ fn compare_matched_table_self_compare_preserves_base_run_format_revision() {
     cell.blocks = vec![para_block(cell_p)];
     let tbl = wordcraft_doc::table::Table {
         grid: vec![200.0],
-        rows: vec![wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() }],
+        rows: vec![wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() }],
         ..Default::default()
     };
     single.body = vec![Arc::new(Block::Table(tbl)), para_block(Paragraph::new())];
@@ -3256,7 +3256,7 @@ fn compare_matched_table_self_compare_preserves_all_six_format_levels() {
     full_cell.props.fmt_change = wordcraft_doc::props::PropChange::boxed(0, wordcraft_doc::props::CellProps::default());
     full_cell.blocks = vec![para_block(full_p)];
 
-    let mut full_row = wordcraft_doc::table::Row { cells: vec![full_cell], ..Default::default() };
+    let mut full_row = wordcraft_doc::table::Row { cells: vec![full_cell].into(), ..Default::default() };
     full_row.props.cant_split = true;
     full_row.props.fmt_change = wordcraft_doc::props::PropChange::boxed(0, wordcraft_doc::props::RowProps::default());
 
@@ -3341,7 +3341,7 @@ fn compare_matched_nested_table_preserves_matching_base_format_revisions() {
 
         let mut inner_tbl = wordcraft_doc::table::Table {
             grid: vec![160.0],
-            rows: vec![wordcraft_doc::table::Row { cells: vec![inner_cell], ..Default::default() }],
+            rows: vec![wordcraft_doc::table::Row { cells: vec![inner_cell].into(), ..Default::default() }],
             ..Default::default()
         };
         inner_tbl.props.align = Some(wordcraft_doc::props::Align::Center);
@@ -3351,7 +3351,7 @@ fn compare_matched_nested_table_preserves_matching_base_format_revisions() {
 
         let mut outer_cell = wordcraft_doc::table::Cell::empty();
         outer_cell.blocks = vec![Arc::new(Block::Table(inner_tbl)), para_block(Paragraph::new())];
-        let mut outer_row = wordcraft_doc::table::Row { cells: vec![outer_cell], ..Default::default() };
+        let mut outer_row = wordcraft_doc::table::Row { cells: vec![outer_cell].into(), ..Default::default() };
         outer_row.props.cant_split = true;
         if let Some(rev_id) = with_container_fmt {
             outer_row.props.fmt_change = wordcraft_doc::props::PropChange::boxed(rev_id, wordcraft_doc::props::RowProps::default());
@@ -3489,7 +3489,7 @@ fn compare_matched_table_widened_cell_does_not_inherit_base_format_revision() {
     base_cell.props.fmt_change =
         wordcraft_doc::props::PropChange::boxed(0, wordcraft_doc::props::CellProps { width: Some(200.0), ..Default::default() });
     base_cell.blocks = vec![para_block(base_p)];
-    let mut base_row = wordcraft_doc::table::Row { cells: vec![base_cell], ..Default::default() };
+    let mut base_row = wordcraft_doc::table::Row { cells: vec![base_cell].into(), ..Default::default() };
     base_row.props.cant_split = true;
     base_row.props.fmt_change = wordcraft_doc::props::PropChange::boxed(0, wordcraft_doc::props::RowProps::default());
     let mut base_tbl = wordcraft_doc::table::Table { grid: vec![200.0], rows: vec![base_row], ..Default::default() };
@@ -3504,7 +3504,7 @@ fn compare_matched_table_widened_cell_does_not_inherit_base_format_revision() {
     rev_cell.props.width = Some(200.0);
     rev_cell.props.shading = Some(shade);
     rev_cell.blocks = vec![para_block(rev_p)];
-    let mut rev_row = wordcraft_doc::table::Row { cells: vec![rev_cell], ..Default::default() };
+    let mut rev_row = wordcraft_doc::table::Row { cells: vec![rev_cell].into(), ..Default::default() };
     rev_row.props.cant_split = true;
     let mut rev_tbl = wordcraft_doc::table::Table { grid: vec![100.0, 100.0], rows: vec![rev_row], ..Default::default() };
     rev_tbl.props.align = Some(wordcraft_doc::props::Align::Center);
@@ -3564,7 +3564,7 @@ fn compare_matched_table_widened_cell_does_not_inherit_base_format_revision() {
         Arc::new(Block::Table(wordcraft_doc::table::Table {
             grid: vec![60.0, 60.0, 60.0, 60.0],
             rows: vec![wordcraft_doc::table::Row {
-                cells: vec![make_cell(2, "a", true), make_cell(1, "b", true), make_cell(1, "c", true)],
+                cells: vec![make_cell(2, "a", true), make_cell(1, "b", true), make_cell(1, "c", true)].into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3576,7 +3576,7 @@ fn compare_matched_table_widened_cell_does_not_inherit_base_format_revision() {
         Arc::new(Block::Table(wordcraft_doc::table::Table {
             grid: vec![60.0, 60.0, 60.0, 60.0],
             rows: vec![wordcraft_doc::table::Row {
-                cells: vec![make_cell(1, "a", false), make_cell(1, "b", false), make_cell(2, "c", false)],
+                cells: vec![make_cell(1, "a", false), make_cell(1, "b", false), make_cell(2, "c", false)].into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3633,7 +3633,7 @@ fn compare_matched_table_vmerge_mismatch_does_not_inherit_base_format_revision()
                     p.insert_text(0, "leaf", &cp).unwrap();
                     cell.blocks = vec![para_block(p)];
                 }
-                wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() }
+                wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() }
             })
             .collect();
         wordcraft_doc::table::Table { grid: vec![200.0], rows, ..Default::default() }
@@ -3739,7 +3739,7 @@ fn compare_matched_table_row_offset_and_nested_structure_mismatch_guards() {
         if with_fmt {
             ex.fmt_change = wordcraft_doc::props::PropChange::boxed(0, wordcraft_doc::props::TableProps::default());
         }
-        let mut row = wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() };
+        let mut row = wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() };
         row.props.cant_split = true;
         row.props.grid_before = grid_before;
         row.props.grid_after = grid_after;
@@ -3805,12 +3805,12 @@ fn compare_matched_table_row_offset_and_nested_structure_mismatch_guards() {
         inner_cell.blocks = vec![para_block(leaf_p)];
         let inner_tbl = wordcraft_doc::table::Table {
             grid: inner_grid,
-            rows: vec![wordcraft_doc::table::Row { cells: vec![inner_cell], ..Default::default() }],
+            rows: vec![wordcraft_doc::table::Row { cells: vec![inner_cell].into(), ..Default::default() }],
             ..Default::default()
         };
         let mut outer_cell = wordcraft_doc::table::Cell::empty();
         outer_cell.blocks = vec![Arc::new(Block::Table(inner_tbl)), para_block(Paragraph::new())];
-        let mut outer_row = wordcraft_doc::table::Row { cells: vec![outer_cell], ..Default::default() };
+        let mut outer_row = wordcraft_doc::table::Row { cells: vec![outer_cell].into(), ..Default::default() };
         outer_row.props.cant_split = true;
         if with_fmt {
             outer_row.props.fmt_change = wordcraft_doc::props::PropChange::boxed(0, wordcraft_doc::props::RowProps::default());
@@ -3988,7 +3988,7 @@ fn compare_matched_table_many_run_overlap_preserves_matching_base_format_revisio
         doc.body = vec![
             Arc::new(Block::Table(wordcraft_doc::table::Table {
                 grid: vec![400.0],
-                rows: vec![wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() }],
+                rows: vec![wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() }],
                 ..Default::default()
             })),
             para_block(Paragraph::new()),
@@ -4125,7 +4125,7 @@ fn compare_matched_table_tall_vmerge_preserves_matching_and_guards_mismatched_ex
                 let c1_marked = r == 0 || r == 40;
                 let c0 = make_cell(vm0, if c0_marked { "keep" } else { "" }, c0_marked, with_fmt && c0_marked);
                 let c1 = make_cell(vm1, if c1_marked { "skip" } else { "" }, c1_marked, with_fmt && c1_marked);
-                wordcraft_doc::table::Row { cells: vec![c0, c1], ..Default::default() }
+                wordcraft_doc::table::Row { cells: vec![c0, c1].into(), ..Default::default() }
             })
             .collect();
         doc.body = vec![
@@ -4321,7 +4321,7 @@ fn make_single_cell_table_blocks(blocks: Vec<Arc<Block>>) -> Arc<Block> {
     cell.blocks = blocks;
     Arc::new(Block::Table(wordcraft_doc::table::Table {
         grid: vec![200.0],
-        rows: vec![wordcraft_doc::table::Row { cells: vec![cell], ..Default::default() }],
+        rows: vec![wordcraft_doc::table::Row { cells: vec![cell].into(), ..Default::default() }],
         ..Default::default()
     }))
 }
