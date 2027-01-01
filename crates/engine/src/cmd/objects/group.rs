@@ -1,6 +1,9 @@
 use super::arrange::{MAX_OFFSET, move_object, unalign};
-use super::select::{FROZEN, INK_GROUP, holds_ink, min_size, movable_story, object_ref, object_selection, picked_objects, selected, shown_members};
+use super::select::{FROZEN, INK_GROUP, edit_float, holds_ink, movable_story, object_ref, object_selection, picked_objects, selected, shown_members};
 use super::{CmdError, CmdResult, Float, InlineObject, Pos, Selection, Session, Spin, Value, Wrap, json, sel_result};
+
+/// What is smaller than this both ways can't be taken hold of, points.
+const LEAST: f32 = 4.0;
 
 /// Add objects to the selection (Shift+click): the first one is selected if no object is yet;
 /// one already selected is taken out again.
@@ -38,6 +41,36 @@ pub(super) fn add_object(s: &mut Session, v: &Value) -> CmdResult {
     Ok(json!({"selected": picked_objects(s).iter().map(crate::cmd::pos_json).collect::<Vec<_>>()}))
 }
 
+/// Put each of the objects back at its place on `page`, where the text moving around them took
+/// them from it. What keeps one off the edge of the paper still does.
+fn hold(s: &mut Session, page: usize, objects: &[(Pos, f32, f32)]) -> Result<(), CmdError> {
+    for _ in 0..2 {
+        s.touch();
+        let layout = s.layout();
+        let mut moved = false;
+        for (pos, x, y) in objects {
+            let Some(hit) = layout.object(pos, page).filter(|hit| hit.page == page) else { continue };
+            let (dx, dy) = (x - hit.rect.x, y - hit.rect.y);
+            if dx.abs() > 0.5 || dy.abs() > 0.5 {
+                moved = true;
+                edit_float(s, pos, |f| {
+                    if f.h_align.is_none() {
+                        f.x = (f.x + dx).clamp(-MAX_OFFSET, MAX_OFFSET);
+                    }
+                    if f.v_align.is_none() {
+                        f.y = (f.y + dy).clamp(-MAX_OFFSET, MAX_OFFSET);
+                    }
+                })?;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    s.touch();
+    Ok(())
+}
+
 /// Group the selected objects (Layout › Arrange › Group): one floating group object, anchored
 /// where the first of them was, in the box around them all; they keep their places and sizes.
 /// A group among them is merged in (its members join the new group).
@@ -48,13 +81,19 @@ pub(super) fn group(s: &mut Session, _: &Value) -> CmdResult {
         return Err(CmdError::Disabled("select two or more pictures or shapes first".into()));
     }
     picks.sort();
+    // Among other objects, each gets an order of its own, which the group can then take.
+    for pos in &picks {
+        super::order::settle(s, pos, &picks)?;
+    }
+    // As they are drawn, so the group's members cover each other as before.
+    let drawn = super::order::drawn_order(s, &picks);
     let layout = s.layout();
     let mut found = Vec::new();
     let story = picks.first().cloned().map(|p| p.story).ok_or_else(|| CmdError::Failed("nothing to group".into()))?;
     if picks.iter().any(|p| p.story != story) {
         return Err(CmdError::Disabled("objects in different stories (body, header, footer) can't be grouped".into()));
     }
-    for pos in &picks {
+    for pos in &drawn {
         if pos.path.depth() > 0 || !movable_story(s, pos.story) {
             return Err(CmdError::Disabled("only objects in the body text, headers and footers (not in tables) can be grouped".into()));
         }
@@ -118,10 +157,15 @@ pub(super) fn group(s: &mut Session, _: &Value) -> CmdResult {
         .collect();
     // The group takes the first member's placement, not its size as a share of the page or a
     // margin (the group's box is the one around its members); its members keep their own alt text.
-    let mut float = found
-        .first()
-        .and_then(|(o, _)| o.frame())
-        .map(|(_, _, f)| Float { alt: Default::default(), rel_w: None, rel_h: None, ..f.clone() })
+    // One behind the text gives way to one that isn't, which would otherwise go under the text.
+    // It goes where the topmost was: what was over them all still is.
+    let floats =
+        || picks.iter().filter_map(|p| found.iter().zip(&drawn).find(|(_, d)| *d == p)).filter_map(|((o, _), _)| o.frame()).map(|(_, _, f)| f);
+    let z = floats().map(|f| f.z).max().unwrap_or(0);
+    let mut float = floats()
+        .find(|f| !f.is_under())
+        .or_else(|| floats().next())
+        .map(|f| Float { alt: Default::default(), rel_w: None, rel_h: None, z, ..f.clone() })
         .unwrap_or_default();
     float.set_spin(Spin::default());
     let grouped = InlineObject::Group { w, h, float, ch_w: w, ch_h: h, children, canvas: None };
@@ -136,6 +180,7 @@ pub(super) fn group(s: &mut Session, _: &Value) -> CmdResult {
     s.doc.insert_object(&at, grouped, &wordcraft_doc::CharProps::default())?;
     s.touch();
     let pos = move_object(s, at, Some(page as u64), x0, y0, (w, h))?;
+    hold(s, page, &[(pos.clone(), x0, y0)])?;
     s.also_selected.clear();
     s.sel = Selection { anchor: pos.clone(), focus: Pos { off: pos.off + len, ..pos.clone() } };
     let o = s.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)).cloned();
@@ -204,14 +249,22 @@ pub(super) fn ungroup(s: &mut Session, _: &Value) -> CmdResult {
         })
     }; // Each member where the group shows it: the group's turn moves its centre about the group's
     // centre and adds to its own turn.
+    // Where the group is on its page, which its members keep.
+    s.touch();
+    let drawn_at = s.layout().object(&pos, s.page_hint).map(|hit| (hit.page, hit.rect.x, hit.rect.y));
+    let mut corners = Vec::new();
     let members: Vec<InlineObject> = shown_members(&obj, [0.0, 0.0, w, h])
         .into_iter()
         .map(|([x, y, cw, ch], spin, c)| {
             let mut c = c.clone();
-            let (mw, mh) = (cw.max(min_size(&c)), ch.max(min_size(&c)));
+            // A line, or a rectangle as thin as one, is as thin after: only what would be too
+            // small to take hold of grows.
+            let least = if cw.max(ch) < LEAST { LEAST } else { 0.0 };
+            let (mw, mh) = (cw.max(least), ch.max(least));
             c.set_size(mw, mh);
             // Grown to its smallest size about its centre, so it stays centred where it was.
             let (x, y) = (x - (mw - cw) / 2.0, y - (mh - ch) / 2.0);
+            corners.push((x, y));
             if let Some(f) = c.float_mut() {
                 // Each member keeps its own alt text; the group's placement is shared out.
                 let alt = std::mem::take(&mut f.alt);
@@ -235,6 +288,14 @@ pub(super) fn ungroup(s: &mut Session, _: &Value) -> CmdResult {
     }
     let first = placed.first().cloned().unwrap_or(pos);
     s.sel = Selection { anchor: first.clone(), focus: Pos { off: first.off + len, ..first } };
-    s.also_selected = placed.into_iter().skip(1).collect();
+    s.also_selected = placed.iter().skip(1).cloned().collect();
+    if let Some((page, left, top)) = drawn_at {
+        let places: Vec<(Pos, f32, f32)> = placed.iter().zip(corners).map(|(p, (x, y))| (p.clone(), left + x, top + y)).collect();
+        hold(s, page, &places)?;
+    }
+    // They all have the group's order: keep them as it showed them.
+    if let Some(pos) = object_selection(s).map(|(p, _)| p) {
+        super::order::settle(s, &pos, &[])?;
+    }
     sel_result(s)
 }

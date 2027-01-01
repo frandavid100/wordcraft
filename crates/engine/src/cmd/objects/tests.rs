@@ -3386,3 +3386,118 @@ fn a_follower_pasted_over_itself_stays_in_its_chain() {
     let [chain] = &chains[..] else { panic!("one chain after the paste: {chains:?}") };
     assert_eq!((chain.len(), chain[0], chain[2]), (3, ids[0], ids[2]));
 }
+
+/// Floating shapes of 100 by 50 at these places of the first page, one after another.
+fn shapes_at(places: &[(f32, f32)]) -> Session {
+    let mut s = Session::new(wordcraft_doc::Document::new());
+    s.run("document.setText", &json!({"text": "one\ntwo\nthree\nfour"})).unwrap();
+    for (i, (x, y)) in places.iter().enumerate() {
+        s.sel = Selection::caret(s.doc.start_of(StoryRef::Body));
+        s.run("insert.shape", &json!({"kind": "rectangle", "width": 100.0 + i as f32, "height": 50})).unwrap();
+        s.run("arrange.wrap", &json!({"wrap": "inFrontOfText"})).unwrap();
+        s.run("arrange.bounds", &json!({"page": 0, "x": x, "y": y})).unwrap();
+    }
+    s
+}
+
+/// The widths of the shapes as they are drawn, bottom first: what tells them apart.
+fn drawn(s: &mut Session) -> Vec<i32> {
+    let layout = s.layout();
+    let drawn = layout.pages[0].items.iter().filter_map(|it| match it {
+        wordcraft_layout::Placed::Object { rect, .. } => Some(rect.w.round() as i32),
+        _ => None,
+    });
+    drawn.collect()
+}
+
+fn pick_width(s: &mut Session, widths: &[f32]) {
+    let list = all_objects(s);
+    let at: Vec<usize> = widths.iter().map(|w| list.iter().position(|(_, o)| obj_size(o).0 == *w).unwrap()).collect();
+    pick_objects(s, &at);
+}
+
+/// The document saved as DOCX and opened again.
+fn reopened(s: &Session) -> Session {
+    Session::new(crate::io::open_bytes("a.docx", &crate::io::save_bytes("a.docx", &s.doc).unwrap()).unwrap())
+}
+
+#[test]
+fn objects_go_over_and_under_each_other_and_saving_keeps_it() {
+    let mut s = shapes_at(&[(100.0, 100.0), (150.0, 120.0), (400.0, 500.0), (120.0, 130.0)]);
+    let start = drawn(&mut s);
+    assert_eq!(start.len(), 4);
+    let (bottom, top) = (start[0], start[3]);
+    pick_width(&mut s, &[bottom as f32]);
+    assert_eq!(order_moves(&mut s), OrderMoves { up: true, down: false });
+    assert!(s.run("arrange.order", &json!({"to": "back"})).is_err());
+    s.run("arrange.order", &json!({"to": "front"})).unwrap();
+    let now = drawn(&mut s);
+    assert_eq!(now[3], bottom);
+    assert_eq!(now[..3], start[1..]);
+    assert_eq!(drawn(&mut reopened(&s)), now);
+    s.run("arrange.order", &json!({"to": "back"})).unwrap();
+    assert_eq!(drawn(&mut s), start);
+    // Two at once keep their own order, and one undo step takes it back.
+    pick_width(&mut s, &[start[1] as f32, bottom as f32]);
+    s.run("arrange.order", &json!({"to": "front"})).unwrap();
+    assert_eq!(drawn(&mut s), [start[2], top, bottom, start[1]]);
+    assert_eq!(picked_objects(&s).len(), 2);
+    s.run("edit.undo", &json!({})).unwrap();
+    assert_eq!(drawn(&mut s), start);
+}
+
+/// One step passes the next object that touches it, not one elsewhere on the page.
+#[test]
+fn a_step_forward_passes_the_next_object_that_touches_it() {
+    let mut s = shapes_at(&[(100.0, 100.0), (400.0, 500.0), (150.0, 120.0), (400.0, 300.0)]);
+    let start = drawn(&mut s);
+    let rects: Vec<_> = all_objects(&s).iter().map(|(p, o)| (obj_size(o).0 as i32, rect_of(&mut s, p))).collect();
+    let touching: Vec<i32> = start.iter().copied().filter(|w| [100, 102].contains(w)).collect();
+    pick_width(&mut s, &[touching[0] as f32]);
+    s.run("arrange.order", &json!({"to": "forward"})).unwrap();
+    let now = drawn(&mut s);
+    let at = |w: i32| now.iter().position(|x| *x == w).unwrap();
+    assert_eq!(at(touching[0]), at(touching[1]) + 1, "{start:?} {now:?} {rects:?}");
+    s.run("arrange.order", &json!({"to": "backward"})).unwrap();
+    assert_eq!(drawn(&mut s).iter().position(|w| *w == touching[0]).unwrap() + 1, {
+        let now = drawn(&mut s);
+        now.iter().position(|w| *w == touching[1]).unwrap()
+    });
+}
+
+/// The members of a group cover each other, and the objects outside it, as they did before.
+#[test]
+fn a_group_keeps_what_its_members_cover() {
+    let mut s = shapes_at(&[(100.0, 100.0), (150.0, 120.0), (120.0, 130.0)]);
+    let bottom = drawn(&mut s)[0];
+    pick_width(&mut s, &[bottom as f32]);
+    s.run("arrange.order", &json!({"to": "front"})).unwrap();
+    let start = drawn(&mut s);
+    pick_width(&mut s, &[start[0] as f32, start[2] as f32]);
+    s.run("arrange.group", &json!({})).unwrap();
+    for s in [&mut reopened(&s), &mut s] {
+        let (_, group) = all_objects(s).into_iter().find(|(_, o)| matches!(o, InlineObject::Group { .. })).unwrap();
+        let InlineObject::Group { children, .. } = &group else { unreachable!() };
+        let members: Vec<i32> = children.iter().map(|c| obj_size(&c.obj).0.round() as i32).collect();
+        assert_eq!(members, [start[0], start[2]]);
+        assert_eq!(*drawn(s).first().unwrap(), start[1], "the group is over the other one");
+    }
+    s.run("arrange.ungroup", &json!({})).unwrap();
+    assert_eq!(drawn(&mut s), [start[1], start[0], start[2]]);
+    assert_eq!(drawn(&mut reopened(&s)), [start[1], start[0], start[2]]);
+}
+
+/// A rectangle with no height, a rule as Word draws some, is one after leaving a group.
+#[test]
+fn a_thin_member_is_as_thin_after_ungrouping() {
+    let mut s = shapes_at(&[(100.0, 100.0), (150.0, 220.0)]);
+    let (pos, _) = all_objects(&s)[0].clone();
+    edit_obj(&mut s, &pos, |o| o.set_size(200.0, 0.0)).unwrap();
+    s.touch();
+    let thin = rect_of(&mut s, &pos);
+    pick_objects(&mut s, &[0, 1]);
+    s.run("arrange.group", &json!({})).unwrap();
+    s.run("arrange.ungroup", &json!({})).unwrap();
+    let after: Vec<[f32; 4]> = all_objects(&s).iter().map(|(p, _)| rect_of(&mut s, p)).collect();
+    assert!(after.iter().any(|r| near(*r, thin)), "{thin:?} {after:?}");
+}

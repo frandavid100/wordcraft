@@ -292,6 +292,9 @@ pub fn specs() -> Vec<CommandSpec> {
         .when(has_placeable),
         CommandSpec::new("arrange.bringForward", "Bring Forward", "Layout › Arrange", |s, _| with_float(s, |f| f.wrap = Wrap::InFrontOfText)).when(has_placeable),
         CommandSpec::new("arrange.sendBackward", "Send Backward", "Layout › Arrange", |s, _| with_float(s, |f| f.wrap = Wrap::BehindText)).when(has_placeable),
+        CommandSpec::new("arrange.order", "Order", "Layout › Arrange", super::order::order)
+            .params(r#"{"to": "front|forward|backward|back"}  (among the floating objects of the page in front of the text, or among those behind it)"#)
+            .when(has_floating),
         CommandSpec::new("arrange.align", "Align", "Layout › Arrange", |s, v| {
             let h = p::str(v, "value").unwrap_or("center").to_string();
             let tw = target_sect(s).text_width();
