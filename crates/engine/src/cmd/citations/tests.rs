@@ -1251,3 +1251,41 @@ fn one_citation_lists_its_sources_as_the_style_does() {
     s.run("references.citationStyle", &json!({"style": "IEEE"})).unwrap();
     assert_eq!(items(&s), tags);
 }
+
+#[test]
+fn a_table_of_figures_as_word_writes_it() {
+    let mut s = Session::new(Document::from_text("Kiln\nPress\nBelow"));
+    for (text, label) in [("Kiln", "Ilustración"), ("Press", "Tabla")] {
+        s.run("select.text", &json!({"text": text})).unwrap();
+        s.run("references.caption", &json!({"label": label, "text": text})).unwrap();
+    }
+    let list = |s: &Session| -> Vec<(String, String)> {
+        let entries = s.doc.body.iter().filter_map(|b| b.as_para());
+        let style = |p: &Paragraph| p.props.style.as_deref().unwrap_or("").to_string();
+        entries.filter(|p| ["TableofFigures", "TOCHeading"].contains(&style(p).as_str())).map(|p| (style(p), p.plain_text())).collect()
+    };
+    s.run("caret.docStart", &json!({})).unwrap();
+    for label in ["Ilustración", "Tabla"] {
+        s.run("references.tableOfFigures", &json!({"label": label, "hyperlinks": true, "title": label})).unwrap();
+    }
+    let entry = |t: &str| ("TableofFigures".to_string(), t.to_string());
+    let head = |t: &str| ("TOCHeading".to_string(), t.to_string());
+    let want = [head("Ilustración"), entry("Ilustración 1: Kiln\t1"), head("Tabla"), entry("Tabla 1: Press\t1")];
+    assert_eq!(list(&s), want);
+    let instrs: Vec<String> = s.doc.field_ranges(StoryRef::Body).into_iter().map(|r| r.instr).filter(|i| i.starts_with("TOC")).collect();
+    assert_eq!(instrs, [r#"TOC \h \z \c "Ilustración""#, r#"TOC \h \z \c "Tabla""#]);
+    s.run("references.updateFigures", &json!({})).unwrap();
+    assert_eq!(list(&s), want);
+    // A hidden caption isn't listed.
+    let path = s
+        .doc
+        .para_paths(StoryRef::Body)
+        .into_iter()
+        .find(|p| s.doc.para(StoryRef::Body, p).is_some_and(|p| p.plain_text() == "Tabla 1: Press"))
+        .unwrap();
+    let p = s.doc.para_mut(StoryRef::Body, &path).unwrap();
+    p.format(0, p.len(), &|c| c.hidden = Some(true)).unwrap();
+    s.touch();
+    s.run("references.updateFigures", &json!({})).unwrap();
+    assert!(!list(&s).iter().any(|(_, t)| t.contains("Press")), "{:?}", list(&s));
+}

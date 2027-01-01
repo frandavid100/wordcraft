@@ -24,7 +24,7 @@ mod words;
 pub use bibliography::bibliography_at;
 use cross_refs::cross_ref;
 pub(crate) use cross_refs::leading_breaks;
-pub use cross_refs::{caption_labels, ref_targets};
+pub use cross_refs::{caption_label, caption_labels, is_caption, ref_targets};
 pub use field::{CiteField, CiteRef};
 use generated::table_of_figures;
 pub(crate) use generated::{caption_entries, generated_list};
@@ -63,7 +63,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("references.bibliography", "Bibliography", "References › Citations & Bibliography", bibliography::insert)
         .params(r#"{"title"?: string}"#),
         CommandSpec::new("references.tableOfFigures", "Insert Table of Figures", "References › Captions", table_of_figures).params(
-            r#"{"label"?: "Figure|Table|Equation" or a caption label of your own, "includeLabel"?: bool, "pageNumbers"?: bool, "rightAlign"?: bool, "tabLeader"?: "dot|hyphen|underscore|none"}"#,
+            r#"{"label"?: "Figure|Table|Equation" or a caption label of your own, "includeLabel"?: bool, "pageNumbers"?: bool, "rightAlign"?: bool, "tabLeader"?: "dot|hyphen|underscore|none", "hyperlinks"?: bool (entries in Word's own style that lead to their captions), "title"?: string (above it, with hyperlinks)}"#,
         ),
         CommandSpec::new("references.updateFigures", "Update Generated Lists", "References › Captions", |s, _| {
             update_generated(s)?;

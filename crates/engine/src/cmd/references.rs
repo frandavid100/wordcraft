@@ -28,7 +28,7 @@ pub(crate) use fields::{page_at, page_formats, page_label, page_text};
 pub(super) use notes::note_options;
 use notes::{note, note_refs};
 pub use properties::{bookmark_text, date_picture};
-pub(crate) use ranged::update_figures;
+pub(crate) use ranged::{insert as insert_range, update_figures};
 #[cfg(test)]
 use toc::cached_toc_tabs;
 pub use toc::{caret_in_toc, leader, level_range, toc_instr, update_toc};

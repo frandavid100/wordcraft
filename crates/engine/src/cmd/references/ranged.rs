@@ -273,12 +273,17 @@ fn rebuild(s: &mut Session, r: &FieldRange) -> Result<usize, CmdError> {
     Ok(end)
 }
 
-/// Insert another table of contents at the caret, below the table the caret is in, with its title
+/// The body's tables of contents and of figures held as a range field, in document order.
+fn tables(s: &Session) -> Vec<FieldRange> {
+    s.doc.field_ranges(StoryRef::Body).into_iter().filter(|r| top_level(r) && FieldCode::parse(&r.instr).name == "TOC").collect()
+}
+
+/// Insert another table of contents, or a table of figures, at the caret, below the table the caret is in, with its title
 /// in a paragraph of its own above it.
-pub(super) fn insert(s: &mut Session, at: &Pos, title: &str, instr: &str, leader: TabLeader) -> Result<(), CmdError> {
+pub(crate) fn insert(s: &mut Session, at: &Pos, title: &str, instr: &str, leader: TabLeader) -> Result<(), CmdError> {
     let inside = toc_range(s)
         .into_iter()
-        .chain(contents_ranges(s).iter().map(|r| (r.start.path.last(), r.end.path.last())))
+        .chain(tables(s).iter().map(|r| (r.start.path.last(), r.end.path.last())))
         .find(|(a, b)| (*a..=*b).contains(&at.path.last()));
     let i = match inside {
         Some((_, end)) => end + 1,
@@ -293,7 +298,10 @@ pub(super) fn insert(s: &mut Session, at: &Pos, title: &str, instr: &str, leader
         s.doc.insert_block(StoryRef::Body, &Path::top(i), Block::Para(head))?;
         i += 1;
     }
-    let mut table = Paragraph::new().styled("TOC1");
+    let figures = FieldCode::parse(instr).is_table_of_figures();
+    let style = if figures { FIGURES_STYLE } else { "TOC1" };
+    crate::cmd::para::ensure_builtin_style(s, style);
+    let mut table = Paragraph::new().styled(style);
     table.props.tabs = Some(vec![TabStop { pos: 0.0, align: TabAlign::Right, leader }]);
     let props = CharProps::default();
     table.insert_object(0, InlineObject::FieldStart { instr: instr.to_string(), locked: false, dirty: false }, &props)?;
@@ -301,7 +309,7 @@ pub(super) fn insert(s: &mut Session, at: &Pos, title: &str, instr: &str, leader
     s.doc.insert_block(StoryRef::Body, &Path::top(i), Block::Para(table))?;
     s.touch();
     let start = Pos::body(i, 0);
-    let end = match contents_ranges(s).into_iter().find(|r| r.start == start) {
+    let end = match tables(s).into_iter().find(|r| r.start == start) {
         Some(r) => rebuild(s, &r)?,
         None => i,
     };

@@ -30,6 +30,17 @@ fn seq_ident(label: &str) -> String {
 }
 
 pub(super) fn table_of_figures(s: &mut Session, v: &Value) -> CmdResult {
+    // As Word writes one: a field around its entries, which are links in a style of their own.
+    if p::bool(v, "hyperlinks").unwrap_or(false) {
+        let at = delete_selection(s)?;
+        if at.story != StoryRef::Body || at.path.depth() > 0 {
+            return Err(CmdError::Failed("lists go in the main text".into()));
+        }
+        let instr = figures_instr(v).replacen("TOC", "TOC \\h \\z", 1);
+        let leader = p::str(v, "tabLeader").map_or(TabLeader::Dot, crate::cmd::references::leader);
+        crate::cmd::references::insert_range(s, &at, p::str(v, "title").unwrap_or(""), &instr, leader)?;
+        return sel_result(s);
+    }
     generated_list_with(s, &figures_instr(v), "", p::str(v, "tabLeader").map(crate::cmd::references::leader))?;
     sel_result(s)
 }
@@ -165,7 +176,13 @@ pub(crate) fn caption_entries(s: &Session, f: &FieldCode) -> Vec<(Path, String)>
         .para_paths(StoryRef::Body)
         .into_iter()
         .filter_map(|path| {
-            let p = s.doc.para(StoryRef::Body, &path).filter(|p| numbered(p) || (!has_field(p) && captioned_as(&s.doc, p, &ident)))?;
+            // A hidden caption isn't on the page, so it isn't listed either, as in Word.
+            let shown = |p: &Paragraph| p.is_empty() || p.run_ranges().any(|(_, props)| props.hidden != Some(true));
+            let p = s
+                .doc
+                .para(StoryRef::Body, &path)
+                .filter(|p| shown(p))
+                .filter(|p| numbered(p) || (!has_field(p) && captioned_as(&s.doc, p, &ident)))?;
             let text = if f.has('a') { caption_body(p, &ident.replace('_', " ")) } else { p.plain_text() };
             let text = wordcraft_doc::para::one_line(&text);
             (!text.is_empty()).then_some((path, text))
