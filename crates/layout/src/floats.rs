@@ -331,32 +331,49 @@ pub(crate) fn merge_early(early: &mut EarlyFloats, found: EarlyFloats) {
     }
 }
 
-/// How far up Word moves an object that text wraps around and that is placed from its paragraph
-/// (at `r`), so that it doesn't run off the foot of the paper. When that puts it over its own
-/// paragraph's line, the line has no room left on the page and goes to the next with the object.
-/// The bottom margin is no limit, by the page breaks Word saved (12 documents, one against).
-fn below_paper(ctx: &Ctx, sect: &wordcraft_doc::SectionProps, r: Rect, float: &Float) -> f32 {
-    let wraps = !matches!(float.wrap, Wrap::Inline | Wrap::BehindText | Wrap::InFrontOfText);
+/// The compatibility mode of Word 2010.
+const WORD_2010: u32 = 14;
+
+/// Whether Word keeps an object of this wrap on the paper when it is placed from the text: one that
+/// text wraps around always, one over or under the text only in the layout of .doc files and Word
+/// 2007. Hundreds of those have footer bars, logos and "please turn over" arrows placed past the
+/// edge, which would not be seen at all; from Word 2010 on, covers run off the edge on purpose.
+fn kept_on_paper(ctx: &Ctx, wrap: Wrap) -> bool {
+    let settings = &ctx.doc.settings;
+    settings.odf.is_none()
+        && match wrap {
+            Wrap::Inline => false,
+            Wrap::BehindText | Wrap::InFrontOfText => settings.effective_compat_mode() < WORD_2010,
+            _ => true,
+        }
+}
+
+/// How far up Word moves an object placed from its paragraph (at `r`, measured from `top` on the
+/// page), so that it doesn't run off the foot of the paper. When that puts one that text wraps
+/// around over its own paragraph's line, the line has no room left on the page and goes to the next
+/// with the object. The bottom margin is no limit, by the page breaks Word saved (12 documents,
+/// one against).
+pub(crate) fn below_paper(ctx: &Ctx, sect: &wordcraft_doc::SectionProps, top: f32, r: Rect, float: &Float) -> f32 {
     let from_text = matches!(float.v_rel, Anchor::Paragraph | Anchor::Line) && float.v_align.is_none();
-    if !wraps || !from_text || ctx.doc.settings.odf.is_some() {
+    if !from_text || !kept_on_paper(ctx, float.wrap) {
         return 0.0;
     }
     let bounds = float.spin().bounds(r);
     // One taller than the paper doesn't fit anywhere: it stays where it was placed.
-    if bounds.h > sect.page_h { 0.0 } else { (bounds.bottom() - sect.page_h).max(0.0) }
+    if bounds.h > sect.page_h { 0.0 } else { (top + bounds.bottom() - sect.page_h).max(0.0) }
 }
 
-/// How far to the right Word moves an object that text wraps around and that is placed from its
-/// column or character (at `r`), so that it doesn't run off the side of the paper: negative for
-/// the left. One wider than the paper starts at its left edge.
-fn beside_paper(ctx: &Ctx, sect: &wordcraft_doc::SectionProps, r: Rect, float: &Float) -> f32 {
-    let wraps = !matches!(float.wrap, Wrap::Inline | Wrap::BehindText | Wrap::InFrontOfText);
+/// How far to the right Word moves an object placed from its column or character (at `r`, measured
+/// from `left` on the page), so that it doesn't run off the side of the paper: negative for the
+/// left. One wider than the paper starts at its left edge.
+pub(crate) fn beside_paper(ctx: &Ctx, sect: &wordcraft_doc::SectionProps, left: f32, r: Rect, float: &Float) -> f32 {
     let from_text = matches!(float.h_rel, Anchor::Column | Anchor::Character) && float.h_align.is_none();
-    if !wraps || !from_text || ctx.doc.settings.odf.is_some() {
+    if !from_text || !kept_on_paper(ctx, float.wrap) {
         return 0.0;
     }
     let bounds = float.spin().bounds(r);
-    if bounds.x < 0.0 { -bounds.x } else { -(bounds.right() - sect.page_w).clamp(0.0, bounds.x) }
+    let x = left + bounds.x;
+    if x < 0.0 { -x } else { -(x + bounds.w - sect.page_w).clamp(0.0, x) }
 }
 
 /// The area text keeps clear of around a floating object at `r` (its rectangle grown by the
@@ -618,8 +635,8 @@ pub(crate) fn place_late(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, oi:
     let frame = page_frame(pb, ctx.mirror);
     let (w, h) = drawn_size(ctx, Some(&frame), o, w, h, float);
     let mut rect = float_rect(Some(frame), (pb.col_x(), pb.col_w()), top, w, h, float);
-    rect.y -= below_paper(ctx, pb.sect, rect, float);
-    rect.x += beside_paper(ctx, pb.sect, rect, float);
+    rect.y -= below_paper(ctx, pb.sect, 0.0, rect, float);
+    rect.x += beside_paper(ctx, pb.sect, 0.0, rect, float);
     let outline = ctx.wrap_outline(o, (rect.w, rect.h));
     let area = wrap_area(rect, &drawing_wrap(ctx.doc, float), outline.as_deref().map(Vec::as_slice)).map(|a| {
         let bounds = a.0;
@@ -718,11 +735,12 @@ fn anchor_floats_but(
             let (w, h) = drawn_size(ctx, Some(&frame), o, w, h, float);
             // Positions relative to the paragraph start above its space before (Word for Windows).
             let mut r = float_rect(Some(frame), (col_x, width), y0 - before, w, h, float);
-            let raised = below_paper(ctx, pb.sect, r, float);
+            let raised = below_paper(ctx, pb.sect, 0.0, r, float);
             r.y -= raised;
-            r.x += beside_paper(ctx, pb.sect, r, float);
+            r.x += beside_paper(ctx, pb.sect, 0.0, r, float);
             let over_text = |it: &Placed| matches!(it, Placed::Lines { story: StoryRef::Body, .. }) && crate::table_flow::placed_intersects(it, &r);
-            pb.raised_over_text |= raised > 0.0 && pb.pages.last().is_some_and(|page| page.items.iter().any(over_text));
+            let wraps = !matches!(float.wrap, Wrap::Inline | Wrap::BehindText | Wrap::InFrontOfText);
+            pb.raised_over_text |= wraps && raised > 0.0 && pb.pages.last().is_some_and(|page| page.items.iter().any(over_text));
             let outline = ctx.wrap_outline(o, (r.w, r.h));
             let outline = outline.as_deref().map(Vec::as_slice);
             let wrap = drawing_wrap(ctx.doc, float);

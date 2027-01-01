@@ -1,7 +1,7 @@
 use super::ctx::{Ctx, Joining, page_anchored};
 use super::floats::{
-    AnchoredFloat, AreaKind, ObjFrame, ObjectPlacement, WrapArea, align_in, drawing_wrap, drawn_size, float_rect, floating, left_out_objects,
-    place_objects, rel_exclusions, takes_page_place, wrap_area,
+    AnchoredFloat, AreaKind, ObjFrame, ObjectPlacement, WrapArea, align_in, below_paper, beside_paper, drawing_wrap, drawn_size, float_rect,
+    floating, left_out_objects, place_objects, rel_exclusions, takes_page_place, wrap_area,
 };
 use super::flow::again;
 use super::page::{PageFrame, margin_y};
@@ -618,6 +618,10 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     let mut r = float_rect(frame, (0.0, width), float_y, w, h, float);
                     if let Some((left, right)) = cell_edges {
                         r.x = in_its_cell(r, float, left, right);
+                    }
+                    if let Some(frame) = frame.filter(|_| !in_cell && matches!(float.wrap, Wrap::BehindText | Wrap::InFrontOfText)) {
+                        r.y -= below_paper(ctx, frame.sect, frame.origin.1, r, float);
+                        r.x += beside_paper(ctx, frame.sect, frame.origin.0, r, float);
                     }
                     if legacy_header && keeps_header_text(float.wrap) {
                         // These objects do not reflow the legacy header's own text in Word.

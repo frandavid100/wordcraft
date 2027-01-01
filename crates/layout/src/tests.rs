@@ -24340,6 +24340,39 @@ fn a_wrapped_object_past_the_side_of_the_paper_moves_onto_it() {
     assert!(at(Wrap::InFrontOfText, Anchor::Column, -300.0).0.x < 0.0);
 }
 
+/// Before Word 2010 an object over or under the text stays on the paper as well, in the body and in
+/// the footer: old letters have logos and bars there that would not be seen.
+#[test]
+fn old_documents_keep_an_object_over_the_text_on_the_paper() {
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    crate::test_fonts();
+    let on_paper = |mode, wrap, x, y, footer| {
+        let mut d = Document::from_text("Some text");
+        d.settings.compat_mode = Some(mode);
+        let f = Float { wrap, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x, y, ..Default::default() };
+        let mut p = Paragraph::with_text("Text", Default::default());
+        p.insert_object(0, rect_shape(100.0, 40.0, f), &Default::default()).unwrap();
+        if footer {
+            let id = d.add_part(wordcraft_doc::PartKind::Footer, vec![wordcraft_doc::para_block(p)]);
+            d.last_section.footers.default = Some(id);
+        } else {
+            d.body = vec![wordcraft_doc::para_block(p)];
+        }
+        let l = lay(&d);
+        let r = shapes(if footer { &l.pages[0].footer } else { &l.pages[0].items })[0];
+        let s = &d.last_section;
+        r.x >= -0.01 && r.right() <= s.page_w + 0.01 && r.bottom() <= s.page_h + 0.01
+    };
+    for wrap in [Wrap::BehindText, Wrap::InFrontOfText] {
+        for (x, y) in [(0.0, 900.0), (-300.0, 0.0), (700.0, 0.0)] {
+            for footer in [false, true] {
+                assert!(on_paper(12, wrap, x, y, footer), "{wrap:?} {x} {y} {footer}");
+                assert!(!on_paper(14, wrap, x, y, footer), "{wrap:?} {x} {y} {footer}");
+            }
+        }
+    }
+}
+
 /// A picture behind the text that the text wraps around is under the other objects, whatever their
 /// order, and over its paragraph's shading.
 #[test]
