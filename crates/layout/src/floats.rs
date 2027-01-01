@@ -207,6 +207,12 @@ pub(crate) type EarlyFloats = HashMap<usize, Vec<(usize, usize, WrapArea)>>;
 /// keeps no room there; the paragraph starts the next page with its float.
 pub(crate) const MOVED_ON: usize = usize::MAX;
 
+/// The entry of [`EarlyFloats`] (no page's) for the floats that stay at the top of their paragraph:
+/// one with text only above and below it, placed from its paragraph, pushes the text above it down,
+/// and that moves the paragraph and the float with it, over that text again. No room kept for it
+/// settles it, and each pass would add more.
+const STAYS_BELOW: usize = usize::MAX - 1;
+
 /// Layout passes made again at most for [`EarlyFloats`] (a float moving with the text it pushes
 /// down may move again). The pass after the last one keeps each float clear of the text laid
 /// out before it ([`settle_early`]).
@@ -272,10 +278,15 @@ pub(crate) fn merge_early(early: &mut EarlyFloats, found: EarlyFloats) {
     for (b, ..) in found.get(&MOVED_ON).into_iter().flatten() {
         early.values_mut().for_each(|v| v.retain(|(eb, ..)| eb != b));
     }
+    let mut below = Vec::new();
     for (page, v) in found {
         let have = early.entry(page).or_default();
         for (b, k, area) in v {
             match have.iter_mut().find(|(eb, ek, _)| (*eb, *ek) == (b, k)) {
+                // Text only above and below both, and the float moved down as it was.
+                Some((_, _, seed)) if seed.1 && area.1 && area.0.y > seed.0.y + 0.5 && (area.0.h - seed.0.h).abs() < 0.5 => {
+                    below.push((b, k, area));
+                }
                 Some((_, _, seed)) if !covers(seed, &area) => {
                     let beside = seed.3 == area.3 && !seed.1 && !area.1;
                     *seed = (seed.0.union(&area.0), !beside, None, area.3, area.4);
@@ -284,6 +295,10 @@ pub(crate) fn merge_early(early: &mut EarlyFloats, found: EarlyFloats) {
                 None => have.push((b, k, area)),
             }
         }
+    }
+    for (b, k, area) in below {
+        early.values_mut().for_each(|v| v.retain(|(eb, ek, _)| (*eb, *ek) != (b, k)));
+        early.entry(STAYS_BELOW).or_default().push((b, k, area));
     }
 }
 
@@ -668,7 +683,8 @@ fn anchor_floats_but(
             let outline = outline.as_deref().map(Vec::as_slice);
             let wrap = drawing_wrap(ctx.doc, float);
             let mut area = wrap_area(r, &wrap, outline);
-            if pb.settle && text_before {
+            let stays = pb.early.get(&STAYS_BELOW).is_some_and(|v| v.iter().any(|(b, k, _)| (*b, *k) == (block, oi)));
+            if (pb.settle || stays) && text_before {
                 let seed = early.and_then(|v| v.iter().find(|(b, k, _)| (*b, *k) == (block, oi))).map(|(_, _, a)| a);
                 (r, area) = settle_early(r, area, seed, top, |r| wrap_area(r, &wrap, outline));
             }

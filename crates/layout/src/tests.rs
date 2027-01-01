@@ -23692,6 +23692,25 @@ fn last_rewrap_pass_keeps_early_floats_clear_of_text() {
     }
 }
 
+/// A picture with text only above and below it, moved up from its paragraph over the text before it,
+/// stays at its paragraph's top: the room it would take pushes that text, its paragraph and so the
+/// picture down, time and again. Each layout pass left more empty room above the text.
+#[test]
+fn a_top_and_bottom_picture_over_the_text_before_it_leaves_no_empty_room() {
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    crate::test_fonts();
+    let mut d = Document::from_text("First line\n\nAfter");
+    let f = Float { wrap: Wrap::TopAndBottom, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 200.0, y: -30.0, ..Default::default() };
+    d.insert_object(&Pos::body(1, 0), rect_shape(75.0, 75.0, f), &Default::default()).unwrap();
+    let l = lay(&d);
+    let top = |block| l.caret(&Pos::body(block, 0)).unwrap().top;
+    let first_top = d.last_section.margin_top;
+    assert!((top(0) - first_top).abs() < 5.0, "the first line stays at the top: {}", top(0));
+    let r = shapes(&l.pages[0].items)[0];
+    assert!(r.y > top(0) && r.bottom() <= top(1) + 1.0, "the picture is between both paragraphs: {r:?}");
+    assert!(top(2) < first_top + 75.0 * 2.0, "only the picture's room is left empty: {}", top(2));
+}
+
 /// Two unequal columns (260 and 172 pt): `before` paragraphs of earlier text, a paragraph
 /// ending in a column break first when `skip_first_column`, then an anchor paragraph holding a
 /// 100 x 200 picture (wrapped `wrap`) fixed on the page at the column's top, and a column break
