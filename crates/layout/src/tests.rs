@@ -22310,7 +22310,8 @@ fn first_cell_controls_keep() {
         let t = d.table_mut(StoryRef::Body, &Path::top(1)).unwrap();
         t.grid = vec![164.0, 164.0];
         for (ri, row) in t.rows.iter_mut().enumerate() {
-            row.cells.push(row.cells[0].clone());
+            let like = row.cells[0].clone();
+            row.cells.push(like);
             for (ci, cell) in row.cells.iter_mut().enumerate() {
                 let mut p = Paragraph::with_text("Cell", Default::default());
                 p.props = cell.blocks[0].as_para().unwrap().props.clone();
@@ -23275,7 +23276,7 @@ fn shared_band_grid_spans() {
     table.props.width = Some(300.0);
     table.props.fixed = true;
     let cell = table.rows[0].cells[0].clone();
-    table.rows[0].cells = vec![cell.clone(), cell.clone(), cell];
+    table.rows[0].cells = vec![cell.clone(), cell.clone(), cell].into();
     for cell in &mut table.rows[0].cells {
         cell.props.width = Some(100.0);
     }
@@ -23284,7 +23285,7 @@ fn shared_band_grid_spans() {
     let mut cell = table.rows[1].cells[0].clone();
     cell.props.width = Some(100.0);
     cell.props.borders.as_mut().unwrap().bottom = Some(Border::single(1.0));
-    table.rows[1].cells = vec![cell.clone(), cell.clone(), cell];
+    table.rows[1].cells = vec![cell.clone(), cell.clone(), cell].into();
     table.merge_right(1, 0, 1);
     let mut doc = Document::new();
     doc.body = vec![std::sync::Arc::new(Block::Table(table))];

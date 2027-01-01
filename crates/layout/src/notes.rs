@@ -73,6 +73,11 @@ pub(crate) fn note_numbers(doc: &Document, hide_deleted: HideDeleted) -> HashMap
     note_info(doc, hide_deleted, &HashMap::new()).into_iter().map(|(id, n)| (id, n.n)).collect()
 }
 
+/// Whether a section numbers its footnotes again on each page.
+pub(crate) fn restart_on_pages(doc: &Document) -> bool {
+    doc.sections().iter().any(|(_, s)| doc.note_options(s, false).num_restart == wordcraft_doc::section::NoteRestart::EachPage)
+}
+
 /// The page each footnote's text starts on.
 pub(crate) fn footnote_pages<P: std::borrow::Borrow<Page>>(doc: &Document, pages: &[P]) -> HashMap<u32, usize> {
     let mut m = HashMap::new();

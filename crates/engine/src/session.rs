@@ -213,6 +213,8 @@ pub struct Session {
     ime_origin: bool,
     cache: LayoutCache,
     layout: LayoutSlots,
+    /// The pages of the document this session's was copied from ([`Session::share_pages`]).
+    shared_pages: Option<Box<layout::SharedPages>>,
     /// The word being typed, left without a spelling squiggle ([`TypedWord`]).
     typing: Option<TypedWord>,
     /// Picture edits: edited media key → original media key (Reset Picture).

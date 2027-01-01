@@ -334,13 +334,14 @@ fn read_native(bytes: &[u8]) -> Result<Document, String> {
     Ok(doc)
 }
 
-/// Read JSON from `file` (at most `max_bytes` bytes) nested at most `max_depth` levels deep.
+/// Read JSON from `file` (at most `max_bytes` bytes) nested at most `max_depth` levels deep, as `seed` does.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn read_json_file_bounded<T: serde::de::DeserializeOwned>(
+pub(crate) fn read_json_file_bounded<S: for<'de> serde::de::DeserializeSeed<'de, Value = V>, V>(
     file: &mut std::fs::File,
     max_bytes: u64,
     max_depth: usize,
-) -> Result<T, String> {
+    seed: S,
+) -> Result<V, String> {
     use std::io::{BufReader, Read, Seek};
     let mut scan = JsonDepth::default();
     let mut total = 0u64;
@@ -366,7 +367,7 @@ pub(crate) fn read_json_file_bounded<T: serde::de::DeserializeOwned>(
     let mut de = serde_json::Deserializer::from_reader(BufReader::new(file.take(max_bytes + 1)));
     // The scan above bounds the depth serde_json would otherwise cap at 128.
     de.disable_recursion_limit();
-    let value = T::deserialize(&mut de).map_err(|e| e.to_string())?;
+    let value = seed.deserialize(&mut de).map_err(|e| e.to_string())?;
     de.end().map_err(|e| e.to_string())?;
     Ok(value)
 }

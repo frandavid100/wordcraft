@@ -656,6 +656,8 @@ fn regenerate_toc(
         return Ok(());
     }
     let Some(instr) = s.doc.body.get(start).and_then(|b| b.as_para()).and_then(toc_field) else { return Ok(()) };
+    // Where the headings are with the entries there are now, when known without laying out.
+    let shared = s.pages_shared();
     // A TOC field imported with an inline placeholder/cached result must have its result cleared so
     // that the engine's TOC shape matches `toc_span` and the DOCX writer spans the field across entries.
     if let Ok(p) = s.doc.para_mut(StoryRef::Body, &Path::top(start)) {
@@ -733,7 +735,8 @@ fn regenerate_toc(
         // Pass 1 lays out with the entries in place, so headings below the TOC sit `entries.len()`
         // blocks further down and their pages account for the TOC's own length.
         s.touch();
-        let l = s.page_layout();
+        let shown = shared.as_ref().filter(|_| pass == 0);
+        let l = shown.map_or_else(|| s.page_layout(), std::sync::Arc::clone);
         let formats = page_formats(s);
         if pass == 1 {
             // Replace the page numbers now that the entries exist.
@@ -742,7 +745,11 @@ fn regenerate_toc(
                 s.doc.remove_block(StoryRef::Body, &Path::top(start + 1))?;
             }
         }
-        let shift = if pass == 0 { 0 } else { entries.len() };
+        let shift = match (pass, shown) {
+            (0, None) => 0,
+            (0, Some(_)) => end.saturating_sub(start),
+            _ => entries.len(),
+        };
         for (k, e) in entries.iter().enumerate() {
             let mut target = e.path.clone();
             if let Some(top) = target.0.first_mut()

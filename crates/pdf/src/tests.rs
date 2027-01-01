@@ -4647,10 +4647,10 @@ fn tables_are_tagged_with_table_tr_th_and_td() {
     let mut d = Document::from_text("A table.");
     let header = Row {
         props: RowProps { header: true, ..Default::default() },
-        cells: vec![Cell::with_text("Head"), Cell::with_text("Col2")],
+        cells: vec![Cell::with_text("Head"), Cell::with_text("Col2")].into(),
         ..Default::default()
     };
-    let body = Row { cells: vec![Cell::with_text("Cell10"), Cell::with_text("Cell11")], ..Default::default() };
+    let body = Row { cells: vec![Cell::with_text("Cell10"), Cell::with_text("Cell11")].into(), ..Default::default() };
     let t = Table { grid: vec![120.0, 120.0], rows: vec![header, body], ..Default::default() };
     d.body.push(Arc::new(wordcraft_doc::Block::Table(t)));
     let raw = String::from_utf8_lossy(&export(&d, &PdfOptions { tagged: true, compress: false, ..Default::default() }).unwrap()).into_owned();
@@ -4669,13 +4669,13 @@ fn a_header_row_below_the_top_of_the_table_is_tagged_td() {
     let mut d = Document::from_text("A table.");
     let header = Row {
         props: RowProps { header: true, ..Default::default() },
-        cells: vec![Cell::with_text("Head"), Cell::with_text("Col2")],
+        cells: vec![Cell::with_text("Head"), Cell::with_text("Col2")].into(),
         ..Default::default()
     };
-    let body = Row { cells: vec![Cell::with_text("Cell10"), Cell::with_text("Cell11")], ..Default::default() };
+    let body = Row { cells: vec![Cell::with_text("Cell10"), Cell::with_text("Cell11")].into(), ..Default::default() };
     let later_header = Row {
         props: RowProps { header: true, ..Default::default() },
-        cells: vec![Cell::with_text("Mid"), Cell::with_text("Mid2")],
+        cells: vec![Cell::with_text("Mid"), Cell::with_text("Mid2")].into(),
         ..Default::default()
     };
     let t = Table { grid: vec![120.0, 120.0], rows: vec![header, body, later_header], ..Default::default() };
@@ -4693,10 +4693,10 @@ fn blank_table_cells_keep_their_td_and_th() {
     let mut d = Document::from_text("A table.");
     let header = Row {
         props: RowProps { header: true, ..Default::default() },
-        cells: vec![Cell::with_text(""), Cell::with_text("Col2")],
+        cells: vec![Cell::with_text(""), Cell::with_text("Col2")].into(),
         ..Default::default()
     };
-    let body = Row { cells: vec![Cell::with_text(""), Cell::with_text("Cell11")], ..Default::default() };
+    let body = Row { cells: vec![Cell::with_text(""), Cell::with_text("Cell11")].into(), ..Default::default() };
     let t = Table { grid: vec![120.0, 120.0], rows: vec![header, body], ..Default::default() };
     d.body.push(Arc::new(wordcraft_doc::Block::Table(t)));
     let raw = String::from_utf8_lossy(&export(&d, &PdfOptions { tagged: true, compress: false, ..Default::default() }).unwrap()).into_owned();
@@ -4710,8 +4710,8 @@ fn blank_table_cells_keep_their_td_and_th() {
 fn an_all_blank_row_keeps_its_cells() {
     use wordcraft_doc::{Cell, Row, Table};
     let mut d = Document::from_text("A table.");
-    let blank = Row { cells: vec![Cell::with_text(""), Cell::with_text("")], ..Default::default() };
-    let filled = Row { cells: vec![Cell::with_text("A"), Cell::with_text("B")], ..Default::default() };
+    let blank = Row { cells: vec![Cell::with_text(""), Cell::with_text("")].into(), ..Default::default() };
+    let filled = Row { cells: vec![Cell::with_text("A"), Cell::with_text("B")].into(), ..Default::default() };
     let t = Table { grid: vec![120.0, 120.0], rows: vec![blank, filled], ..Default::default() };
     d.body.push(Arc::new(wordcraft_doc::Block::Table(t)));
     let raw = String::from_utf8_lossy(&export(&d, &PdfOptions { tagged: true, compress: false, ..Default::default() }).unwrap()).into_owned();
@@ -4952,9 +4952,12 @@ fn two_page_table(rows: [Vec<wordcraft_doc::Cell>; 2], links: bool) -> Document 
     }
     let [first, second] = rows;
     let grid = vec![200.0; first.len()];
-    let tall =
-        Row { props: RowProps { height: Some(640.0), height_rule: HeightRule::Exact, ..Default::default() }, cells: first, ..Default::default() };
-    let next = Row { cells: second, ..Default::default() };
+    let tall = Row {
+        props: RowProps { height: Some(640.0), height_rule: HeightRule::Exact, ..Default::default() },
+        cells: first.into(),
+        ..Default::default()
+    };
+    let next = Row { cells: second.into(), ..Default::default() };
     d.body = vec![Arc::new(Block::Table(Table { grid, rows: vec![tall, next], ..Default::default() }))];
     d
 }
@@ -5028,11 +5031,11 @@ fn a_merge_across_a_split_table_spans_only_its_own_part() {
             let [one, two] = body;
             t.grid = vec![200.0, 200.0];
             t.rows = vec![
-                row(vec![head, Cell::with_text("Col")], RowProps { header: true, ..Default::default() }),
-                row(one, RowProps::default()),
-                row(two, RowProps::default()),
+                row(vec![head, Cell::with_text("Col")].into(), RowProps { header: true, ..Default::default() }),
+                row(one.into(), RowProps::default()),
+                row(two.into(), RowProps::default()),
                 row(
-                    vec![Cell::with_text("Page two"), Cell::with_text("Three")],
+                    vec![Cell::with_text("Page two"), Cell::with_text("Three")].into(),
                     RowProps { height: Some(600.0), height_rule: HeightRule::Exact, ..Default::default() },
                 ),
             ];
@@ -5045,7 +5048,11 @@ fn a_merge_across_a_split_table_spans_only_its_own_part() {
     assert!(spans > 0, "a repeated header row doesn't cut a merge wholly on page 1");
     // A table in the header row is drawn whole on each page: each copy keeps its own span.
     let mut head = Cell::with_text("");
-    let inner = Table { grid: vec![80.0, 80.0], rows: one_merge().map(|cells| Row { cells, ..Default::default() }).to_vec(), ..Default::default() };
+    let inner = Table {
+        grid: vec![80.0, 80.0],
+        rows: one_merge().map(|cells| Row { cells: cells.into(), ..Default::default() }).to_vec(),
+        ..Default::default()
+    };
     head.blocks.insert(0, Arc::new(Block::Table(inner)));
     let plain = [vec![Cell::with_text("One"), Cell::with_text("1")], vec![Cell::with_text("Two"), Cell::with_text("2")]];
     assert!(with_header(head, plain) > 1, "each copy of a table in a repeated header row keeps its span");
@@ -5061,7 +5068,7 @@ fn a_merge_across_a_split_table_spans_only_its_own_part() {
     let mut d = two_page_table([vec![Cell::with_text("x")], vec![Cell::with_text("y")]], true);
     if let Some(Block::Table(t)) = d.body.first_mut().map(Arc::make_mut) {
         t.grid = vec![200.0, 200.0];
-        t.rows = rows.into_iter().map(|cells| Row { cells, ..Default::default() }).collect();
+        t.rows = rows.into_iter().map(|cells| Row { cells: cells.into(), ..Default::default() }).collect();
     }
     let bytes = export(&d, &PdfOptions { compress: false, tagged: true, ..Default::default() }).unwrap();
     assert!(hayro_syntax::Pdf::new(bytes.clone()).unwrap().pages().len() >= 3, "the middle row runs over three pages");
@@ -5123,10 +5130,10 @@ fn a_row_breaking_across_pages_keeps_its_column_positions() {
         t.rows = vec![
             Row {
                 props: RowProps { header: true, ..Default::default() },
-                cells: vec![Cell::with_text("H1"), Cell::with_text("H2"), Cell::with_text("H3")],
+                cells: vec![Cell::with_text("H1"), Cell::with_text("H2"), Cell::with_text("H3")].into(),
                 ..Default::default()
             },
-            Row { cells: vec![Cell::with_text("A"), Cell::with_text("B"), tall.clone()], ..Default::default() },
+            Row { cells: vec![Cell::with_text("A"), Cell::with_text("B"), tall.clone()].into(), ..Default::default() },
         ];
     }
     let bytes = export(&d, &PdfOptions { compress: false, tagged: true, ..Default::default() }).unwrap();
@@ -5159,8 +5166,8 @@ fn a_row_breaking_across_pages_keeps_its_column_positions() {
     if let Some(Block::Table(t)) = d2.body.first_mut().map(Arc::make_mut) {
         t.grid = vec![130.0, 130.0, 130.0];
         t.rows = vec![
-            Row { cells: vec![merged_start, Cell::with_text("Top1"), Cell::with_text("Top2")], ..Default::default() },
-            Row { cells: vec![merged_cont, Cell::with_text("Mid"), tall], ..Default::default() },
+            Row { cells: vec![merged_start, Cell::with_text("Top1"), Cell::with_text("Top2")].into(), ..Default::default() },
+            Row { cells: vec![merged_cont, Cell::with_text("Mid"), tall].into(), ..Default::default() },
         ];
     }
     let bytes2 = export(&d2, &PdfOptions { compress: false, tagged: true, ..Default::default() }).unwrap();
@@ -5195,7 +5202,7 @@ fn a_row_breaking_across_pages_keeps_its_column_positions() {
         t.grid = vec![120.0, 120.0, 120.0];
         let mut tall3 = Cell::with_text("");
         tall3.blocks = (0..50).map(|i| para_block(Paragraph::with_text(&format!("Line {i}"), CharProps::default()))).collect();
-        t.rows = vec![Row { cells: vec![span_col, tall3], ..Default::default() }];
+        t.rows = vec![Row { cells: vec![span_col, tall3].into(), ..Default::default() }];
     }
     let bytes3 = export(&d3, &PdfOptions { compress: false, tagged: true, ..Default::default() }).unwrap();
     let pdf3 = hayro_syntax::Pdf::new(bytes3).unwrap();
@@ -5229,7 +5236,7 @@ fn table_cell_links_with_same_target_stay_in_their_own_cells() {
     };
 
     for (name, bidi_visual, first_align) in [("rtl", true, None), ("ltr-right-aligned", false, Some(Align::Right))] {
-        let row = Row { cells: vec![make_cell("First", first_align), make_cell("Second", None)], ..Default::default() };
+        let row = Row { cells: vec![make_cell("First", first_align), make_cell("Second", None)].into(), ..Default::default() };
         let table = Table {
             props: TableProps { bidi_visual, cell_margins: Some([0.0, 5.4, 0.0, 5.4]), ..Default::default() },
             grid: vec![120.0, 120.0],
