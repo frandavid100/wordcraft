@@ -10058,6 +10058,31 @@ fn a_groups_text_box_on_its_side_turns_its_text() {
     assert_ne!(l.story_at(0, 125.0, 350.0), Some(StoryRef::Part(id)));
 }
 
+/// A box that fits text it doesn't wrap grows as wide as the text, up to the text column.
+#[test]
+fn a_box_that_fits_unwrapped_text_grows_to_its_width() {
+    crate::test_fonts();
+    let width = |text: &str, no_wrap: bool, auto_fit: bool| {
+        let mut d = Document::from_text("x");
+        let id = text_box(&mut d, 1, text, 60.0, 90.0, wordcraft_doc::para::Float { wrap: wordcraft_doc::para::Wrap::Square, ..Default::default() });
+        let body = &mut d.parts.get_mut(&id).unwrap().body;
+        (body.no_wrap, body.auto_fit) = (no_wrap, auto_fit);
+        let l = lay(&d);
+        let lines = l.pages[0]
+            .items
+            .iter()
+            .find_map(|i| if let Placed::Lines { story: StoryRef::Part(_), para, .. } = i { Some(para.lines.len()) } else { None });
+        (box_rect(&l, id).w, lines.unwrap())
+    };
+    let label = "A label wider than its box";
+    assert_eq!(width(label, false, true).0, 60.0);
+    assert_eq!(width(label, true, false).0, 60.0);
+    let (w, lines) = width(label, true, true);
+    assert!(w > 60.0 && lines == 1, "{w} {lines}");
+    let (w, lines) = width(&label.repeat(20), true, true);
+    assert!((w - Document::from_text("x").last_section.text_width()).abs() < 0.1 && lines > 1, "{w} {lines}");
+}
+
 fn box_rect(l: &DocLayout, id: u32) -> wordcraft_geom::Rect {
     l.pages[0]
         .items

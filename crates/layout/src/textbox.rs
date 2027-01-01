@@ -17,7 +17,8 @@ use wordcraft_doc::section::SectionStart;
 use wordcraft_doc::{Block, Blocks, Path, StoryRef, TextBody};
 use wordcraft_geom::{Rect, Spin};
 
-use crate::boxes::fit_last_box;
+use crate::boxes::{fit_last_box, natural_width};
+use crate::para::LineEnd;
 use crate::{BoxInput, Ctx, Placed, fit_box, layout_box};
 
 /// Linked text boxes for one layout, worked out when a linked box is first laid out.
@@ -197,6 +198,33 @@ pub(crate) fn box_items(ctx: &mut Ctx, shown: Shown, depth: usize) -> Vec<Placed
         }
     };
     place(items, &body, rect, across)
+}
+
+/// The width of text box `id`, `w` wide, when it resizes to fit text it doesn't wrap
+/// ([`TextBody::no_wrap`]): its widest paragraph's on one line, up to the `most` a text column
+/// gives. Word leaves boxes it has not yet fitted two inches wide in the file.
+pub(crate) fn fitted_width(ctx: &mut Ctx, id: u32, w: f32, most: f32) -> f32 {
+    let body = ctx.doc.parts.get(&id).map(|p| p.body).unwrap_or_default();
+    if !(body.no_wrap && body.auto_fit) || body.vert.turn() != TextDirection::Horizontal || w >= most {
+        return w;
+    }
+    ctx.chains.build(ctx.doc);
+    if ctx.chains.member.contains_key(&id) || !ctx.boxes.enter(id) {
+        return w;
+    }
+    let blocks = ctx.doc.parts.get(&id).map(|p| p.blocks.clone()).unwrap_or_default();
+    let (len, _) = frame(&body, most, 0.0);
+    // Measuring doesn't count the box's list numbers and equations: `box_items` lays it out again.
+    let snap = (ctx.counters.clone(), ctx.eq_count);
+    let items = lay(ctx, id, &blocks, len, body.vert, 0);
+    (ctx.counters, ctx.eq_count) = snap;
+    ctx.boxes.leave();
+    let text = items.iter().filter_map(|it| if let Placed::Lines { para, .. } = it { Some(para) } else { None }).fold(0.0f32, |widest, para| {
+        // Text that wraps even in the whole column takes all of it.
+        widest.max(if para.lines.iter().rev().skip(1).any(|l| l.end == LineEnd::Wrap) { len } else { natural_width(para) })
+    });
+    // A little more, so that rounding doesn't wrap the widest line again.
+    (text + most - len + 0.1).clamp(w, most)
 }
 
 /// The height of a `w` wide text box `id` that resizes to fit its text (`a:spAutoFit`): its text's

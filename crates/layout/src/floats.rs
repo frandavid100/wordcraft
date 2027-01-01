@@ -162,6 +162,10 @@ pub(crate) fn drawn_size(ctx: &mut Ctx, frame: Option<&PageFrame>, o: &InlineObj
     // Thinner than a point stays thin (a 0.25 pt rule, a flat line): Word keeps the size.
     let own = |v: f32| wordcraft_geom::finite(v).clamp(0.0, 4000.0);
     let (w, h) = frame.map_or((own(w), own(h)), |f| relative_size(f, float, own(w), own(h)));
+    let w = match (o, frame) {
+        (InlineObject::Shape { story: Some(id), .. }, Some(f)) => crate::textbox::fitted_width(ctx, *id, w, f.sect.text_width()),
+        _ => w,
+    };
     let fitted = ctx.float_height(o, w, h);
     (w, if fitted == h { h } else { own(fitted) })
 }
