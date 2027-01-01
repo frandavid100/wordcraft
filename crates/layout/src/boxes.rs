@@ -619,9 +619,12 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     if let Some((left, right)) = cell_edges {
                         r.x = in_its_cell(r, float, left, right);
                     }
-                    if let Some(frame) = frame.filter(|_| !in_cell && matches!(float.wrap, Wrap::BehindText | Wrap::InFrontOfText)) {
-                        r.y -= below_paper(ctx, frame.sect, frame.origin.1, r, float);
+                    // Down the page, one that text wraps around is the footer's business, below.
+                    if let Some(frame) = frame.filter(|_| !in_cell) {
                         r.x += beside_paper(ctx, frame.sect, frame.origin.0, r, float);
+                        if matches!(float.wrap, Wrap::BehindText | Wrap::InFrontOfText) {
+                            r.y -= below_paper(ctx, frame.sect, frame.origin.1, r, float);
+                        }
                     }
                     if legacy_header && keeps_header_text(float.wrap) {
                         // These objects do not reflow the legacy header's own text in Word.

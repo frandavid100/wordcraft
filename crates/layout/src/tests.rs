@@ -24340,6 +24340,24 @@ fn a_wrapped_object_past_the_side_of_the_paper_moves_onto_it() {
     assert!(at(Wrap::InFrontOfText, Anchor::Column, -300.0).0.x < 0.0);
 }
 
+/// So is one in a header, where it moves no text.
+#[test]
+fn a_wrapped_object_of_the_header_moves_onto_the_paper() {
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    crate::test_fonts();
+    for mode in [11, 15] {
+        let mut d = Document::from_text("Some text");
+        d.settings.compat_mode = Some(mode);
+        let f = Float { wrap: Wrap::TopAndBottom, h_rel: Anchor::Column, v_rel: Anchor::Page, x: 1.0, ..Default::default() };
+        let mut p = Paragraph::with_text("Text", Default::default());
+        p.insert_object(0, rect_shape(d.last_section.page_w - 1.0, 40.0, f), &Default::default()).unwrap();
+        let id = d.add_part(wordcraft_doc::PartKind::Header, vec![wordcraft_doc::para_block(p)]);
+        d.last_section.headers.default = Some(id);
+        let r = shapes(&lay(&d).pages[0].header)[0];
+        assert!(r.x >= -0.01 && r.right() <= d.last_section.page_w + 0.01, "{mode}: {r:?}");
+    }
+}
+
 /// Before Word 2010 an object over or under the text stays on the paper as well, in the body and in
 /// the footer: old letters have logos and bars there that would not be seen.
 #[test]
