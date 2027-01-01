@@ -278,6 +278,7 @@ fn new_page_builder<'p>(
         seeded: 0,
         framed: Vec::new(),
         in_frame: 0..0,
+        frame_boxes: Vec::new(),
         settle,
         column_lines: None,
         frame_column: None,

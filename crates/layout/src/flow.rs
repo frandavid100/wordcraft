@@ -143,14 +143,24 @@ fn place_shared_text_frame(ctx: &mut Ctx, pb: &mut PageBuilder, block: usize, bo
         (ctx.counters, ctx.eq_count) = (labels, equations);
         return false;
     }
+    // A frame goes below those before it, anchored to the same text, whose text it would cover. An
+    // empty one is the background of the ones over it.
+    if !on_text || pb.in_frame.end != block {
+        pb.frame_boxes.clear();
+    }
     let place = |pb: &PageBuilder, mirror: bool| {
         let page = page_frame(pb, mirror);
-        float_rect(Some(page), (pb.col_x(), pb.col_w()), pb.y, framed.width, framed.height, &float)
+        let own = float_rect(Some(page), (pb.col_x(), pb.col_w()), pb.y, framed.width, framed.height, &float);
+        crate::table_flow::below_tables_before(own, 0.0, &pb.frame_boxes)
     };
     let mut rect = place(pb, ctx.mirror);
     if on_text && rect.bottom() > pb.bottom + 0.01 && !pb.at_top() {
         pb.advance(block, body_top);
+        pb.frame_boxes.clear();
         rect = place(pb, ctx.mirror);
+    }
+    if on_text && run.clone().any(|k| doc.body.get(k).and_then(|b| b.as_para()).is_some_and(|p| !p.text.trim().is_empty())) {
+        pb.frame_boxes.push(rect);
     }
     for (k, pl) in &framed.paras {
         let Some(p) = doc.body.get(*k).and_then(|b| b.as_para()) else { continue };

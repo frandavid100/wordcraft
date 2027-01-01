@@ -1349,7 +1349,7 @@ const SHARED_EDGE: f32 = 1.5;
 /// text, with only empty or hidden paragraphs between them, follow each other as in Word.
 /// Touching or standing side by side is not covering, nor is it when their edges share the room of
 /// a border ([`SHARED_EDGE`]), as when one was dragged up to the other.
-fn below_tables_before(mut r: Rect, dist_top: f32, boxes: &[Rect]) -> Rect {
+pub(crate) fn below_tables_before(mut r: Rect, dist_top: f32, boxes: &[Rect]) -> Rect {
     for _ in 0..64 {
         let covered = boxes.iter().filter(|b| b.inset(SHARED_EDGE, 0.5, SHARED_EDGE, 0.5).intersects(&r));
         let Some(below) = covered.map(|b| b.bottom()).reduce(f32::max) else { break };

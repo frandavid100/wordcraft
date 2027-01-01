@@ -125,6 +125,8 @@ pub(crate) struct PageBuilder<'a> {
     pub(crate) framed: Vec<Rect>,
     /// The paragraphs of the text frame placed last: they went in it together.
     pub(crate) in_frame: std::ops::Range<usize>,
+    /// Where that frame and those right before it stand, all anchored to the same text.
+    pub(crate) frame_boxes: Vec<Rect>,
     /// No layout pass follows for floats found above their anchors: each is kept clear of the
     /// text laid out before it ([`settle_early`]).
     pub(crate) settle: bool,
@@ -223,6 +225,7 @@ impl<'a> PageBuilder<'a> {
             seeded: self.seeded,
             framed: self.framed.clone(),
             in_frame: self.in_frame.clone(),
+            frame_boxes: self.frame_boxes.clone(),
             settle: self.settle,
             column_lines: self.column_lines.clone(),
             frame_column: self.frame_column,
@@ -282,6 +285,7 @@ impl<'a> PageBuilder<'a> {
             seeded,
             framed,
             in_frame,
+            frame_boxes,
             settle,
             column_lines,
             frame_column,
@@ -338,6 +342,7 @@ impl<'a> PageBuilder<'a> {
             && *seeded == now.seeded
             && *framed == now.framed
             && *in_frame == now.in_frame
+            && *frame_boxes == now.frame_boxes
             && *settle == now.settle
             && *column_lines == now.column_lines
             && *frame_column == now.frame_column

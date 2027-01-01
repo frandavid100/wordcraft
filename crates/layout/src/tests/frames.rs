@@ -54,6 +54,23 @@ fn a_frame_anchored_to_the_text_stands_beside_the_text_after_it() {
 }
 
 #[test]
+fn frames_anchored_to_the_same_text_do_not_cover_each_other() {
+    let tops = |first: &str, x: f32| {
+        let paras = vec![para(first, Some(frame("text", 100.0, 18.0))), para("Team", Some(frame("text", x, 0.0))), para("After", None)];
+        let l = lay(&body(paras));
+        [0, 1].map(|i| l.caret(&Pos::body(i, 0)).unwrap().top)
+    };
+    let [first, second] = tops("Borough", 110.0);
+    assert!(second > first, "{second} isn't below {first}");
+    // Side by side each has its own place.
+    let [first, second] = tops("Borough", 300.0);
+    assert!(second < first);
+    // An empty one is a background, with the others over it.
+    let [first, second] = tops("", 110.0);
+    assert!(second < first);
+}
+
+#[test]
 fn a_frame_anchored_to_the_text_goes_whole_to_the_next_page() {
     let own = Some(frame("text", 400.0, 0.0));
     let mut paras: Vec<_> = (0..200).map(|i| para(&format!("Line {i}"), None)).collect();
