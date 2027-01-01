@@ -212,10 +212,10 @@ pub(crate) type EarlyFloats = HashMap<usize, Vec<(usize, usize, WrapArea)>>;
 pub(crate) const MOVED_ON: usize = usize::MAX;
 
 /// The entry of [`EarlyFloats`] (no page's) for the floats that stay at the top of their paragraph:
-/// one with text only above and below it, placed from its paragraph, pushes the text above it down,
+/// one placed from its paragraph with no room for text beside it pushes the text above it down,
 /// and that moves the paragraph and the float with it, over that text again. No room kept for it
-/// settles it, and each pass would add more.
-const STAYS_BELOW: usize = usize::MAX - 1;
+/// settles it, and each pass would add more, until the paragraph left the page.
+pub(crate) const STAYS_BELOW: usize = usize::MAX - 1;
 
 /// Layout passes made again at most for [`EarlyFloats`] (a float moving with the text it pushes
 /// down may move again). The pass after the last one keeps each float clear of the text laid
@@ -279,7 +279,7 @@ pub(crate) fn early_covered(found: &EarlyFloats, early: &EarlyFloats) -> bool {
 /// float found somewhere else on the same page keeps text clear of both places (one plain
 /// rectangle around them), so the areas only grow.
 pub(crate) fn merge_early(early: &mut EarlyFloats, found: EarlyFloats) {
-    for (b, ..) in found.get(&MOVED_ON).into_iter().flatten() {
+    for (b, ..) in [MOVED_ON, STAYS_BELOW].iter().filter_map(|key| found.get(key)).flatten() {
         early.values_mut().for_each(|v| v.retain(|(eb, ..)| eb != b));
     }
     let mut below = Vec::new();
@@ -287,8 +287,11 @@ pub(crate) fn merge_early(early: &mut EarlyFloats, found: EarlyFloats) {
         let have = early.entry(page).or_default();
         for (b, k, area) in v {
             match have.iter_mut().find(|(eb, ek, _)| (*eb, *ek) == (b, k)) {
-                // Text only above and below both, and the float moved down as it was.
-                Some((_, _, seed)) if seed.1 && area.1 && area.0.y > seed.0.y + 0.5 && (area.0.h - seed.0.h).abs() < 0.5 => {
+                // The float moved down as it was: text only above and below both, or pushed down by
+                // the most of its own height.
+                Some((_, _, seed))
+                    if (area.0.h - seed.0.h).abs() < 0.5 && area.0.y > seed.0.y + if seed.1 && area.1 { 0.5 } else { (seed.0.h / 2.0).max(0.5) } =>
+                {
                     below.push((b, k, area));
                 }
                 Some((_, _, seed)) if !covers(seed, &area) => {

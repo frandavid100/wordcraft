@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use super::cache::{LayoutCache, Totals, env_hash, hash_of};
 use super::ctx::{Ctx, Pass, with_pct_base};
 use super::fields::{BOOKMARK_NOT_DEFINED, BookmarkPages};
-use super::floats::{EarlyFloats, MOVED_ON, WrapArea, early_covered, left_out_objects};
+use super::floats::{EarlyFloats, MOVED_ON, STAYS_BELOW, WrapArea, early_covered, floating, left_out_objects};
 use super::flow::{OutlinePass, place_outline_para, place_para};
 use super::headers::{
     HfLinks, bookmark_names, bookmark_pages, headers_footers, headers_footers_refer_to_pages, marks_key, mirror_even_pages, section_side, start_after,
@@ -15,8 +15,8 @@ use super::placed::Placed;
 use super::reuse::{Noting, Place, Previous, Recorder, Start};
 use super::table_flow::place_table;
 use super::{
-    Arc, Block, Counters, DocLayout, Document, FieldCtx, HashMap, InlineObject, LayoutOptions, Page, Paragraph, SectionProps, SectionStart, StoryRef,
-    TextDirection, ViewMode, balloons, boxes, para, textbox, vertical,
+    Anchor, Arc, Block, Counters, DocLayout, Document, FieldCtx, HashMap, InlineObject, LayoutOptions, Page, Paragraph, SectionProps, SectionStart,
+    StoryRef, TextDirection, ViewMode, balloons, boxes, para, textbox, vertical,
 };
 use wordcraft_doc::legacy_form::LegacyForm;
 
@@ -600,8 +600,10 @@ fn fit_web_page(pages: &mut [Page]) {
 }
 
 /// The `early` floats whose paragraph starts on a later page than the one that kept room for them,
-/// that room having pushed it there, as the one entry [`MOVED_ON`].
-fn moved_on(pages: &[Page], early: &EarlyFloats) -> Option<EarlyFloats> {
+/// that room having pushed it there: as [`MOVED_ON`], or as [`STAYS_BELOW`] when they are placed
+/// from their paragraph and only reach a little above it. By Word's pages, the paragraph of such a
+/// float stays (1 document), and that of one fixed on the page goes on (3).
+fn moved_on(doc: &Document, pages: &[Page], early: &EarlyFloats) -> Option<EarlyFloats> {
     let starts_after = |page: usize, block: usize| {
         let own =
             |it: &Placed| matches!(it, Placed::Lines { story: StoryRef::Body, path, .. } if path.0.first().is_some_and(|b| *b as usize == block));
@@ -609,12 +611,20 @@ fn moved_on(pages: &[Page], early: &EarlyFloats) -> Option<EarlyFloats> {
     };
     let mut gone: Vec<_> = early
         .iter()
-        .filter(|(page, _)| **page != MOVED_ON)
+        .filter(|(page, _)| **page < STAYS_BELOW)
         .flat_map(|(page, v)| v.iter().filter(|(b, k, _)| *k != usize::MAX && starts_after(*page, *b)))
         .cloned()
         .collect();
     gone.sort_by_key(|(b, k, _)| (*b, *k));
-    (!gone.is_empty()).then(|| EarlyFloats::from([(MOVED_ON, gone)]))
+    let just_above = |(b, k, area): &(usize, usize, WrapArea)| {
+        let object = doc.body.get(*b).and_then(|b| b.as_para()).and_then(|p| p.objects.get(*k));
+        object
+            .and_then(floating)
+            .is_some_and(|(.., float)| matches!(float.v_rel, Anchor::Paragraph | Anchor::Line) && float.y < 0.0 && -float.y < area.0.h / 2.0)
+    };
+    let (stay, go): (Vec<_>, Vec<_>) = gone.into_iter().partition(just_above);
+    let found: EarlyFloats = [(STAYS_BELOW, stay), (MOVED_ON, go)].into_iter().filter(|(_, v)| !v.is_empty()).collect();
+    (!found.is_empty()).then_some(found)
 }
 
 /// The floats found above their anchors, if they aren't all in the `early` floats' wrap areas.
@@ -879,7 +889,7 @@ pub(crate) fn layout_pass(
     ctx.grid = para::Grid::default();
     if !mode.reflow
         && may_rewrap
-        && let Some(found) = moved_on(&pages, early).or_else(|| uncovered_floats(&mut ctx, early))
+        && let Some(found) = moved_on(ctx.doc, &pages, early).or_else(|| uncovered_floats(&mut ctx, early))
     {
         return Pass::Rewrap(found);
     }

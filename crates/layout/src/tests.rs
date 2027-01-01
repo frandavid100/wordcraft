@@ -24082,6 +24082,24 @@ fn an_early_float_pushed_onto_the_next_page_leaves_no_room_behind() {
     assert!(pushed > 0, "the picture pushes its paragraph on at some count");
 }
 
+/// A picture as wide as the text that starts a little above its own paragraph stays on the page
+/// with it, wherever that leaves room for both: it doesn't push the text above down, and with it
+/// its own paragraph, until they leave the page (the pages Word saved in a real document).
+#[test]
+fn a_float_reaching_just_above_its_paragraph_stays_on_its_page() {
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    for (wrap, h) in [Wrap::Square, Wrap::TopAndBottom].into_iter().flat_map(|w| [390.0, 500.0].map(|h| (w, h))) {
+        let mut d = Document::from_text("One\nTwo\nThree\nThe anchor paragraph.\nAfter");
+        let width = d.last_section.text_width();
+        let f = Float { wrap, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 0.0, y: -20.0, ..Default::default() };
+        d.insert_object(&Pos::body(3, 0), rect_shape(width - 20.0, h, f), &Default::default()).unwrap();
+        let l = lay(&d);
+        assert_eq!(l.pages.len(), 1, "{wrap:?} {h}");
+        assert_eq!(shapes(&l.pages[0].items).len(), 1, "{wrap:?} {h}");
+        assert_eq!(text_under_shapes(&l).0, None, "{wrap:?} {h}");
+    }
+}
+
 /// #2048 (review): a pass with no passes left for floats above their anchors (here none known
 /// from the page's start) still keeps them clear of the text laid out before them: the float
 /// moves down to its paragraph rather than over that text.
