@@ -3477,7 +3477,7 @@ fn a_group_keeps_what_its_members_cover() {
     s.run("arrange.group", &json!({})).unwrap();
     for s in [&mut reopened(&s), &mut s] {
         let (_, group) = all_objects(s).into_iter().find(|(_, o)| matches!(o, InlineObject::Group { .. })).unwrap();
-        let InlineObject::Group { children, .. } = &group else { unreachable!() };
+        let InlineObject::Group { children, .. } = &group else { panic!("a group") };
         let members: Vec<i32> = children.iter().map(|c| obj_size(&c.obj).0.round() as i32).collect();
         assert_eq!(members, [start[0], start[2]]);
         assert_eq!(*drawn(s).first().unwrap(), start[1], "the group is over the other one");
