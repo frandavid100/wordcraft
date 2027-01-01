@@ -317,6 +317,19 @@ fn below_paper(ctx: &Ctx, sect: &wordcraft_doc::SectionProps, r: Rect, float: &F
     if bounds.h > sect.page_h { 0.0 } else { (bounds.bottom() - sect.page_h).max(0.0) }
 }
 
+/// How far to the right Word moves an object that text wraps around and that is placed from its
+/// column or character (at `r`), so that it doesn't run off the side of the paper: negative for
+/// the left. One wider than the paper starts at its left edge.
+fn beside_paper(ctx: &Ctx, sect: &wordcraft_doc::SectionProps, r: Rect, float: &Float) -> f32 {
+    let wraps = !matches!(float.wrap, Wrap::Inline | Wrap::BehindText | Wrap::InFrontOfText);
+    let from_text = matches!(float.h_rel, Anchor::Column | Anchor::Character) && float.h_align.is_none();
+    if !wraps || !from_text || ctx.doc.settings.odf.is_some() {
+        return 0.0;
+    }
+    let bounds = float.spin().bounds(r);
+    if bounds.x < 0.0 { -bounds.x } else { -(bounds.right() - sect.page_w).clamp(0.0, bounds.x) }
+}
+
 /// The area text keeps clear of around a floating object at `r` (its rectangle grown by the
 /// distances from text and, for Square and Top-and-Bottom, the stored effect extents;
 /// Tight and Through: around `outline`, unit coordinates across `r`, when
@@ -577,6 +590,7 @@ pub(crate) fn place_late(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, oi:
     let (w, h) = drawn_size(ctx, Some(&frame), o, w, h, float);
     let mut rect = float_rect(Some(frame), (pb.col_x(), pb.col_w()), top, w, h, float);
     rect.y -= below_paper(ctx, pb.sect, rect, float);
+    rect.x += beside_paper(ctx, pb.sect, rect, float);
     let outline = ctx.wrap_outline(o, (rect.w, rect.h));
     let area = wrap_area(rect, &drawing_wrap(ctx.doc, float), outline.as_deref().map(Vec::as_slice)).map(|a| {
         let bounds = a.0;
@@ -677,6 +691,7 @@ fn anchor_floats_but(
             let mut r = float_rect(Some(frame), (col_x, width), y0 - before, w, h, float);
             let raised = below_paper(ctx, pb.sect, r, float);
             r.y -= raised;
+            r.x += beside_paper(ctx, pb.sect, r, float);
             let over_text = |it: &Placed| matches!(it, Placed::Lines { story: StoryRef::Body, .. }) && crate::table_flow::placed_intersects(it, &r);
             pb.raised_over_text |= raised > 0.0 && pb.pages.last().is_some_and(|page| page.items.iter().any(over_text));
             let outline = ctx.wrap_outline(o, (r.w, r.h));
@@ -942,7 +957,9 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
     // Each object's items (behind the text, in front), with its stacking order: drawn lowest
     // first once all are placed, as Word stacks floating objects by `relativeHeight`, not by
     // their order in the paragraph. Inline objects and objects without one keep their order.
-    let mut stack: Vec<(u32, Vec<Placed>, Vec<Placed>)> = Vec::new();
+    // Those the text wraps around that are under the others ([`Float::is_under`]) go first: over
+    // the paragraph's shading, which doesn't hide them, and under the objects in front.
+    let mut stack: Vec<((bool, u32), Vec<Placed>, Vec<Placed>)> = Vec::new();
     // The highest order so far: an object without one (inserted here) stacks above the objects
     // before it, as the writer gives it the next order up on save.
     let mut z_top = 0u32;
@@ -1088,11 +1105,11 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
             } else {
                 z_top
             };
-            stack.push((z, behind, front));
+            stack.push(((!(floating && float.is_under()), z), behind, front));
         }
     }
     // Stable: equal orders (none given) keep the paragraph's order.
-    stack.sort_by_key(|(z, _, _)| *z);
+    stack.sort_by_key(|(order, _, _)| *order);
     let (mut behind, mut front) = (Vec::new(), Vec::new());
     for (_, b, f) in stack {
         behind.extend(b);

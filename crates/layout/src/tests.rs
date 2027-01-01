@@ -7767,7 +7767,8 @@ fn word_2003_indent_rules_keep_the_indent_where_they_do_not_apply() {
     let (dropped, _) = word_2003_indent_lefts(11, true, &|_| {}, false, &|p| p.drop_cap = Some(3));
     assert!(dropped.iter().all(|&x| x >= 216.0 - 0.01), "lines beside a drop cap stay right of it: {dropped:?}");
     // An object in the left margin, its right side and distance from text 44 pt short of the column.
-    let (margin, _) = word_2003_indent_lefts(11, true, &|f| f.x = -197.0, false, &|_| {});
+    // Placed from the margin: one placed from the column would be moved onto the paper.
+    let (margin, _) = word_2003_indent_lefts(11, true, &|f| (f.h_rel, f.x) = (wordcraft_doc::para::Anchor::Margin, -197.0), false, &|_| {});
     assert!(margin.iter().all(|&x| x >= -0.01), "no line starts in the margin: {margin:?}");
     assert!((margin[0] - 0.0).abs() < 0.01, "the line starts at the paragraph's edge: {margin:?}");
 }
@@ -23061,14 +23062,16 @@ fn body_keeps_clear_of_a_wrapped_header_object() {
         let starts: Vec<_> = l.pages.iter().filter_map(|p| start(&p.items)).collect();
         (starts, d.last_section.margin_left, bottom)
     };
-    for (wrap, mode) in [(Wrap::Square, 15), (Wrap::Tight, 15), (Wrap::Through, 15), (Wrap::Tight, 14)] {
+    for (wrap, mode) in [(Wrap::Square, 15), (Wrap::Tight, 15), (Wrap::Through, 15), (Wrap::Square, 14), (Wrap::Tight, 14)] {
         let (text, left, _) = laid(wrap, mode, false);
         assert!(text[0].0 >= left + 100.0, "{wrap:?} {mode}: text at {text:?}");
         let (rows, _, bottom) = laid(wrap, mode, true);
         assert!(rows.len() > 1 && rows.iter().all(|(_, y)| *y >= bottom - 0.01), "{wrap:?} {mode}: rows at {rows:?}, object to {bottom}");
     }
-    let (text, left, _) = laid(Wrap::BehindText, 15, false);
-    assert!(text[0].0 < left + 100.0, "text at {text:?}");
+    for (wrap, mode) in [(Wrap::BehindText, 15), (Wrap::Square, 12)] {
+        let (text, left, _) = laid(wrap, mode, false);
+        assert!(text[0].0 < left + 100.0, "{wrap:?} {mode}: text at {text:?}");
+    }
 }
 
 #[test]
@@ -23709,6 +23712,47 @@ fn a_top_and_bottom_picture_over_the_text_before_it_leaves_no_empty_room() {
     let r = shapes(&l.pages[0].items)[0];
     assert!(r.y > top(0) && r.bottom() <= top(1) + 1.0, "the picture is between both paragraphs: {r:?}");
     assert!(top(2) < first_top + 75.0 * 2.0, "only the picture's room is left empty: {}", top(2));
+}
+
+/// An object the text wraps around, placed from its column past the side of the paper, is moved onto
+/// it, as on the covers of real files; one placed from the page, or over the text, stays where the
+/// file says.
+#[test]
+fn a_wrapped_object_past_the_side_of_the_paper_moves_onto_it() {
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    crate::test_fonts();
+    let at = |wrap, h_rel, x| {
+        let mut d = Document::from_text("Some text");
+        let f = Float { wrap, h_rel, v_rel: Anchor::Paragraph, x, ..Default::default() };
+        d.insert_object(&Pos::body(0, 0), rect_shape(100.0, 40.0, f), &Default::default()).unwrap();
+        (shapes(&lay(&d).pages[0].items)[0], d.last_section.page_w)
+    };
+    for wrap in [Wrap::Square, Wrap::Tight, Wrap::TopAndBottom] {
+        let (left, _) = at(wrap, Anchor::Column, -300.0);
+        assert!(left.x.abs() < 0.01, "{wrap:?}: {left:?}");
+        let (right, page_w) = at(wrap, Anchor::Column, 1000.0);
+        assert!((right.right() - page_w).abs() < 0.01, "{wrap:?}: {right:?}");
+        assert!(at(wrap, Anchor::Page, -300.0).0.x < 0.0, "{wrap:?}");
+    }
+    assert!(at(Wrap::InFrontOfText, Anchor::Column, -300.0).0.x < 0.0);
+}
+
+/// A picture behind the text that the text wraps around is under the other objects, whatever their
+/// order, and over its paragraph's shading.
+#[test]
+fn a_wrapped_object_behind_the_text_is_under_the_others() {
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    crate::test_fonts();
+    let widths = |behind| {
+        let mut d = Document::from_text("Some text");
+        for (w, z, behind) in [(50.0, 1, false), (100.0, 2, behind)] {
+            let f = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, z, behind, ..Default::default() };
+            d.insert_object(&Pos::body(0, 0), rect_shape(w, 40.0, f), &Default::default()).unwrap();
+        }
+        shapes(&lay(&d).pages[0].items).iter().map(|r| r.w).collect::<Vec<_>>()
+    };
+    assert_eq!(widths(false), [50.0, 100.0]);
+    assert_eq!(widths(true), [100.0, 50.0]);
 }
 
 /// Two unequal columns (260 and 172 pt): `before` paragraphs of earlier text, a paragraph

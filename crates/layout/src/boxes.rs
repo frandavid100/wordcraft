@@ -597,8 +597,9 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     if keeps_legacy_text(legacy_header, legacy_header_contours, float.wrap) {
                         // These objects do not reflow the legacy header's own text in Word.
                         legacy_reach.extend(legacy_reach_of(float, r, width));
-                        // The body's text and tables do keep clear of a Tight or Through one.
-                        if matches!(float.wrap, Wrap::Tight | Wrap::Through) {
+                        // The body's text and tables do keep clear of a Square, Tight or Through one
+                        // in mode 14, the one measured.
+                        if legacy_header_contours && matches!(float.wrap, Wrap::Square | Wrap::Tight | Wrap::Through) {
                             let outline = ctx.wrap_outline(o, (r.w, r.h));
                             legacy_wraps.extend(wrap_area(r, &drawing_wrap(ctx.doc, float), outline.as_deref().map(Vec::as_slice)));
                         }
