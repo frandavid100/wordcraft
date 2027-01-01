@@ -59,6 +59,25 @@ pub(crate) fn floating(o: &InlineObject) -> Option<(f32, f32, &Float)> {
     o.frame().filter(|(_, _, float)| float.wrap != Wrap::Inline)
 }
 
+/// Whether an object anchored in a table cell is placed from the page and its text column rather
+/// than in the cell: one with Layout in table cell off. Word 2013's layout has them all in their
+/// cells.
+pub(crate) fn leaves_cell(doc: &wordcraft_doc::Document, float: &Float) -> bool {
+    float.outside_cell && doc.settings.effective_compat_mode() < wordcraft_doc::COMPAT_MODE_CURRENT
+}
+
+/// Whether the object's offset down counts from the page or its margins, not from its text.
+pub(crate) fn measured_down_the_page(float: &Float) -> bool {
+    use Anchor::{BottomMargin, InsideMargin, Margin, OutsideMargin, Page, TopMargin};
+    matches!(float.v_rel, Page | Margin | TopMargin | BottomMargin | InsideMargin | OutsideMargin)
+}
+
+/// Whether an object anchored in a table cell is placed on the page once the cell's row is, wherever
+/// that puts the cell: it takes no room there.
+pub(crate) fn takes_page_place(doc: &wordcraft_doc::Document, float: &Float) -> bool {
+    leaves_cell(doc, float) && measured_down_the_page(float)
+}
+
 /// Where a floating object goes, in the coordinates of the box `frame` places on the page.
 /// `col` is the column (or cell) left edge and width, `y0` the anchor paragraph's top. Without a
 /// frame (table cells, text boxes, notes) positions relative to the page or margins fall back

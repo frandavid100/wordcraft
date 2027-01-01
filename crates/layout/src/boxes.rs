@@ -1,7 +1,7 @@
 use super::ctx::{Ctx, Joining, page_anchored};
 use super::floats::{
     AnchoredFloat, AreaKind, ObjFrame, ObjectPlacement, WrapArea, align_in, drawing_wrap, drawn_size, float_rect, floating, left_out_objects,
-    place_objects, rel_exclusions, wrap_area,
+    place_objects, rel_exclusions, takes_page_place, wrap_area,
 };
 use super::flow::again;
 use super::page::{PageFrame, margin_y};
@@ -614,6 +614,8 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     } else if keeps_legacy_text(legacy_footer, legacy_footer_contours, float.wrap) {
                         // Nor the legacy footer's.
                         reach_above = reach_above.max(place_legacy_footer_object(frame, float, &mut r));
+                    } else if in_cell && takes_page_place(ctx.doc, float) {
+                        // Placed on the page once its row is: it takes no room in the cell.
                     } else if !early.contains(&(i, oi)) {
                         // One placed before the text (`early_floats`) is in the wrap areas already.
                         let outline = ctx.wrap_outline(o, (r.w, r.h));
@@ -670,9 +672,12 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                             depth,
                         },
                     );
+                    let leaves =
+                        |off: usize| in_cell && p.object_at(off).and_then(|o| o.frame()).is_some_and(|(_, _, f)| takes_page_place(ctx.doc, f));
                     for placed in back.iter().chain(front.iter()) {
-                        if let Placed::Object { rect, spin, wrap, .. } = placed
+                        if let Placed::Object { rect, spin, wrap, off, .. } = placed
                             && !matches!(wrap, Wrap::Inline | Wrap::BehindText | Wrap::InFrontOfText)
+                            && !leaves(*off)
                         {
                             float_objects_bottom = float_objects_bottom.max(spin.bounds(*rect).bottom());
                         }

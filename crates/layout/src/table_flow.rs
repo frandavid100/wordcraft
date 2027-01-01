@@ -1,6 +1,6 @@
 use super::boxes::{BoxInput, FloatPlace, clear_of_float_tables, layout_box};
 use super::ctx::{Ctx, with_pct_base};
-use super::floats::{AreaKind, WrapArea, align_in, body_wraps, rel_exclusions};
+use super::floats::{AreaKind, WrapArea, align_in, body_wraps, float_rect, leaves_cell, measured_down_the_page, rel_exclusions};
 use super::flow::{again, drops_space_after};
 use super::headers::{begins_section, header_areas, header_items_cap, header_table_areas, keeps_body_clear, placed_cost};
 use super::kept_rows::KeptTable;
@@ -732,8 +732,10 @@ pub(crate) fn place_table(
     let pending_end: std::cell::RefCell<Vec<Placed>> = std::cell::RefCell::new(Vec::new());
     let pending_spans: std::cell::RefCell<Vec<(f32, f32)>> = std::cell::RefCell::new(Vec::new());
     let in_spans = |spans: &[(f32, f32)], rect: &Rect| spans.iter().any(|&(sx, sw)| (rect.x - sx).abs() < 0.01 && (rect.w - sw).abs() < 0.01);
+    let (doc, mirror) = (ctx.doc, ctx.mirror);
     let place = |pb: &mut PageBuilder, row: &table::RowLayout, (x, bottom): (f32, f32), body: bool| {
         let y = pb.y;
+        let from = pb.pages.last().map_or(0, |pg| pg.items.len());
         let limit = pb.bottom.min(bottom).max(y + row.height);
         // A merged cell runs over the pages of its rows: on each its area is the rows there.
         let region = Some((pb.number, pb.col));
@@ -779,6 +781,7 @@ pub(crate) fn place_table(
                 pg.items.push(it);
             }
         }
+        place_outside_cells(doc, pb, mirror, from);
         pb.y += row.height;
         pb.content_bottom = pb.content_bottom.max(pb.y);
     };
@@ -1261,7 +1264,7 @@ fn place_floating_table(
             _ => raised && matches!(item, Placed::Lines { path, .. } if path.0.len() == 1) && placed_intersects(item, &area),
         });
         if let Some(pg) = pb.page() {
-            let mut y = r.y;
+            let (mut y, from) = (r.y, pg.items.len());
             for row in &tl.rows {
                 for it in &row.items {
                     let mut it = it.clone();
@@ -1271,12 +1274,71 @@ fn place_floating_table(
                 y += row.height;
             }
             pg.float_tables.push(Path::top(block));
+            place_outside_cells(ctx.doc, pb, ctx.mirror, from);
         }
         remember_floating_table(ctx, pb, block, (area, false, None, WrapText::BothSides, AreaKind::Table), rewrap);
         pb.float_table_boxes.push(r);
         return None;
     }
     None
+}
+
+/// Put the objects that leave their table cell ([`leaves_cell`]) in the items placed from `from` on
+/// where their offsets count from the page and the text's column, not from the cell: a line across
+/// the page drawn from its last column's cell, the logos of a letterhead laid out in a table. The
+/// text of their boxes goes with them.
+fn place_outside_cells(doc: &wordcraft_doc::Document, pb: &mut PageBuilder, mirror: bool, from: usize) {
+    if doc.settings.effective_compat_mode() >= wordcraft_doc::COMPAT_MODE_CURRENT {
+        return;
+    }
+    let (frame, col) = (page_frame(pb, mirror), (pb.col_x(), pb.col_w()));
+    let Some(items) = pb.pages.last_mut().and_then(|pg| pg.items.get_mut(from..)) else { return };
+    // What moves: each object, and the stories its boxes show.
+    let mut objects: Vec<(Path, usize, f32, f32)> = Vec::new();
+    let mut texts: Vec<(u32, f32, f32)> = Vec::new();
+    for it in items.iter() {
+        let Placed::Object { rect, story: StoryRef::Body, path, off, text_box, group_boxes, .. } = it else { continue };
+        let Some((_, _, float)) = doc.para(StoryRef::Body, path).and_then(|p| p.object_at(*off)).and_then(|o| o.frame()) else { continue };
+        if !leaves_cell(doc, float) {
+            continue;
+        }
+        let at = float_rect(Some(frame), col, rect.y, rect.w, rect.h, float);
+        let dx = if float.h_rel == Anchor::Character { 0.0 } else { at.x - rect.x };
+        let dy = if measured_down_the_page(float) { at.y - rect.y } else { 0.0 };
+        objects.push((path.clone(), *off, dx, dy));
+        texts.extend(text_box.iter().copied().chain(group_boxes.iter().map(|(_, id)| *id)).map(|id| (id, dx, dy)));
+    }
+    if objects.is_empty() {
+        return;
+    }
+    for it in items {
+        let by = match drawn_for(it) {
+            Some((StoryRef::Body, path, off)) => objects.iter().find(|(p, o, ..)| *o == off && p == path).map(|(_, _, dx, dy)| (*dx, *dy)),
+            _ => None,
+        };
+        let by = by.or_else(|| match it {
+            Placed::Lines { story: StoryRef::Part(part), .. }
+            | Placed::Object { story: StoryRef::Part(part), .. }
+            | Placed::Image { story: StoryRef::Part(part), .. }
+            | Placed::Cell { story: StoryRef::Part(part), .. } => texts.iter().find(|(id, ..)| id == part).map(|(_, dx, dy)| (*dx, *dy)),
+            _ => None,
+        });
+        if let Some((dx, dy)) = by {
+            it.translate(dx, dy);
+        }
+    }
+}
+
+/// The object `it` draws or is the area of: its story, paragraph and offset.
+fn drawn_for(it: &Placed) -> Option<(StoryRef, &Path, usize)> {
+    match it {
+        Placed::Object { story, path, off, .. } | Placed::Image { story, path, off, .. } | Placed::Graphic { story, path, off, .. } => {
+            Some((*story, path, *off))
+        }
+        Placed::Shape { object: Some(o), .. } => Some((o.story, &o.path, o.off)),
+        Placed::Clip { items, .. } => items.iter().find_map(drawn_for),
+        _ => None,
+    }
 }
 
 /// `r`, the place of a table anchored to the text that may overlap others, moved below the

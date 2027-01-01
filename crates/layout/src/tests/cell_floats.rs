@@ -125,6 +125,61 @@ fn a_picture_behind_the_text_crosses_the_edges_of_its_cell() {
     }
 }
 
+/// An object with Layout in table cell off goes where its offsets put it from the page and the text's
+/// column, its text box's text with it, and takes no room in its cell when it is measured down the
+/// page. Word 2013's layout keeps it in its cell.
+#[test]
+fn an_object_not_laid_out_in_its_cell_is_placed_from_the_page() {
+    for (v_rel, mode) in [(Anchor::Page, 14), (Anchor::Paragraph, 14), (Anchor::Page, 15)] {
+        let mut d = Document::from_text("Body");
+        d.settings.compat_mode = Some(mode);
+        let id = d.add_part(wordcraft_doc::PartKind::TextBox, vec![wordcraft_doc::para_block(Paragraph::with_text("Inside", Default::default()))]);
+        let float = Float { wrap: Wrap::TopAndBottom, h_rel: Anchor::Column, v_rel, x: 5.0, y: 300.0, outside_cell: true, ..Default::default() };
+        let shape = InlineObject::Shape {
+            kind: wordcraft_doc::para::ShapeKind::TextBox,
+            w: 400.0,
+            h: 30.0,
+            fill: None,
+            stroke: None,
+            stroke_width: 0.0,
+            float,
+            story: Some(id),
+            effects: Default::default(),
+            freeform: None,
+            extra: Default::default(),
+        };
+        let mut p = Paragraph::with_text("Cell", Default::default());
+        p.insert_object(0, shape, &Default::default()).unwrap();
+        let mut t = Table::new(1, 2, 468.0);
+        t.rows[0].cells[1].blocks = vec![wordcraft_doc::para_block(p)];
+        d.insert_block(StoryRef::Body, &Path::top(0), Block::Table(t)).unwrap();
+        let layout = lay(&d);
+        let page = &layout.pages[0];
+        let rect = page.items.iter().find_map(|p| if let Placed::Object { rect, .. } = p { Some(*rect) } else { None }).unwrap();
+        let drawn = page.items.iter().find_map(|p| if let Placed::Shape { rect, .. } = p { Some(*rect) } else { None }).unwrap();
+        let text = |part| {
+            page.items.iter().find_map(|p| match p {
+                Placed::Lines { story, x, y, .. } if matches!(story, StoryRef::Part(_)) == part => Some((*x, *y)),
+                _ => None,
+            })
+        };
+        let (inside, cell) = (
+            text(true).unwrap(),
+            page.items.iter().find_map(|p| if let Placed::Cell { rect, cell: 1, .. } = p { Some(*rect) } else { None }).unwrap(),
+        );
+        assert_eq!(drawn, rect);
+        assert!(rect.contains(wordcraft_geom::Point::new(inside.0, inside.1)), "{inside:?} in {rect:?}");
+        if mode == 15 {
+            assert!(rect.x > cell.x, "{rect:?} in {cell:?}");
+            continue;
+        }
+        assert!((rect.x - page.body.x - 5.0).abs() < 0.5, "{rect:?} in the column {:?}", page.body);
+        if v_rel == Anchor::Page {
+            assert!((rect.y - 300.0).abs() < 0.5 && cell.h < 40.0, "{rect:?}, its cell {cell:?}");
+        }
+    }
+}
+
 /// Confinement follows the particular cell, including asymmetric margins and RTL column
 /// mirroring (cell margins themselves stay on the sides they name).
 #[test]
