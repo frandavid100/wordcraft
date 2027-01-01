@@ -93,6 +93,12 @@ fn tables_one_after_another_do_not_cover_each_other() {
     right.props.float.as_mut().expect("it floats").x = 205.0;
     let l = lay(vec![Arc::new(Block::Table(floating(3, 30.0, 200.0, 4.0))), Arc::new(Block::Table(right)), text("After")]);
     assert!((rows(&l, 0)[0].1.y - rows(&l, 1)[0].1.y).abs() < 0.01);
+
+    // Also when one reaches into the other by less than a border, as two dragged together do.
+    let mut right = floating(3, 30.0, 200.0, 4.0);
+    right.props.float.as_mut().expect("it floats").x = 199.0;
+    let l = lay(vec![Arc::new(Block::Table(floating(3, 30.0, 200.0, 4.0))), Arc::new(Block::Table(right)), text("After")]);
+    assert!((rows(&l, 0)[0].1.y - rows(&l, 1)[0].1.y).abs() < 0.01, "{:?} {:?}", rows(&l, 0), rows(&l, 1));
 }
 
 #[test]

@@ -29,16 +29,19 @@ impl<'a> SymbolRun<'a> {
         self.symbols
     }
 
+    /// `c` is a code of a symbol font, in a run of a font that isn't one and has nothing there.
+    pub(super) fn is_missing(&self, c: char) -> bool {
+        !self.symbols && matches!(c, '\u{F020}'..='\u{F0FF}') && !self.face.covers(c)
+    }
+
     /// The character drawn for `c`.
     pub(super) fn show(&self, db: &wordcraft_fonts::FontDb, c: char) -> char {
         if !self.symbols {
             return match c {
-                '\u{F020}'..='\u{F0FF}' if !self.face.covers(c) => match c {
-                    '\u{F020}' => ' ',
-                    '\u{F0B7}' => '\u{2022}',
-                    _ => '\u{25A1}',
-                },
-                c => c,
+                c if !self.is_missing(c) => c,
+                '\u{F020}' => ' ',
+                '\u{F0B7}' => '\u{2022}',
+                _ => '\u{25A1}',
             };
         }
         if self.installed {

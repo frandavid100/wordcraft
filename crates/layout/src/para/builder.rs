@@ -172,6 +172,7 @@ impl<'a> Builder<'a> {
         let mut matched: Option<(usize, bool)> = None;
         for (i, c) in text.char_indices() {
             let rtl = use_levels && levels.get(lbase + i).is_some_and(|l| l % 2 == 1);
+            let missing = sym.is_missing(c);
             let c = hyphen_in(primary, show(c));
             let dc = self.numeral_char(context, i, c, rtl);
             let mark = is_mark(c);
@@ -212,10 +213,10 @@ impl<'a> Builder<'a> {
                                     seg_start = at;
                                 }
                                 let face = (f.id() != primary.id()).then_some(f);
-                                let twin_height = face.is_some_and(|f| is_times_twin(&primary.family) && !f.is_east_asian())
+                                let own_height = face.is_some_and(|f| is_times_twin(&primary.family) && !f.is_east_asian())
                                     && all.chars().all(|ch| !draws_something(ch) || times_new_roman_covers(ch));
-                                cur = Some(SegKey { face, twin_height, ..k });
-                                moved = Some((face, twin_height));
+                                cur = Some(SegKey { face, own_height, ..k });
+                                moved = Some((face, own_height));
                             } else {
                                 with_base = k.complex || k.rtl;
                             }
@@ -224,22 +225,22 @@ impl<'a> Builder<'a> {
                         (None, _) => with_base = k.complex || k.rtl,
                     }
                 }
-                if with_base && k.twin_height && draws_something(dc) && !times_new_roman_covers(dc) {
+                if with_base && k.own_height && draws_something(dc) && !times_new_roman_covers(dc) {
                     let cluster_start = base.map(|(at, _)| at).filter(|&at| at >= seg_start).unwrap_or(seg_start);
                     if cluster_start > seg_start {
                         segs.push((seg_start, cluster_start, k));
                         seg_start = cluster_start;
                     }
-                    k.twin_height = false;
+                    k.own_height = false;
                     cur = Some(k);
                 }
             }
             if !mark {
                 base = (!c.is_control() && c != OBJ).then_some((i, dc));
             }
-            let (face, twin_height) = match (moved, cur) {
-                (Some((face, twin_height)), _) => (face, twin_height),
-                (None, Some(k)) if with_base => (k.face, k.twin_height),
+            let (face, own_height) = match (moved, cur) {
+                (Some((face, own_height)), _) => (face, own_height),
+                (None, Some(k)) if with_base => (k.face, k.own_height),
                 _ => {
                     let face = match cur {
                         _ if !complex && east_asian(c) && primary_ea.is_some_and(|f| f.covers(c)) => primary_ea,
@@ -249,7 +250,7 @@ impl<'a> Builder<'a> {
                         _ if !complex && ea_face.is_some() && crate::kinsoku::is_east_asian(c) => ea_face,
                         _ => self.db.fallback_styled(dc, primary.id(), bold, italic).map(|f| FaceRef::of(&f)),
                     };
-                    (face, twin_for(face, dc))
+                    (face, missing || twin_for(face, dc))
                 }
             };
             // A mark is set like the character it belongs to, as for `complex`: in small capitals at
@@ -262,7 +263,7 @@ impl<'a> Builder<'a> {
                 Some(k) if mark => k.small,
                 _ => rc.small_caps && !rc.caps && (c.is_lowercase() || c == ' ' || c == '\u{3000}'),
             };
-            let key = SegKey { face, small, complex, rtl, twin_height };
+            let key = SegKey { face, small, complex, rtl, own_height };
             match cur {
                 Some(previous) if previous.same(&key) => {}
                 Some(previous) => {
@@ -280,12 +281,13 @@ impl<'a> Builder<'a> {
     }
 
     /// Style index for a resolved char in `face` (caps-scaled `size` override for small caps,
-    /// `twin_height` when a fallback char keeps a Times New Roman twin's line height).
-    pub(super) fn style(&mut self, rc: &Arc<ResolvedChar>, face_override: Option<FaceRef>, small: bool, twin_height: bool) -> u32 {
+    /// `own_height` when a char drawn from a fallback face keeps the line height of the run's own
+    /// font: one Times New Roman has and its twin lacks, or the box for a code no font has).
+    pub(super) fn style(&mut self, rc: &Arc<ResolvedChar>, face_override: Option<FaceRef>, small: bool, own_height: bool) -> u32 {
         let looked_up = lookup_family_in(self.db, self.env.doc, &rc.font);
         let r = wordcraft_fonts::word::resolve_in(self.db, looked_up, rc.bold, rc.italic);
         let face = face_override.unwrap_or(r.face);
-        let twin_height = twin_height && face_override.is_some() && is_times_twin(&r.face.family) && !face.is_east_asian();
+        let own_height = own_height && face_override.is_some();
         // The display list reads every run's format (link target, strike kind, underline colour,
         // baseline shift…) from its StyleRun, so runs share one only when their formats are equal.
         // Keyed by a hash of the commonly varying fields (no allocation: this runs for every shaped
@@ -293,7 +295,7 @@ impl<'a> Builder<'a> {
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (face.id(), small, twin_height, &rc.font, rc.size.to_bits(), rc.bold, rc.italic, rc.color, rc.highlight, rc.shading).hash(&mut h);
+            (face.id(), small, own_height, &rc.font, rc.size.to_bits(), rc.bold, rc.italic, rc.color, rc.highlight, rc.shading).hash(&mut h);
             (rc.underline_color, rc.underline_words, rc.strike, rc.double_strike, &rc.link, rc.ins, rc.del, rc.hidden).hash(&mut h);
             h.finish()
         };
@@ -302,7 +304,7 @@ impl<'a> Builder<'a> {
         // scan keeps such a bucket from turning quadratic.
         for &(i, s, th) in bucket.iter().rev().take(64) {
             if s == small
-                && th == twin_height
+                && th == own_height
                 && let Some(st) = self.styles.get(i as usize)
                 && st.face.id() == face.id()
                 && (Arc::ptr_eq(&st.rc, rc) || *st.rc == **rc)
@@ -332,8 +334,9 @@ impl<'a> Builder<'a> {
             // A character Times New Roman's metric twin lacks that Times New Roman covers: Word
             // sets it in Times New Roman, so the line is as tall as the twin's, not the taller
             // fallback. Characters Times New Roman lacks too, East Asian fallback faces, and the
-            // real Times New Roman keep the fallback face's height.
-            None if twin_height => {
+            // real Times New Roman keep the fallback face's height. The box for a code without its
+            // symbol font is the run's own font's, and as tall.
+            None if own_height => {
                 let (a, d) = wordcraft_fonts::word::line_metrics(&r.face);
                 let k = face.upem / r.face.upem.max(1.0);
                 (a * k, d * k)
@@ -366,7 +369,7 @@ impl<'a> Builder<'a> {
         // hold in memory, so every format keeps its own style.
         let i = u32::try_from(self.styles.len()).unwrap_or(u32::MAX);
         self.styles.push(st);
-        self.style_index.entry(key).or_default().push((i, small, twin_height));
+        self.style_index.entry(key).or_default().push((i, small, own_height));
         i
     }
 
@@ -576,7 +579,7 @@ impl<'a> Builder<'a> {
             // looked up as a script font ([`lookup_script_family`]): `style` would look its font
             // up as a run font, in Calibri or a core font, which have no Arabic or Hebrew.
             let face = key.face.or(primary_cs.filter(|_| key.complex));
-            let si = self.style(rc, face, small, key.twin_height);
+            let si = self.style(rc, face, small, key.own_height);
             let Some(st) = self.styles.get(si as usize).cloned() else { continue };
             let upper = rc.caps || small;
             // All Caps and Small Caps draw a letter's full capital, which can be several

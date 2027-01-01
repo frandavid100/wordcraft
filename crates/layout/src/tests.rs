@@ -4495,6 +4495,14 @@ fn symbol_codes_without_their_font_are_drawn_as_empty_boxes() {
     assert_eq!(end("\u{F071} Yes"), end("\u{25A1} Yes"));
     assert_eq!(end("\u{F0B7} Yes"), end("\u{2022} Yes"));
     assert_eq!(end("\u{F020}Yes"), end(" Yes"));
+    // The box belongs to the run's font: its line is as tall as one of letters.
+    let height = |text: &str| {
+        let mut d = Document::from_text(text);
+        let chr = wordcraft_doc::CharProps { font: Some("Carlito".into()), ..Default::default() };
+        d.para_mut(StoryRef::Body, &Pos::body(0, 0).path).unwrap().runs[0].props = chr;
+        layout(&d, &mut LayoutCache::new(), &LayoutOptions::default()).caret(&Pos::body(0, 0)).unwrap().height
+    };
+    assert_eq!(height("\u{F071}"), height("Y"));
 }
 
 #[test]
