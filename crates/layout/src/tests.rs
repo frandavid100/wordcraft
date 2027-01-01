@@ -3389,6 +3389,27 @@ fn a_none_format_label_shows_its_text_and_tabs_to_the_indent() {
     }
 }
 
+/// A contents line with a bullet: its right stop is for the page number, not for the text after the
+/// bullet, which goes to the next default stop.
+#[test]
+fn the_text_after_a_label_skips_right_tab_stops() {
+    crate::test_fonts();
+    let mut d = Document::from_text("About this\t3");
+    let id = std::sync::Arc::make_mut(&mut d.numbering).add_list(wordcraft_doc::ListKind::Bullet);
+    let p = d.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
+    p.props.numbering = Some(wordcraft_doc::props::NumRef { num: id, level: 0 });
+    (p.props.indent_left, p.props.indent_first) = (Some(0.0), Some(0.0));
+    p.props.tabs = Some(vec![wordcraft_doc::props::TabStop {
+        pos: 400.0,
+        align: wordcraft_doc::props::TabAlign::Right,
+        leader: wordcraft_doc::props::TabLeader::Dot,
+    }]);
+    let l = lay(&d);
+    let (text, number) = (l.caret(&Pos::body(0, 0)).unwrap(), l.caret(&Pos::body(0, 11)).unwrap());
+    assert!(text.x < 72.0 + 100.0, "{text:?}");
+    assert!(number.x > 72.0 + 300.0 && number.top == text.top, "{number:?}");
+}
+
 #[test]
 fn a_list_number_is_never_kerned() {
     // The test fonts have kerning pairs: with a fallback face without them both widths would match.

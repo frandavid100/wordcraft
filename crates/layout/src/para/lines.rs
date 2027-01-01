@@ -557,7 +557,9 @@ impl<'e> Breaker<'e> {
                 end
             }
             LevelSuffix::Tab => {
-                let t = next_tab(end, &self.rp.tabs, self.default_tab, self.hanging_at, self.tab_origin).pos;
+                // Text can't be aligned on a right or centre stop here: those are for the tabs after it.
+                let tabs: Vec<TabStop> = self.rp.tabs.iter().copied().filter(|t| t.align == TabAlign::Left).collect();
+                let t = next_tab(end, &tabs, self.default_tab, self.hanging_at, self.tab_origin).pos;
                 // The level's own tab stop after the number, when it comes first.
                 match self.level.and_then(|l| l.tab).filter(|p| p.is_finite() && *p > end + 0.01) {
                     Some(p) if p < t => p,
