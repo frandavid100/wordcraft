@@ -1,6 +1,7 @@
 use super::color::{Rgb, TextColor};
 use super::para_props::Border;
 use super::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -367,6 +368,10 @@ pub struct CharProps {
     /// Hyperlink target: a URL, or `#bookmark` for an internal link.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// The text Word shows over the hyperlink (`w:hyperlink w:tooltip`), shared by the link's runs.
+    /// Kept for round trip; [`CharProps::set_link`] drops it when the link leads elsewhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link_tooltip: Option<Arc<str>>,
     /// Tracked insertion: index into `Document::revisions`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ins: Option<u32>,
@@ -575,7 +580,16 @@ impl CharProps {
         if c.link.take().is_some() && c.style.as_deref() == Some("Hyperlink") {
             c.style = None;
         }
+        c.link_tooltip = None;
         c
+    }
+
+    /// Link the text to `link`, or to nothing. The text shown over the old link goes with it.
+    pub fn set_link(&mut self, link: Option<String>) {
+        if self.link != link {
+            self.link_tooltip = None;
+        }
+        self.link = link;
     }
 
     /// The fields of `self` that differ from `base` (equal ones unset): what `self` adds when
@@ -611,7 +625,7 @@ impl CharProps {
     }
 
     fn minus_document_marks(&mut self, base: &CharProps) {
-        drop_same_fields!(self, base; link, ins, del, ligatures, break_clear);
+        drop_same_fields!(self, base; link, link_tooltip, ins, del, ligatures, break_clear);
     }
 
     /// Apply every `Some` field of `patch` on top of `self`.
@@ -653,7 +667,10 @@ impl CharProps {
     }
 
     fn overlay_document_marks(&mut self, patch: &CharProps) {
-        overlay_fields!(self, patch; link, ins, del, fmt_change, ligatures, break_clear);
+        if patch.link.is_some() {
+            self.set_link(patch.link.clone());
+        }
+        overlay_fields!(self, patch; link_tooltip, ins, del, fmt_change, ligatures, break_clear);
     }
     pub fn overlaid(mut self, patch: &CharProps) -> CharProps {
         self.overlay(patch);
@@ -678,6 +695,7 @@ impl CharProps {
     pub fn cleared(&self) -> CharProps {
         CharProps {
             link: self.link.clone(),
+            link_tooltip: self.link_tooltip.clone(),
             ins: self.ins,
             del: self.del,
             fmt_change: self.fmt_change.clone(),
@@ -690,6 +708,6 @@ impl CharProps {
     /// Just the formatting: without the link, revision marks, tracked formatting change and what
     /// a line break clears.
     pub fn formatting(&self) -> CharProps {
-        CharProps { link: None, ins: None, del: None, fmt_change: None, break_clear: None, ..self.clone() }
+        CharProps { link: None, link_tooltip: None, ins: None, del: None, fmt_change: None, break_clear: None, ..self.clone() }
     }
 }

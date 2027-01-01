@@ -73,3 +73,30 @@ fn text_typed_after_a_pasted_link_is_not_a_link() {
     let typed = drawn(&s, "typed");
     assert!(typed.link.is_none() && typed.underline == Underline::None, "{}", s.doc.plain_text(StoryRef::Body));
 }
+
+/// The text Word shows over a link stays with it while it is edited, and goes when it leads elsewhere.
+#[test]
+fn the_text_shown_over_a_link_goes_with_its_address() {
+    let tip = |s: &Session| s.doc.body[0].as_para().unwrap().props_of_char(0).link_tooltip.clone();
+    let linked = || {
+        let mut doc = Document::from_text("the link");
+        let (a, b) = (doc.start_of(StoryRef::Body), doc.end_of(StoryRef::Body));
+        doc.format_range(&a, &b, &|c| {
+            c.link = Some("https://example.org/a".into());
+            c.link_tooltip = Some(Arc::from("Go to footnote 1"));
+        })
+        .unwrap();
+        let mut s = Session::new(doc);
+        s.run("select.all", &json!({})).unwrap();
+        s
+    };
+    let mut s = linked();
+    s.run("format.bold", &json!({})).unwrap();
+    s.run("insert.link", &json!({"url": "https://example.org/a"})).unwrap();
+    assert_eq!(tip(&s).as_deref(), Some("Go to footnote 1"));
+    s.run("insert.link", &json!({"url": "https://example.org/b"})).unwrap();
+    assert_eq!(tip(&s), None);
+    let mut s = linked();
+    s.run("insert.removeLink", &json!({})).unwrap();
+    assert_eq!(tip(&s), None);
+}
