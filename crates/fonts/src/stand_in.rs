@@ -51,6 +51,7 @@ const fn room(family: &'static str, advance: [u16; 4], line: (u16, u16)) -> Room
 }
 
 const ROOMS: &[Room] = &[
+    room("arial black", [550, 550, 550, 550], (1101, 310)),
     room("arial narrow", [361, 390, 361, 390], (936, 212)),
     room("arial rounded mt bold", [489, 489, 489, 489], (946, 211)),
     room("bookman old style", [490, 525, 481, 0], (942, 225)),
@@ -143,14 +144,14 @@ pub struct StandIn {
     pub widths: Option<&'static Widths>,
 }
 
-/// The widths of `known` in a style. An italic that is only the regular slanted (its average is
-/// the same) has the regular's.
+/// The widths of `known` in a style. A bold or an italic that is only the regular thickened or
+/// slanted (its average is the same) has the regular's.
 fn widths_of(known: &Room, bold: bool, italic: bool) -> Option<&'static Widths> {
     let family = if known.family == "gill sans" { "gill sans mt" } else { known.family };
     let of = |style: (bool, bool)| widths::WIDTHS.iter().find(|(f, s, _)| *f == family && *s == style).map(|(_, _, w)| w);
-    let average = |i: usize| known.advance.get(i).copied().filter(|a| *a > 0);
-    let slanted = italic && average(usize::from(bold)).is_some() && average(usize::from(bold)) == average(usize::from(bold) + 2);
-    of((bold, italic)).or_else(|| if slanted { of((bold, false)) } else { None })
+    let average = |(bold, italic)| known.advance.get(usize::from(bold) + 2 * usize::from(italic)).copied().filter(|a| *a > 0);
+    let wanted = average((bold, italic));
+    of((bold, italic)).or_else(|| [(bold, false), (false, false)].into_iter().filter(|s| wanted.is_some() && average(*s) == wanted).find_map(of))
 }
 
 /// How `resolved`, standing in for the missing `family`, takes its room. `None` for an installed
@@ -225,6 +226,20 @@ mod tests {
             let filled = average_advance(&r.face).unwrap() * f64::from(s.x_scale);
             assert!((filled - advance).abs() < 0.006 || s.x_scale == 1.2 || s.x_scale == 0.8, "{family}: {filled}");
         }
+    }
+
+    #[test]
+    fn a_font_with_only_a_heavy_face_is_replaced_by_a_bold_one() {
+        let db = only_source_sans();
+        let weight = |family| resolve_in(&db, family, false, false);
+        for family in ["Arial Black", "Arial Rounded MT Bold"] {
+            let (plain, heavy) = (weight("Arial"), weight(family));
+            assert!(heavy.synth_bold || heavy.face.weight > plain.face.weight, "{family}");
+        }
+        let r = weight("Arial Black");
+        let widths = |bold, italic| stand_in(&db, "Arial Black", "Arial Black", &r, (bold, italic)).unwrap().widths;
+        assert!(widths(false, false).is_some());
+        assert_eq!(widths(true, true), widths(false, false));
     }
 
     #[test]

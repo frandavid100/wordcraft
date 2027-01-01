@@ -89,3 +89,15 @@ fn a_row_whose_first_cell_continues_a_merge_keeps_with_the_next_too() {
     }
     assert_eq!(pages(FULL - 2, vec![table(t)])[0], 1, "the three rows go together");
 }
+
+#[test]
+fn a_kept_row_is_not_split_where_the_page_ends() {
+    // The first row has six lines and room for four: it only breaks there when nothing keeps it.
+    let split = |keep| {
+        let mut t = rows(20.0, &[keep, false]);
+        t.rows[0].props.height = None;
+        t.rows[0].cells[0].blocks = (0..6).map(|i| para_block(line(&format!("text {i}"), keep))).collect();
+        pages(FULL - 4, vec![table(t)])[0]
+    };
+    assert_eq!((split(false), split(true)), (0, 1));
+}

@@ -627,6 +627,9 @@ pub(crate) fn place_table(
             !row_can_start(doc, next, laid, room - height, page_height, fit_merge_content)
         })
     };
+    // Whether row `ri` keeps with the next one: it isn't split where the page ends, but starts the
+    // next page with the rows it is kept with (from the page breaks Word saved).
+    let keeps = |ri: usize| kept.get(ri).is_some_and(|&(end, _)| end > ri);
     let first_painted_row = |row: &table::RowLayout, headers: f32| {
         let (content_top, content_bottom) = merged_content_span(row, true);
         let (header_top, header_bottom) = if headers > 0.0 { (header_content_top, header_content_bottom) } else { (0.0, 0.0) };
@@ -821,7 +824,7 @@ pub(crate) fn place_table(
         let row_cannot_start =
             row.height + row.edge > room + 0.01 && (short_of_min(first, room) || !(splittable && split_keeping_nested(ctx.doc, row, room).is_some()));
         let kept_rows_move_on = !pb.web
-            && row.height + row.edge <= room + 0.01
+            && (row.height + row.edge <= room + 0.01 || keeps(first))
             && kept_next_cannot_start(first, room, pb.bottom - body_top - repeated_height, fragment_bottom < pb.bottom);
         // The body row starts a page: its header rows go there with it.
         let to_page = !pb.web && row_page_break_before(ctx.doc, t, first);
@@ -926,7 +929,7 @@ pub(crate) fn place_table(
             // Move only the prefix's start; an oversized follower cannot separate its kept rows.
             let to_page = page_break && rest.is_none() && !pb.at_page_top() && !fresh;
             let defer_kept = to_page
-                || (pb.y + cur.height <= bottom + 0.01
+                || ((pb.y + cur.height <= bottom + 0.01 || keeps(ri))
                     && !pb.web
                     && (obstructed || (!pb.at_top() && !fresh))
                     && rest.is_none()

@@ -185,7 +185,7 @@ fn substitutes_by_name(family: &str) -> (&'static [&'static str], bool) {
         "arial unicode ms" => (ARIAL_UNICODE, true),
         "arial narrow" => (NARROW, true),
         "verdana" => (VERDANA, true),
-        "tahoma" | "trebuchet ms" | "arial rounded mt bold" => (ARIAL, true),
+        "tahoma" | "trebuchet ms" | "arial black" | "arial rounded mt bold" => (ARIAL, true),
         "segoe ui" => (SEGOE, true),
         "century gothic" => (GOTHIC, true),
         "comic sans ms" => (COMIC, true),
@@ -916,6 +916,8 @@ pub fn resolve(family: &str, bold: bool, italic: bool) -> Resolved {
 
 pub(crate) fn resolve_with_db(db: &FontDb, family: &str, bold: bool, italic: bool) -> Resolved {
     let (fam, substituted, substituted_core) = resolve_family(db, family);
+    // These have only a heavy face: what stands in for them is at least bold.
+    let bold = bold || (substituted && ["arial black", "arial rounded mt bold"].iter().any(|f| f.eq_ignore_ascii_case(family)));
     let face = db.face(&fam, style_name(bold, italic));
     Resolved {
         synth_bold: bold && face.weight < 600.0,

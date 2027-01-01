@@ -22317,7 +22317,7 @@ fn oversized_kept_rows_finish() {
 }
 
 #[test]
-fn kept_row_can_split_itself() {
+fn a_kept_row_moves_whole_rather_than_split() {
     crate::test_fonts();
     let mut d = row_keep_doc();
     let t = d.table_mut(StoryRef::Body, &Path::top(1)).unwrap();
@@ -22329,7 +22329,7 @@ fn kept_row_can_split_itself() {
     props.keep_lines = Some(false);
     *p = Paragraph::with_text(&"Heading\n".repeat(10), Default::default());
     p.props = props;
-    assert_eq!(row_keep_pages(&d), [0, 1]);
+    assert_eq!(row_keep_pages(&d), [1, 1], "in the page breaks Word saved, such rows start the next page whole");
 }
 
 #[test]
