@@ -42,6 +42,7 @@ pub(super) fn bounds(s: &mut Session, v: &Value) -> CmdResult {
             }
             crate::cmd::chart::redraw(o, &theme);
         })?;
+        crate::cmd::chart::refit(s, &pos);
     }
     let pos = match (to, in_text) {
         (Some((x, y)), _) => move_object(s, pos, p::u64(v, "page"), x, y, (w, h))?,

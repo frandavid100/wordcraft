@@ -3,16 +3,19 @@
 //!
 //! A chart is an inline [`InlineObject::Graphic`] whose graphic keeps its model
 //! ([`ChartSpec`]); it is drawn by the same code that draws charts read from files, and saved as
-//! a chart part with its data in it (see `wordcraft_docx::chart_xml`). Charts made by other
-//! programs are shown as they are; the chart commands only edit charts with a model.
+//! a chart part with its data in it (see `wordcraft_docx::chart_xml`). A chart made by another
+//! program has no model: the commands change its own part (see `wordcraft_docx::edit_part`), so it
+//! keeps all that the model leaves out.
 
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+use wordcraft_doc::Pos;
 use wordcraft_doc::chart::{ChartAxis, ChartSeries, ChartSpec, ChartType, LegendPos, MAX_POINTS, MAX_SERIES, value_axis};
 use wordcraft_doc::graphic::{Graphic, GraphicKind};
 use wordcraft_doc::para::{Float, InlineObject};
 use wordcraft_doc::props::Rgb;
+use wordcraft_docx::{PartChart, PartData, PartEdit, PartSeries, edit_part, part_chart, part_items};
 
 use super::objects::selected;
 use super::{delete_selection, sel_result};
@@ -32,7 +35,8 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         CommandSpec::new("chart.type", "Change Chart Type", "Chart Design › Type", |s, v| {
             let kind = chart_type(v)?.ok_or_else(|| CmdError::Params(format!("`type` is required: {TYPES}")))?;
-            edit(s, |c| {
+            let kept = |_: &PartChart| PartEdit { kind: Some(kind), ..Default::default() };
+            edit(s, kept, |c| {
                 // A scatter series is drawn as markers without a line; the other types draw it.
                 if (c.kind == ChartType::Scatter) != (kind == ChartType::Scatter) {
                     for series in &mut c.series {
@@ -64,7 +68,9 @@ pub fn specs() -> Vec<CommandSpec> {
             }
             let cats = cats.map(categories).transpose()?;
             let series = series.map(series_list).transpose()?;
-            edit(s, move |c| {
+            let rows = d.get("categoriesFrom").and_then(Value::as_array).map(|a| a.iter().map(place).collect::<Vec<_>>());
+            let kept = |c: &PartChart| PartEdit { data: Some(part_data(c, cats.as_deref(), rows.as_deref(), series.as_deref())), ..Default::default() };
+            edit(s, kept, |c| {
                 if let Some(cats) = &cats {
                     c.categories = cats.clone();
                 }
@@ -83,7 +89,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 Ok(())
             })
         })
-        .params(r#"{"data": {"categories"?: [string], "series"?: [{"name": string, "values": [number|null], "from"?: n|null}]}} (from: the series, counted from 0, whose formatting it keeps, null for a new one; the one in its place by default)"#)
+        .params(r#"{"data": {"categories"?: [string], "series"?: [{"name": string, "values": [number|null], "from"?: n|null}], "categoriesFrom"?: [n|null]}} (from: the series, counted from 0, whose formatting it keeps, null for a new one; the one in its place by default. categoriesFrom: the same for each category)"#)
         .when(has_chart),
         CommandSpec::new("chart.title", "Chart Title", "Chart Design › Chart Layouts › Add Chart Element", |s, v| {
             let text = match v.get("text") {
@@ -92,15 +98,19 @@ pub fn specs() -> Vec<CommandSpec> {
                 None => None,
                 Some(_) => return Err(CmdError::Params("`text`: a string, or null for no title".into())),
             };
-            edit(s, move |c| {
-                c.title = match &text {
-                    Some(t) => t.clone(),
-                    // No text given: switch the title on (placeholder) or off.
-                    None if c.title.is_some() => None,
-                    None => Some("Chart Title".into()),
-                };
-                Ok(())
-            })
+            // No text given: switch the title on (placeholder) or off.
+            let next = |now: &Option<String>| match &text {
+                Some(t) => t.clone(),
+                None => now.is_none().then(|| "Chart Title".to_string()),
+            };
+            edit(
+                s,
+                |c| PartEdit { title: Some(next(&c.title)), ..Default::default() },
+                |c| {
+                    c.title = next(&c.title);
+                    Ok(())
+                },
+            )
         })
         .params(r#"{"text"?: string|null} (no text: switch the title on or off)"#)
         .when(has_chart),
@@ -110,20 +120,22 @@ pub fn specs() -> Vec<CommandSpec> {
                 Some(id) => Some(Some(LegendPos::from_id(id).ok_or_else(|| CmdError::Params("`pos`: right|left|top|bottom|none".into()))?)),
                 None => None,
             };
-            edit(s, move |c| {
-                c.legend = match pos {
-                    Some(p) => p,
-                    None if c.legend.is_some() => None,
-                    None => Some(LegendPos::Bottom),
-                };
-                Ok(())
-            })
+            let next = |now: Option<LegendPos>| pos.unwrap_or_else(|| now.is_none().then_some(LegendPos::Bottom));
+            edit(
+                s,
+                |c| PartEdit { legend: Some(next(c.legend)), ..Default::default() },
+                |c| {
+                    c.legend = next(c.legend);
+                    Ok(())
+                },
+            )
         })
         .params(r#"{"pos"?: "right|left|top|bottom|none"} (no pos: switch the legend on or off)"#)
         .when(has_chart),
         CommandSpec::new("chart.dataLabels", "Data Labels", "Chart Design › Chart Layouts › Add Chart Element", |s, v| {
             let on = p::bool(v, "on").or_else(|| p::bool(v, "value"));
-            edit(s, move |c| {
+            let kept = |c: &PartChart| PartEdit { data_labels: Some(on.unwrap_or(!c.data_labels)), ..Default::default() };
+            edit(s, kept, |c| {
                 c.data_labels = on.unwrap_or(!c.data_labels);
                 // The chart's setting replaces each series' own.
                 for series in &mut c.series {
@@ -145,9 +157,26 @@ pub fn selected_chart(s: &Session) -> Option<Arc<ChartSpec>> {
     }
 }
 
-fn has_chart(s: &Session) -> Option<&'static str> {
+/// What can be changed about the selected chart when another program made it.
+pub fn selected_part(s: &Session) -> Option<PartChart> {
     match selected(s) {
-        Some((_, InlineObject::Graphic { graphic, .. })) if graphic.chart.is_some() => None,
+        Some((_, InlineObject::Graphic { graphic, .. })) if graphic.chart.is_none() => part_chart(&s.doc, graphic.source.as_deref()?),
+        _ => None,
+    }
+}
+
+/// Whether the commands can change the selected chart, without reading it.
+pub fn can_edit(s: &Session) -> bool {
+    has_chart(s).is_none()
+}
+
+fn has_chart(s: &Session) -> Option<&'static str> {
+    let kept = |g: &Graphic| {
+        let mut refs = g.source.iter().flat_map(|e| &e.refs);
+        g.kind == GraphicKind::Chart && refs.any(|r| !r.external && r.kind.ends_with("/chart") && s.doc.passthrough.contains_key(&r.target))
+    };
+    match selected(s) {
+        Some((_, InlineObject::Graphic { graphic, .. })) if graphic.chart.is_some() || kept(&graphic) => None,
         Some((_, InlineObject::Graphic { graphic, .. })) if graphic.kind == GraphicKind::Chart => {
             Some("this chart was made in another program: WordCraft shows it but can't edit it")
         }
@@ -209,13 +238,26 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
     Ok(out)
 }
 
-/// Change the selected chart's model with `f`, then draw it again at its size.
-fn edit(s: &mut Session, f: impl Fn(&mut ChartSpec) -> Result<(), CmdError>) -> CmdResult {
+/// Change the selected chart's model with `f`, or its own part with `kept` when it has none, then
+/// draw it again at its size.
+fn edit(s: &mut Session, kept: impl Fn(&PartChart) -> PartEdit, f: impl Fn(&mut ChartSpec) -> Result<(), CmdError>) -> CmdResult {
     let (pos, obj) = selected(s).ok_or_else(|| CmdError::Disabled("select a chart first".into()))?;
     let InlineObject::Graphic { w, h, graphic, .. } = obj else { return Err(CmdError::Disabled("select a chart first".into())) };
-    let mut spec = graphic.chart.as_deref().cloned().ok_or_else(|| CmdError::Disabled("this chart can't be edited".into()))?;
-    f(&mut spec)?;
-    let next = Arc::new(chart_graphic(spec, &s.doc.settings.theme_colors, w, h));
+    let next = match graphic.chart.as_deref().cloned() {
+        Some(mut spec) => {
+            f(&mut spec)?;
+            chart_graphic(spec, &s.doc.settings.theme_colors, w, h)
+        }
+        None => {
+            let closed = || CmdError::Disabled("this chart can't be edited".into());
+            let source = graphic.source.as_deref().ok_or_else(closed)?;
+            let now = part_chart(&s.doc, source).ok_or_else(closed)?;
+            let source = edit_part(&mut s.doc, source, &kept(&now)).map_err(|e| CmdError::Failed(e.to_string()))?;
+            let items = part_items(&s.doc, &source, w, h).ok_or_else(closed)?;
+            Graphic { items, w, h, source: Some(Arc::new(source)), ..(*graphic).clone() }
+        }
+    };
+    let next = Arc::new(next);
     let out = json!({"chart": next.chart.as_deref()});
     let para = s.doc.para_mut(pos.story, &pos.path)?;
     if let Some(InlineObject::Graphic { graphic, .. }) = para.object_at_mut(pos.off) {
@@ -242,6 +284,52 @@ pub fn redraw(o: &mut InlineObject, theme: &[Rgb]) {
         let source = graphic.source.clone();
         *graphic = Arc::new(Graphic { source, ..chart_graphic(spec.clone(), theme, *w, *h) });
     }
+}
+
+/// Draw the chart at `pos` again at its size when it has no model (see [`redraw`]): its letters
+/// keep theirs.
+pub(super) fn refit(s: &mut Session, pos: &Pos) {
+    let object = s.doc.para_at(pos).and_then(|p| p.object_at(pos.off)).cloned();
+    let Some(InlineObject::Graphic { w, h, graphic, .. }) = object else { return };
+    if graphic.kind != GraphicKind::Chart || graphic.chart.is_some() || (graphic.w, graphic.h) == (w, h) {
+        return;
+    }
+    let Some(items) = graphic.source.as_deref().and_then(|source| part_items(&s.doc, source, w, h)) else { return };
+    let Ok(para) = s.doc.para_mut(pos.story, &pos.path) else { return };
+    if let Some(InlineObject::Graphic { graphic, .. }) = para.object_at_mut(pos.off) {
+        *graphic = Arc::new(Graphic { items, w, h, ..(**graphic).clone() });
+    }
+    para.touch();
+}
+
+/// The data of `now` with the categories and series given in their place. `rows` says where each
+/// category was.
+fn part_data(now: &PartChart, cats: Option<&[String]>, rows: Option<&[Option<usize>]>, series: Option<&[SeriesData]>) -> PartData {
+    let old = now.categories.len();
+    let from = |i: usize| rows.map_or(Some(i), |r| r.get(i).copied().flatten()).filter(|i| *i < old);
+    let mut categories: Vec<_> = cats.unwrap_or(&now.categories).iter().enumerate().map(|(i, t)| (t.clone(), from(i))).collect();
+    let series: Vec<PartSeries> = match series {
+        Some(s) => {
+            let was = |j: usize, s: &SeriesData| s.from.unwrap_or(Some(j)).filter(|j| *j < now.series.len());
+            s.iter().enumerate().map(|(j, s)| PartSeries { name: s.name.clone(), values: s.values.clone(), from: was(j, s) }).collect()
+        }
+        None => now
+            .series
+            .iter()
+            .enumerate()
+            .map(|(j, (name, values))| PartSeries { name: name.clone(), values: values.clone(), from: Some(j) })
+            .collect(),
+    };
+    // Values without a category have room too.
+    for i in categories.len()..series.iter().map(|s| s.values.len()).max().unwrap_or(0).min(MAX_POINTS) {
+        categories.push((String::new(), from(i)));
+    }
+    PartData { categories, series }
+}
+
+/// A place counted from 0, or none.
+fn place(v: &Value) -> Option<usize> {
+    v.as_u64().and_then(|i| usize::try_from(i).ok())
 }
 
 /// Category labels from JSON: strings, or numbers written as text.
@@ -278,7 +366,7 @@ fn series_list(v: &Value) -> Result<Vec<SeriesData>, CmdError> {
                 None | Some(Value::Null) => Vec::new(),
                 Some(_) => return Err(CmdError::Params("`values`: an array of numbers (null for none)".into())),
             };
-            let from = s.get("from").map(|f| f.as_u64().and_then(|i| usize::try_from(i).ok()));
+            let from = s.get("from").map(place);
             Ok(SeriesData { name, values, from })
         })
         .collect()

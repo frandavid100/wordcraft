@@ -11405,6 +11405,66 @@ fn a_chart_is_resized_and_wrapped_but_not_turned() {
     assert_eq!((kept.0, kept.1.wrap), (small, Wrap::Square));
 }
 
+/// A selected chart with what the model leaves out, as a file from another program has.
+fn foreign_chart() -> Session {
+    use std::sync::Arc;
+    use wordcraft_doc::graphic::{Embedded, EmbeddedRef, Graphic};
+    use wordcraft_doc::para::InlineObject;
+    let mut s = s();
+    run(&mut s, "insert.chart", json!({"type": "column", "title": "Old"}));
+    let (size, _, items) = first_graphic(&s);
+    let part = "word/charts/chart1.xml";
+    let spec = first_chart(&s.doc).unwrap();
+    let x = String::from_utf8(wordcraft_docx::chart_xml(&spec)).unwrap().replace("<c:roundedCorners val=\"0\"/>", "<c:roundedCorners val=\"1\"/>");
+    s.doc.passthrough.insert(part.into(), Arc::new(x.into_bytes()));
+    let line = format!("P\t{part}\tapplication/vnd.openxmlformats-officedocument.drawingml.chart+xml\n");
+    s.doc.passthrough.insert("wordcraft:embedded.parts".into(), Arc::new(line.into_bytes()));
+    let xml = r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></a:graphicData></a:graphic>"#.into();
+    let kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart".into();
+    let source = Embedded { xml, refs: vec![EmbeddedRef { id: "rId1".into(), kind, target: part.into(), external: false }] };
+    let kept = Arc::new(Graphic { items, w: size.0, h: size.1, source: Some(Arc::new(source)), ..Default::default() });
+    let para = s.doc.para_mut(StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap();
+    if let Some(InlineObject::Graphic { graphic, .. }) = para.objects.first_mut() {
+        *graphic = kept;
+    }
+    para.touch();
+    s
+}
+
+#[test]
+fn a_chart_from_another_program_is_changed_in_its_own_part() {
+    let mut s = foreign_chart();
+    let now = |s: &Session| crate::cmd::chart::selected_part(s).expect("a chart that can be changed");
+    assert!(first_chart(&s.doc).is_none() && crate::cmd::chart::can_edit(&s));
+    let before = (now(&s), first_graphic(&s).2);
+    run(&mut s, "chart.type", json!({"type": "line"}));
+    run(&mut s, "chart.title", json!({"text": "New"}));
+    run(&mut s, "chart.legend", json!({"pos": "none"}));
+    run(&mut s, "chart.dataLabels", json!({}));
+    run(
+        &mut s,
+        "chart.editData",
+        json!({"data": {"categories": ["A", "B"], "categoriesFrom": [1, null], "series": [{"name": "S", "values": [1, 2], "from": 1}]}}),
+    );
+    let after = now(&s);
+    assert_eq!(
+        (after.kind, after.title.as_deref(), after.legend, after.data_labels),
+        (Some(wordcraft_doc::chart::ChartType::Line), Some("New"), None, true)
+    );
+    assert_eq!((after.categories.clone(), after.series.clone()), (vec!["A".into(), "B".into()], vec![("S".into(), vec![Some(1.0), Some(2.0)])]));
+    assert_ne!(first_graphic(&s).2, before.1, "drawn again");
+    let back = Session::new(wordcraft_docx::read(&wordcraft_docx::write(&s.doc).unwrap()).unwrap());
+    assert_eq!(first_graphic(&back).2, first_graphic(&s).2, "the same once saved and opened");
+    for _ in 0..5 {
+        run(&mut s, "edit.undo", json!({}));
+    }
+    run(&mut s, "select.all", json!({}));
+    assert_eq!((now(&s), first_graphic(&s).2), before);
+    run(&mut s, "arrange.bounds", json!({"width": 150}));
+    let ((w, _), _, items) = first_graphic(&s);
+    assert!((w - 150.0).abs() < 0.1 && items != before.1, "drawn for its new size");
+}
+
 #[test]
 fn chart_series_keep_the_formatting_of_the_series_they_come_from() {
     let mut s = s();

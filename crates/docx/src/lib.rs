@@ -4,6 +4,7 @@
 //! between the shared `craft-wordmodel` and WordCraft's application document model.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod chart_part;
 mod fit;
 mod model_bridge;
 
@@ -22,6 +23,7 @@ pub fn is_encrypted(bytes: &[u8]) -> bool {
     wordcraft_doc::cfb_guard::check(bytes).is_ok() && craft_docx::is_encrypted(bytes)
 }
 
+pub use chart_part::{PartChart, PartData, PartEdit, PartError, PartSeries, edit_part, part_chart, part_items};
 pub use model_bridge::{from_shared_model, to_shared_model};
 
 /// An alternative format chunk's content, as a [`ChunkImporter`] gets it.

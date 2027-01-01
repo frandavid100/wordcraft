@@ -174,6 +174,7 @@ fn size_matching(s: &mut Session, v: &Value, pred: impl Fn(&InlineObject) -> boo
             crate::cmd::chart::redraw(o, &theme);
             crate::cmd::smart_art::redraw(o, &theme);
         })?;
+        crate::cmd::chart::refit(s, pos);
         last = serde_json::to_value(o).unwrap_or(Value::Null);
     }
     Ok(json!({"object": last, "count": planned.len()}))

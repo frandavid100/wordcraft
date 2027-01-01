@@ -9011,7 +9011,9 @@ version = "0.22.0"
 dependencies = [
  "base64 0.23.1",
  "cfb",
+ "chrono",
  "craft-docx",
+ "craft-opc",
  "craft-wordmodel",
  "craft-xml",
  "craft-zip",
