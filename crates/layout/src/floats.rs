@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use super::ctx::Ctx;
 use super::headers::header_areas;
-use super::page::{PageBuilder, PageFrame, margin_y};
+use super::page::{PageBuilder, PageFrame, margin_y, page_frame};
 use super::placed::Placed;
 use super::table_flow::footer_table_wraps;
 use super::{
@@ -586,7 +586,7 @@ pub(crate) fn fitting(pl: &ParaLayout, l0: usize, top: f32, bottom: f32, (mut mo
 pub(crate) fn place_late(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, oi: usize, top: f32, late: &mut LateFloats) {
     let Some(o) = p.objects.get(oi) else { return };
     let Some((w, h, float)) = floating(o) else { return };
-    let frame = PageFrame { sect: pb.sect, margin_area: None, origin: (0.0, 0.0), number: pb.number, mirror: ctx.mirror };
+    let frame = page_frame(pb, ctx.mirror);
     let (w, h) = drawn_size(ctx, Some(&frame), o, w, h, float);
     let mut rect = float_rect(Some(frame), (pb.col_x(), pb.col_w()), top, w, h, float);
     rect.y -= below_paper(ctx, pb.sect, rect, float);
@@ -673,7 +673,7 @@ fn anchor_floats_but(
         // The paragraph's top, and whether text was placed before it on the page.
         let top = y0 - before;
         let text_before = top > pb.top + 0.5 || pb.col > 0;
-        let frame = PageFrame { sect: pb.sect, margin_area: None, origin: (0.0, 0.0), number: pb.number, mirror: ctx.mirror };
+        let frame = page_frame(pb, ctx.mirror);
         // An object left out of the layout (hidden, or deleted in the final text) is not placed, so
         // it takes no room either.
         let left_out = left_out_objects(ctx.doc, p, None, ctx.opts.show_hidden, ctx.hide_deleted);
@@ -743,7 +743,7 @@ fn anchor_floats_but(
         let page = pb.pages.len().saturating_sub(1);
         let top = y0 - before;
         let text_before = top > pb.top + 0.5 || pb.col > 0;
-        let frame = PageFrame { sect: pb.sect, margin_area: None, origin: (0.0, 0.0), number: pb.number, mirror: ctx.mirror };
+        let frame = page_frame(pb, ctx.mirror);
         for (oi, o) in p.objects.iter().enumerate() {
             let Some((_, _, float)) = floating(o) else { continue };
             let Some(&area) = areas.get(&oi) else { continue };

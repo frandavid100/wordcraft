@@ -6,7 +6,7 @@ use super::floats::{
     drawing_wrap, drawn_size, fitting, float_rect, floating, late_floats, left_out_objects, place_late, place_objects, rel_exclusions, wrap_area,
 };
 use super::notes::{DECOR_STORY, NoteBox, para_notes};
-use super::page::{FrameColumn, PageBuilder, PageFrame, item_bottom};
+use super::page::{FrameColumn, PageBuilder, PageFrame, item_bottom, page_frame};
 use super::placed::Placed;
 use super::table_flow::{StartNeed, table_start_need};
 use super::{
@@ -144,7 +144,7 @@ fn place_shared_text_frame(ctx: &mut Ctx, pb: &mut PageBuilder, block: usize, bo
         return false;
     }
     let place = |pb: &PageBuilder, mirror: bool| {
-        let page = PageFrame { sect: pb.sect, margin_area: None, origin: (0.0, 0.0), number: pb.number, mirror };
+        let page = page_frame(pb, mirror);
         float_rect(Some(page), (pb.col_x(), pb.col_w()), pb.y, framed.width, framed.height, &float)
     };
     let mut rect = place(pb, ctx.mirror);
@@ -208,7 +208,7 @@ fn place_page_text_frame(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, blo
     }
     let initial_width = fr.w.unwrap_or_else(|| pb.col_w()).clamp(1.0, 1584.0);
     let label = ctx.next_label(p);
-    let page = PageFrame { sect: pb.sect, margin_area: None, origin: (0.0, 0.0), number: pb.number, mirror: ctx.mirror };
+    let page = page_frame(pb, ctx.mirror);
     let height = |text: f32| fr.h.map_or(text, |h| if fr.h_exact { h } else { h.max(text) });
     // Each layout after the first counts its automatic equation numbers from where the first did.
     let eq_start = ctx.eq_count;
@@ -1191,7 +1191,7 @@ impl<'a> Flow<'a> {
         self.space_here = 0.0;
         // Pictures, shapes and text boxes in these lines (web view: floats placed by this piece).
         let at = ObjFrame {
-            page: Some(PageFrame { sect: pb.sect, margin_area: None, origin: (0.0, 0.0), number: pb.number, mirror: ctx.mirror }),
+            page: Some(page_frame(pb, ctx.mirror)),
             col: (x, col_w),
             para_y: if pb.web { y } else { self.anchor_y },
             table_chr: None,
@@ -1672,14 +1672,7 @@ pub(crate) fn place_outline_para(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragr
     let bottom_room = edges.bottom;
     let mut items = Vec::new();
     push_para(&mut items, (StoryRef::Body, &[block as u32]), &pl, (0, l1), (x, y), width, edges);
-    let at = ObjFrame {
-        page: Some(PageFrame { sect: pb.sect, margin_area: None, origin: (0.0, 0.0), number: pb.number, mirror: ctx.mirror }),
-        col: (x, width),
-        para_y: y,
-        table_chr: None,
-        pinned: None,
-        late: None,
-    };
+    let at = ObjFrame { page: Some(page_frame(pb, ctx.mirror)), col: (x, width), para_y: y, table_chr: None, pinned: None, late: None };
     let (behind, front) = place_objects(
         ctx,
         &ObjectPlacement {
@@ -1926,9 +1919,10 @@ fn chain_room(
                 // with nothing on this page (Word ignores its Keep with next).
                 let keeps = pl.rp.keep_next && !(new_page && p.section.is_some());
                 // One ending in a page break and its mark: nothing after it is on this page, and
-                // it has no bottom border or space after here (`Flow::keep_together`).
+                // it has no bottom border or space after here (`Flow::keep_together`). The mark's
+                // own line needs no room.
                 if keeps && !web_view(ctx) && !ctx.doc.settings.split_page_break_mark && ends_in_break_mark(p, &pl) {
-                    return Some(same(total + gap + top + pl.height));
+                    return Some(same(total + gap + top + first_break(&pl).map_or(pl.height, |l| l.top + l.height)));
                 }
                 // One holding a page or column break isn't kept with the next (#6919).
                 let kept = keeps && (web_view(ctx) || !holds_break(&pl));
@@ -1969,7 +1963,9 @@ fn chain_room(
                             first_break(&pl).filter(|_| !ends_in_break_mark(p, &pl)).map_or(pl.height + bottom, |l| l.top + l.height)
                         } else if pl.rp.widow_control && pl.lines.len() >= 2 {
                             // Neither split of three lines is allowed (`settled_end`).
-                            to(if pl.lines.len() == 3 { 2 } else { 1 })
+                            // What comes after a page break, its mark included, needs no room here.
+                            let start = to(if pl.lines.len() == 3 { 2 } else { 1 });
+                            first_break(&pl).filter(|_| !web_view(ctx)).map_or(start, |l| start.min(l.top + l.height - pl.lines[0].top))
                         } else {
                             to(0)
                         },

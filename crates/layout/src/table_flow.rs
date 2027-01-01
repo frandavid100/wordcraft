@@ -6,7 +6,7 @@ use super::headers::{begins_section, header_areas, header_items_cap, header_tabl
 use super::kept_rows::KeptTable;
 use super::merge_flow::{self, MergeFlow};
 use super::notes::{NoteBox, keep_table_notes, measure_table_notes, table_notes};
-use super::page::{PageBuilder, PageFrame, page_frame};
+use super::page::{PageBuilder, PageFrame, margin_y, page_frame};
 use super::para::{MIN_SPAN, block_spans};
 use super::placed::Placed;
 use super::reuse::{Noting, Place};
@@ -1063,7 +1063,7 @@ fn remember_floating_table(ctx: &mut Ctx, pb: &mut PageBuilder, block: usize, ar
 fn float_table_v_area(pb: &PageBuilder, f: &TableFloat) -> (f32, f32) {
     match f.v_rel {
         Anchor::Page => (0.0, pb.sect.page_h),
-        Anchor::Margin => (pb.sect.margin_top.abs(), pb.sect.text_height()),
+        Anchor::Margin => margin_y(&page_frame(pb, false)),
         _ => (pb.y, 0.0),
     }
 }

@@ -19542,6 +19542,36 @@ fn keep_lines_holds_a_paragraph_only_down_to_its_page_break() {
     }
 }
 
+/// Widow control holds the first two lines of a paragraph together, but what comes after a page
+/// break in it needs no room here: a kept heading stays above a paragraph that is only a break.
+#[test]
+fn a_kept_heading_stays_above_a_page_break_that_fits() {
+    use wordcraft_doc::props::LineSpacing;
+    crate::test_fonts();
+    let mut d = Document::new();
+    let para = |text: &str, keep_next: bool| {
+        let mut x = wordcraft_doc::Paragraph::with_text(text, Default::default());
+        let none = Some(0.0);
+        let line_spacing = Some(LineSpacing::Exactly(12.0));
+        x.props = ParaProps {
+            space_before: none,
+            space_after: none,
+            line_spacing,
+            keep_next: Some(keep_next),
+            widow_control: Some(true),
+            ..Default::default()
+        };
+        wordcraft_doc::para_block(x)
+    };
+    // All the lines of the page but two.
+    let fillers = (d.last_section.text_height() / 12.0) as usize - 2;
+    d.body = (0..fillers).map(|i| para(&format!("F{i}"), false)).collect();
+    d.body.extend([para("", true), para("\u{C}", false), para("After", false)]);
+    let l = lay(&d);
+    let page = |block: usize| l.caret(&Pos::body(block, 0)).unwrap().page;
+    assert_eq!((page(fillers), page(fillers + 1), page(fillers + 2)), (0, 0, 1));
+}
+
 /// #6937 review: a kept heading before a kept paragraph that holds a break and is kept together
 /// counts that paragraph's bottom border, as the paragraph does when it moves whole: the heading
 /// goes over with it rather than staying alone at the foot of the page, at every place on the
@@ -23025,6 +23055,29 @@ fn body_keeps_clear_of_a_wrapped_footer_object() {
     assert!(wrapped > 0.0 && wrapped <= top + 0.01, "text to {wrapped}, object from {top}");
     let (behind, top) = last(Wrap::BehindText);
     assert!(behind > top, "text to {behind}, object from {top}");
+}
+
+/// An object of the body placed from the margin is placed from where the body starts, below a
+/// header taller than the margin, as page breaks Word saved show.
+#[test]
+fn an_object_placed_from_the_margin_goes_below_a_tall_header() {
+    crate::test_fonts();
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    let above = |header_lines: usize| {
+        let mut d = Document::from_text("Body text.");
+        let header = (0..header_lines).map(|_| wordcraft_doc::para_block(Paragraph::with_text("Header", Default::default()))).collect();
+        let id = d.add_part(wordcraft_doc::PartKind::Header, header);
+        d.last_section.headers.default = Some(id);
+        let float = Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Margin, v_rel: Anchor::Margin, x: 0.0, y: -20.0, ..Default::default() };
+        d.insert_object(&Pos::body(0, 0), rect_shape(50.0, 10.0, float), &Default::default()).unwrap();
+        let l = lay(&d);
+        let page = &l.pages[0];
+        let objects = page.items.iter().filter_map(|it| if let Placed::Object { rect, .. } = it { Some(rect.y) } else { None });
+        (page.body.y, objects.collect::<Vec<_>>())
+    };
+    let ((plain, low), (pushed, lower)) = (above(1), above(8));
+    assert!(pushed > plain + 50.0, "{plain} {pushed}");
+    assert_eq!((low, lower), (vec![plain - 20.0], vec![pushed - 20.0]));
 }
 
 /// Word keeps the body clear of an object wrapped in the page's header: its text goes on beside

@@ -967,6 +967,8 @@ pub(crate) fn margin_y(f: &PageFrame) -> (f32, f32) {
 }
 
 /// The page `pb` is filling, for placing floating objects on it (`mirror`: [`Ctx::mirror`]).
+/// Its Margin anchor area is the body as it is there, below a header taller than the margin.
 pub(crate) fn page_frame<'a>(pb: &PageBuilder<'a>, mirror: bool) -> PageFrame<'a> {
-    PageFrame { sect: pb.sect, margin_area: None, origin: (0.0, 0.0), number: pb.number, mirror }
+    let body = pb.pages.last().filter(|_| !pb.web).map(|page| (page.body.y, page.body.bottom()));
+    PageFrame { sect: pb.sect, margin_area: body, origin: (0.0, 0.0), number: pb.number, mirror }
 }
