@@ -1181,6 +1181,7 @@ impl<'a> Flow<'a> {
         // Decoration follows the column this piece occupies, including after a width relay.
         let col_w = pb.col_w();
         let end = push_para(&mut items, (StoryRef::Body, &[self.block as u32]), &self.pl, (l0, l1), (x, y), col_w, edges);
+        shade_round(&mut items, &pb.float_table_boxes);
         pb.para_end = Some((pb.pages.len(), pb.col, end));
         // Late floats whose anchor line came here after all are placed with these lines.
         self.late.piece = (pb.pages.len(), pb.col);
@@ -1721,7 +1722,11 @@ fn mirror_shift(rp: &wordcraft_doc::resolve::ResolvedPara, number: u32, web: boo
 /// space after of the paragraph above it (`above`, as in `PageBuilder::prev`): same-style
 /// contextual spacing the one above asks for, or automatic spacing between two items of a list. The
 /// tests `Flow::merge_gap` makes.
-fn drops_space_after(above: &(String, bool, f32, bool, Option<u32>), rp: &wordcraft_doc::resolve::ResolvedPara, list: Option<u32>) -> bool {
+pub(crate) fn drops_space_after(
+    above: &(String, bool, f32, bool, Option<u32>),
+    rp: &wordcraft_doc::resolve::ResolvedPara,
+    list: Option<u32>,
+) -> bool {
     let (style, ctxl, _, after_auto, listed) = above;
     (*style == rp.style && *ctxl) || (list.is_some() && *listed == list && *after_auto)
 }
@@ -1746,6 +1751,36 @@ fn space_after_kept(ctx: &Ctx, block: usize, rp: &wordcraft_doc::resolve::Resolv
         }
     }
     after
+}
+
+/// Keep the shading of a paragraph off the floating tables (`boxes`) its text runs beside: drawn
+/// after them, it would cover their cells.
+fn shade_round(items: &mut Vec<Placed>, boxes: &[wordcraft_geom::Rect]) {
+    use wordcraft_geom::Rect;
+    for hole in boxes {
+        // The outer half of its border lines too.
+        let hole = &hole.inset(-1.0, -1.0, -1.0, -1.0);
+        let mut out = Vec::with_capacity(items.len());
+        for it in items.drain(..) {
+            let Placed::Fill { rect: r, color, story } = &it else {
+                out.push(it);
+                continue;
+            };
+            if !r.intersects(hole) {
+                out.push(it);
+                continue;
+            }
+            let (top, bottom) = (r.y.max(hole.y), r.bottom().min(hole.bottom()));
+            let pieces = [
+                Rect::new(r.x, r.y, r.w, top - r.y),
+                Rect::new(r.x, top, hole.x - r.x, bottom - top),
+                Rect::new(hole.right(), top, r.right() - hole.right(), bottom - top),
+                Rect::new(r.x, bottom, r.w, r.bottom() - bottom),
+            ];
+            out.extend(pieces.into_iter().filter(|p| p.w > 0.01 && p.h > 0.01).map(|rect| Placed::Fill { rect, color: *color, story: *story }));
+        }
+        *items = out;
+    }
 }
 
 /// The first line of `pl` that ends in a page or column break.

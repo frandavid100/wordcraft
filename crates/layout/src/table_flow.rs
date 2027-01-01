@@ -1,7 +1,7 @@
 use super::boxes::{BoxInput, clear_of_float_tables, layout_box};
 use super::ctx::{Ctx, with_pct_base};
 use super::floats::{AreaKind, WrapArea, align_in, body_wraps, rel_exclusions};
-use super::flow::again;
+use super::flow::{again, drops_space_after};
 use super::headers::{begins_section, header_areas, header_items_cap, header_table_areas, keeps_body_clear, placed_cost};
 use super::kept_rows::KeptTable;
 use super::merge_flow::{self, MergeFlow};
@@ -10,7 +10,7 @@ use super::page::{PageBuilder, PageFrame, margin_y, page_frame};
 use super::para::{MIN_SPAN, block_spans};
 use super::placed::Placed;
 use super::reuse::{Noting, Place};
-use super::{Anchor, Arc, HeightRule, Path, Rect, StoryRef, TableFloat, ViewMode, WrapText, table};
+use super::{Anchor, Arc, Block, HeightRule, Path, Rect, StoryRef, TableFloat, ViewMode, WrapText, table};
 
 /// What the page's footer keeps the body clear of: its page tables wrap only the intersecting
 /// body lines, which resume below them, and so do its floating objects.
@@ -526,7 +526,10 @@ pub(crate) fn place_table(
     mut rec: Option<Noting<'_, '_>>,
 ) {
     let from = rec.as_ref().and_then(|(rec, _)| rec.go_on_in(block)).and_then(|(_, _, row)| row);
-    pb.prev = None;
+    // A floating table stands in no paragraph's way: those around it keep their spacing.
+    if t.props.float.is_none() || pb.web {
+        pb.prev = None;
+    }
     break_page_before(ctx, pb, t, Place { block, row: from, section: pb.sect_idx, body_top });
     let width = pb.col_w();
     let parts = table::TableParts::of(ctx, t, width, 1, false);
@@ -546,7 +549,13 @@ pub(crate) fn place_table(
         // raised above its paragraph stands that much higher at the top of a page too.
         let raised = if f.v_rel == Anchor::Paragraph && f.v_align.is_none() { (-f.y).clamp(0.0, pb.page_top) } else { 0.0 };
         if h <= pb.uncapped_bottom() - pb.page_top + raised + 0.01 {
-            let Some((x, top)) = place_floating_table(ctx, pb, (t, &tl), &f, legacy, block, body_top) else { return };
+            let column = (pb.pages.len(), pb.col);
+            let placed = place_floating_table(ctx, pb, (t, &tl), &f, legacy, block, body_top);
+            // Moved on, it leaves the paragraph above it behind.
+            if (pb.pages.len(), pb.col) != column {
+                pb.prev = None;
+            }
+            let Some((x, top)) = placed else { return };
             // Running on, it starts where it stands: at its own top (its vertical offset kept),
             // never above the text before it, and at the left edge clearing the floating tables
             // before it gave it.
@@ -560,6 +569,7 @@ pub(crate) fn place_table(
             tl.x = float_table_x(pb, tl.width, &f, legacy, ctx.mirror) - pb.col_x();
         }
         page_x = matches!(f.h_rel, Anchor::Page | Anchor::Margin).then(|| pb.col_x() + tl.x);
+        pb.prev = None;
     }
     // Its own space above (ODT), not at the top of a page. One at its offset has it already.
     if from.is_none() && !at_offset && !pb.at_top() {
@@ -708,7 +718,7 @@ pub(crate) fn place_table(
     // Moved to another page or column before any of its rows is placed, a tall floating table
     // has its offset there too, where its first rows can start and stay with those they keep.
     let back_to_offset = |ctx: &mut Ctx, pb: &mut PageBuilder, headers: f32| {
-        if let Some(top) = tall.as_ref().and_then(|f| tall_float_start(ctx, pb, (t, &tl), f, body_top))
+        if let Some(top) = tall.as_ref().and_then(|f| tall_float_start(ctx, pb, (t, &tl), f, pb.y, body_top))
             && !kept_next_cannot_start(header_rows.len(), pb.bottom - top - headers, pb.next_room(body_top) - headers, false)
         {
             pb.y = top;
@@ -1082,12 +1092,23 @@ fn remember_floating_table(ctx: &mut Ctx, pb: &mut PageBuilder, block: usize, ar
 
 /// Where a floating table's top is measured from: a start and a height on the page. One anchored
 /// to the text is measured from where the next paragraph starts.
-fn float_table_v_area(pb: &PageBuilder, f: &TableFloat) -> (f32, f32) {
+fn float_table_v_area(pb: &PageBuilder, f: &TableFloat, text_y: f32) -> (f32, f32) {
     match f.v_rel {
         Anchor::Page => (0.0, pb.sect.page_h),
         Anchor::Margin => margin_y(&page_frame(pb, false)),
-        _ => (pb.y, 0.0),
+        _ => (text_y, 0.0),
     }
+}
+
+/// Where the paragraph that floating table `block` is anchored to starts: the next one in the text.
+/// It takes away the space after of the paragraph above the table when it would without the table
+/// between them (contextual spacing), and the table's offset counts from there.
+fn anchor_top(ctx: &Ctx, pb: &PageBuilder, block: usize) -> f32 {
+    let Some(above) = pb.prev.as_ref().filter(|above| above.2 > 0.0 && !pb.at_top()) else { return pb.y };
+    let mut after = ctx.doc.body.get(block + 1..).unwrap_or_default().iter();
+    let anchor = after.find(|b| !matches!(&***b, Block::Table(t) if t.props.float.is_some()));
+    let drops = anchor.and_then(|b| b.as_para()).is_some_and(|p| drops_space_after(above, &ctx.doc.styles.resolve_para(&p.props), ctx.list_of(p)));
+    if drops { pb.y - above.2 } else { pb.y }
 }
 
 /// Move `pb.y` to the top of floating table `tl`, too tall for a page, which runs across pages in
@@ -1103,7 +1124,7 @@ fn start_tall_float(
     body_top: f32,
 ) -> bool {
     for attempt in 0..2 {
-        if let Some(top) = tall_float_start(ctx, pb, (t, tl), f, body_top) {
+        if let Some(top) = tall_float_start(ctx, pb, (t, tl), f, anchor_top(ctx, pb, block), body_top) {
             pb.y = top;
             return true;
         }
@@ -1122,11 +1143,12 @@ fn tall_float_start(
     pb: &PageBuilder,
     (t, tl): (&wordcraft_doc::Table, &table::TableLayout),
     f: &TableFloat,
+    text_y: f32,
     body_top: f32,
 ) -> Option<f32> {
-    let top = float_table_v_area(pb, f).0 + f.y;
+    let top = float_table_v_area(pb, f, text_y).0 + f.y;
     // Nothing stands above one at the top of a page, which can start in the top margin.
-    let top = if pb.at_page_top() && f.v_rel != Anchor::Paragraph { top.max(0.0) } else { top.max(pb.y) };
+    let top = if pb.at_page_top() && f.v_rel != Anchor::Paragraph { top.max(0.0) } else { top.max(text_y) };
     let top = if top > pb.top + 0.01 { top + table_space(t.props.space_before) } else { top };
     // Before Word 2013 layout header rows can stay alone at the foot of a page.
     let together = ctx.doc.settings.effective_compat_mode() >= wordcraft_doc::COMPAT_MODE_CURRENT;
@@ -1163,7 +1185,7 @@ fn place_floating_table(
     for attempt in 0..2 {
         let h_area = float_table_h_area(pb, f, ctx.mirror);
         // The text a table anchored to it stands in: where the next paragraph starts.
-        let v_area = float_table_v_area(pb, f);
+        let v_area = float_table_v_area(pb, f, anchor_top(ctx, pb, block));
         let x = float_table_x(pb, w, f, legacy, ctx.mirror);
         let mut obstacles = if f.overlap { Vec::new() } else { header_table_areas(ctx, pb) };
         obstacles.extend_from_slice(&pb.float_tables);

@@ -14155,6 +14155,40 @@ fn floating_tables_take_no_room_and_text_wraps_beside_them() {
     assert!(bx + bleft > nx + 200.0, "body text at {}, right of the narrow table", bx + bleft);
 }
 
+/// A paragraph beside a floating table doesn't paint its shading over it, and contextual spacing
+/// between the paragraphs around the table counts as if it weren't there: the table starts where
+/// the one after it does.
+#[test]
+fn a_floating_table_stays_clear_of_the_shading_and_spacing_around_it() {
+    crate::test_fonts();
+    use wordcraft_doc::para::Anchor;
+    use wordcraft_doc::props::TableFloat;
+    let top_and_fills = |contextual: bool| {
+        let mut d = Document::from_text("Above\nBeside the table");
+        for b in &mut d.body {
+            let Block::Para(p) = Arc::make_mut(b) else { continue };
+            p.props.space_after = Some(20.0);
+            p.props.contextual_spacing = Some(contextual);
+            p.props.shading = Some(Rgb(255, 255, 255));
+        }
+        let mut t = Table::new(1, 1, 200.0);
+        t.rows[0].props.height = Some(60.0);
+        t.props.float = Some(TableFloat { h_rel: Anchor::Column, v_rel: Anchor::Paragraph, ..Default::default() });
+        d.insert_block(StoryRef::Body, &Path::top(1), Block::Table(t)).unwrap();
+        let l = lay(&d);
+        let items = &l.pages[0].items;
+        let cell = items.iter().find_map(|i| if let Placed::Cell { rect, .. } = i { Some(*rect) } else { None }).unwrap();
+        let over = items.iter().filter(|i| matches!(i, Placed::Fill { rect, .. } if rect.intersects(&cell))).count();
+        let beside = items.iter().filter(|i| matches!(i, Placed::Fill { rect, .. } if rect.x > cell.right())).count();
+        (cell.y, over, beside)
+    };
+    let (apart, together) = (top_and_fills(false), top_and_fills(true));
+    assert!((apart.0 - together.0 - 20.0).abs() < 0.01, "{apart:?} {together:?}");
+    for (_, over, beside) in [apart, together] {
+        assert!(over == 0 && beside > 0, "shading over the table: {over}, beside it: {beside}");
+    }
+}
+
 /// Before Word 2013 layout a floating table moved below another keeps its own left edge, also
 /// when its first cell has no left margin (docxide `displaced-anchor-*-compat12-overlap0-*`), in
 /// the body and in a table cell.

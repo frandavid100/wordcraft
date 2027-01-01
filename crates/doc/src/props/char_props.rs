@@ -604,11 +604,11 @@ impl CharProps {
 
     fn minus_text_style(&mut self, base: &CharProps) {
         drop_same_fields!(self, base; style, font, sym_font, size, bold, italic, underline, underline_color, underline_words, strike, double_strike, color,
-            highlight, shading, border, vert_align, caps, small_caps, hidden, spacing, scale, position, kern, outline, shadow, emboss, engrave, lang, no_proof, rtl, no_shading);
+            highlight, shading, border, vert_align, caps, small_caps, hidden, spacing, scale, position, kern, outline, shadow, emboss, engrave, lang);
     }
 
     fn minus_run_visibility(&mut self, base: &CharProps) {
-        drop_same_fields!(self, base; web_hidden, snap_to_grid, emphasis);
+        drop_same_fields!(self, base; web_hidden, snap_to_grid, emphasis, no_proof, rtl, no_shading);
     }
 
     fn minus_script_style(&mut self, base: &CharProps) {
@@ -644,7 +644,7 @@ impl CharProps {
 
     fn overlay_text_style(&mut self, patch: &CharProps) {
         overlay_fields!(self, patch; style, font, sym_font, size, bold, italic, underline, underline_color, underline_words, strike, double_strike, color,
-            highlight, shading, border, vert_align, caps, small_caps, hidden, spacing, scale, position, kern, outline, shadow, emboss, engrave, lang, no_proof, rtl);
+            highlight, shading, border, vert_align, caps, small_caps, hidden, spacing, scale, position, kern, outline, shadow, emboss, engrave, lang);
         // A shading replaces a stated lack of one, and the other way round.
         if patch.shading.is_some() {
             self.no_shading = None;
@@ -654,7 +654,7 @@ impl CharProps {
     }
 
     fn overlay_run_visibility(&mut self, patch: &CharProps) {
-        overlay_fields!(self, patch; web_hidden, snap_to_grid, emphasis);
+        overlay_fields!(self, patch; web_hidden, snap_to_grid, emphasis, no_proof, rtl);
     }
 
     fn overlay_script_style(&mut self, patch: &CharProps) {
