@@ -19440,6 +19440,55 @@ fn keep_with_next_never_moves_a_paragraph_holding_a_break() {
     }
 }
 
+/// A heading that keeps its lines together and starts with a page break, as contents pages are
+/// often closed with, doesn't move whole when only its text, which goes after the break, lacks the
+/// room: that left an empty page. Nor does the line of the break itself go over when it doesn't
+/// fit, with a bookmark before the break or without one.
+#[test]
+fn keep_lines_holds_a_paragraph_only_down_to_its_page_break() {
+    crate::test_fonts();
+    // The page of the heading's text and the number of pages.
+    let pages = |fillers: usize, keep: bool, marked: bool| {
+        let plain = ParaProps {
+            space_before: Some(0.0),
+            space_after: Some(0.0),
+            line_spacing: Some(wordcraft_doc::props::LineSpacing::Exactly(12.0)),
+            ..Default::default()
+        };
+        let para = |text: &str, props: ParaProps| {
+            let mut x = wordcraft_doc::Paragraph::with_text(text, Default::default());
+            x.props = props;
+            x
+        };
+        let mut heading = para(
+            "\u{C}Heading",
+            ParaProps {
+                keep_lines: keep.then_some(true),
+                keep_next: keep.then_some(true),
+                line_spacing: Some(wordcraft_doc::props::LineSpacing::Exactly(40.0)),
+                ..plain.clone()
+            },
+        );
+        if marked {
+            heading.insert_object(0, InlineObject::BookmarkStart { name: "x".into() }, &Default::default()).unwrap();
+        }
+        let end = heading.text.len();
+        let mut d = Document::new();
+        d.body = (0..fillers).map(|i| wordcraft_doc::para_block(para(&format!("F{i}"), plain.clone()))).collect();
+        d.body.push(wordcraft_doc::para_block(heading));
+        let l = lay(&d);
+        (l.caret(&Pos::body(fillers, end)).unwrap().page, l.pages.len())
+    };
+    // A page of 40 to 60 lines: the heading's text is on the page after the last filler's.
+    for n in 40..70 {
+        let want = pages(n, false, false);
+        for (keep, marked) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(pages(n, keep, marked), want, "{n} lines before, kept {keep}, with a bookmark {marked}");
+        }
+        assert!(want.1 <= 3);
+    }
+}
+
 /// #6937 review: a kept heading before a kept paragraph that holds a break and is kept together
 /// counts that paragraph's bottom border, as the paragraph does when it moves whole: the heading
 /// goes over with it rather than staying alone at the foot of the page, at every place on the

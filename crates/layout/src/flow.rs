@@ -785,7 +785,16 @@ impl<'a> Flow<'a> {
         let keep_next = rp.keep_next && (pb.web || !holds_break(&self.pl));
         // A terminal page-break mark stays with the break and draws no bottom border there.
         let break_mark = !pb.web && !pb.split_break_mark && ends_in_break_mark(self.p, &self.pl);
-        let height = self.pl.height + rooms.top + if break_mark { 0.0 } else { rooms.bottom };
+        // Keep lines together holds only the lines down to its first page or column break: the
+        // rest starts after it wherever this goes, and moving it all would leave an empty page.
+        let broken = if pb.web { None } else { first_break(&self.pl) };
+        if broken.is_some_and(|l| l.start == 0 && self.stays_at_bottom(pb, l)) {
+            return before;
+        }
+        let height = match broken {
+            Some(l) if !break_mark => l.top + l.height + rooms.top,
+            _ => self.pl.height + rooms.top + if break_mark { 0.0 } else { rooms.bottom },
+        };
         // It fits by itself where its last line does, that line's leading past its text in the bottom
         // margin (Word moves a kept double-spaced caption whose text ends above the margin).
         let own = self.pl.lines.last().map_or(height, |l| height - l.height + fit_height(pb, l, rp, pb.notes.is_empty()));
@@ -1014,9 +1023,11 @@ impl<'a> Flow<'a> {
             && self.pl.lines.get(self.l0 + 1..).is_some_and(|rest| rest.iter().all(|m| only_markers(p, m.start..m.stop)));
         let only_break = matches!(l.end, LineEnd::PageBreak | LineEnd::ColumnBreak)
             && !mark_only_after
-            && p.text
-                .get(l.start..l.stop)
-                .is_some_and(|t| t.chars().all(|c| matches!(c, wordcraft_doc::para::PAGE_BREAK | wordcraft_doc::para::COLUMN_BREAK)));
+            && p.text.get(l.start..l.stop).is_some_and(|t| {
+                // Bookmarks and other marks that draw nothing don't count beside the break.
+                let text = t.trim_end_matches([wordcraft_doc::para::PAGE_BREAK, wordcraft_doc::para::COLUMN_BREAK]);
+                text.is_empty() || only_markers(p, l.start..l.start + text.len())
+            });
         only_break || (pb.next_starts_page && only_ends_section(p))
     }
 
@@ -1734,10 +1745,15 @@ fn space_after_kept(ctx: &Ctx, block: usize, rp: &wordcraft_doc::resolve::Resolv
     after
 }
 
+/// The first line of `pl` that ends in a page or column break.
+fn first_break(pl: &ParaLayout) -> Option<&para::Line> {
+    pl.lines.iter().find(|l| matches!(l.end, LineEnd::PageBreak | LineEnd::ColumnBreak))
+}
+
 /// Whether a line of `pl` ends in a page or column break: the paragraph after it starts on a
 /// later page or column wherever this one goes, so keep with next can't hold them together.
 fn holds_break(pl: &ParaLayout) -> bool {
-    pl.lines.iter().any(|l| matches!(l.end, LineEnd::PageBreak | LineEnd::ColumnBreak))
+    first_break(pl).is_some()
 }
 
 /// Whether `pl` ends with a page break and then only its mark, which stays with the break and
@@ -1943,8 +1959,8 @@ fn chain_room(
                         + top
                         + if pl.rp.keep_lines {
                             // All of it, with its bottom border room, as `Flow::keep_together`
-                            // takes it.
-                            pl.height + bottom
+                            // takes it: down to its first break if it holds one.
+                            first_break(&pl).filter(|_| !ends_in_break_mark(p, &pl)).map_or(pl.height + bottom, |l| l.top + l.height)
                         } else if pl.rp.widow_control && pl.lines.len() >= 2 {
                             // Neither split of three lines is allowed (`settled_end`).
                             to(if pl.lines.len() == 3 { 2 } else { 1 })
