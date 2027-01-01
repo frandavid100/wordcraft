@@ -788,7 +788,7 @@ impl<'a> Flow<'a> {
         // Keep lines together holds only the lines down to its first page or column break: the
         // rest starts after it wherever this goes, and moving it all would leave an empty page.
         let broken = if pb.web { None } else { first_break(&self.pl) };
-        if broken.is_some_and(|l| l.start == 0 && self.stays_at_bottom(pb, l)) {
+        if broken.is_some_and(|l| l.start == 0 && self.stays_at_bottom(pb)) {
             return before;
         }
         let height = match broken {
@@ -803,7 +803,7 @@ impl<'a> Flow<'a> {
         let closes_page = pb.next_starts_page && self.p.section.is_some();
         // An empty one stays at the bottom of a full page (`stays_at_bottom`), also when it is to
         // keep its lines together, as a heading style's are: it has no others.
-        if closes_page && !pb.web && only_ends_section(self.p) {
+        if closes_page && !pb.web && self.p.only_ends_section() {
             return before;
         }
         // Nor does Keep with next move it alone: `next_first_line` gives an empty one no room (#3934).
@@ -998,7 +998,7 @@ impl<'a> Flow<'a> {
                 break;
             }
             let kept_over = over && fit.l1 == l0 && !self.fresh_start(pb) && !split;
-            if kept_over && !self.stays_at_bottom(pb, l) {
+            if kept_over && !self.stays_at_bottom(pb) {
                 break;
             }
             // Kept without room and not a break: the empty mark closing the section (#3974). A
@@ -1021,19 +1021,8 @@ impl<'a> Flow<'a> {
     /// page (measured in Word: it stays on a full page instead of starting one of its own).
     /// Measured in Word: a paragraph of only a page break is an ordinary line, and when its mark's
     /// text doesn't fit it goes to the next page, blank page and all.
-    fn stays_at_bottom(&self, pb: &PageBuilder, l: &para::Line) -> bool {
-        let p = self.p;
-        let mark_only_after = l.end == LineEnd::PageBreak
-            && !pb.split_break_mark
-            && self.pl.lines.get(self.l0 + 1..).is_some_and(|rest| rest.iter().all(|m| only_markers(p, m.start..m.stop)));
-        let only_break = matches!(l.end, LineEnd::PageBreak | LineEnd::ColumnBreak)
-            && !mark_only_after
-            && p.text.get(l.start..l.stop).is_some_and(|t| {
-                // Bookmarks and other marks that draw nothing don't count beside the break.
-                let text = t.trim_end_matches([wordcraft_doc::para::PAGE_BREAK, wordcraft_doc::para::COLUMN_BREAK]);
-                text.is_empty() || only_markers(p, l.start..l.start + text.len())
-            });
-        only_break || (pb.next_starts_page && only_ends_section(p))
+    fn stays_at_bottom(&self, pb: &PageBuilder) -> bool {
+        stays_as_break(self.p, &self.pl, self.l0, pb.split_break_mark) || (pb.next_starts_page && self.p.only_ends_section())
     }
 
     /// Whether the line (just taken, `fit.l1` is after it) forces a break, noted in `fit`.
@@ -1266,7 +1255,7 @@ impl<'a> Flow<'a> {
         // section's page is the one the break starts, as in Word, and none is left blank.
         let section_ends = || {
             pb.next_starts_page
-                && ctx.doc.body.get(block + 1).and_then(|b| b.as_para()).is_some_and(|p| only_ends_section(p) && !in_page_frame(ctx, p))
+                && ctx.doc.body.get(block + 1).and_then(|b| b.as_para()).is_some_and(|p| p.only_ends_section() && !in_page_frame(ctx, p))
         };
         match forced {
             Some(LineEnd::PageBreak) if mark_with_break && section_ends() => {}
@@ -1535,7 +1524,7 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
     // apply either: the frame's wrap area moves the text below or beside it (#8577).
     // Nor does it to an empty one that only closes a section before a new page, as a heading style
     // that starts one leaves behind (the page counts Word saved).
-    let only_closes = pb.next_starts_page && only_ends_section(p);
+    let only_closes = pb.next_starts_page && p.only_ends_section();
     let broke_before = f.pl.rp.page_break_before && !pb.at_page_top() && !pb.web && !only_closes;
     if broke_before {
         pb.new_page(block, body_top);
@@ -1622,11 +1611,6 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
         f.after_lines(ctx, pb, forced, mark_with_break);
     }
     f.finish(ctx, pb, rooms);
-}
-
-/// Whether `p` closes a section and holds nothing else.
-fn only_ends_section(p: &Paragraph) -> bool {
-    p.section.is_some() && only_markers(p, 0..p.text.len())
 }
 
 /// Whether `range` of `p`'s text holds nothing but zero-width markers (bookmarks, field and
@@ -1794,6 +1778,22 @@ fn holds_break(pl: &ParaLayout) -> bool {
     first_break(pl).is_some()
 }
 
+/// Whether line `k` of `p` (`pl`) holds nothing but a page or column break and ends the page where it
+/// is, with room for it or not. Not when only the paragraph's mark comes after a page break, unless
+/// the break and the mark part (`split_mark`).
+fn stays_as_break(p: &Paragraph, pl: &ParaLayout, k: usize, split_mark: bool) -> bool {
+    let Some(l) = pl.lines.get(k) else { return false };
+    let mark_only_after =
+        l.end == LineEnd::PageBreak && !split_mark && pl.lines.get(k + 1..).is_some_and(|rest| rest.iter().all(|m| only_markers(p, m.start..m.stop)));
+    matches!(l.end, LineEnd::PageBreak | LineEnd::ColumnBreak)
+        && !mark_only_after
+        && p.text.get(l.start..l.stop).is_some_and(|t| {
+            // Bookmarks and other marks that draw nothing don't count beside the break.
+            let text = t.trim_end_matches([wordcraft_doc::para::PAGE_BREAK, wordcraft_doc::para::COLUMN_BREAK]);
+            text.is_empty() || only_markers(p, l.start..l.start + text.len())
+        })
+}
+
 /// Whether `pl` ends with a page break and then only its mark, which stays with the break and
 /// draws no bottom border there.
 fn ends_in_break_mark(p: &Paragraph, pl: &ParaLayout) -> bool {
@@ -1924,8 +1924,7 @@ fn chain_room(
                 // Placed at its page position, as `place_page_text_frame` does, and it takes its
                 // list number there: the paragraphs either side of it settle their spacing as if
                 // it weren't there (#6593 review).
-                let numbering = p.props.numbering.or(ctx.doc.styles.resolve_para(&p.props).numbering).filter(|n| n.num != 0);
-                if let Some(n) = numbering {
+                if let Some(n) = ctx.labelled_list(p) {
                     counters.next_label_indexed(&ctx.numbering, n.num, n.level);
                 }
                 block += 1;
@@ -1936,12 +1935,8 @@ fn chain_room(
                 if block > first && rp.page_break_before {
                     return Some(same(total));
                 }
-                let label = p
-                    .props
-                    .numbering
-                    .or(rp.numbering)
-                    .filter(|n| n.num != 0)
-                    .and_then(|n| counters.next_label_indexed(&ctx.numbering, n.num, n.level));
+                let list = ctx.labelled_list(p);
+                let label = list.and_then(|n| counters.next_label_indexed(&ctx.numbering, n.num, n.level));
                 let listed = label.as_ref().and_then(|_| ctx.list_of(p));
                 let pl = para_ahead_or_lay(ctx, p, width, label);
                 let gap = match &prev {
@@ -1984,6 +1979,10 @@ fn chain_room(
                 // The empty paragraph closing a section before a new page stays at the bottom of a
                 // full page anyway: it needs no room (#3934).
                 if new_page && p.section.is_some() && p.text.is_empty() {
+                    return Some(same(total));
+                }
+                // Nor does one that starts with a page break: the break ends the page where it is.
+                if !web_view(ctx) && stays_as_break(p, &pl, 0, ctx.doc.settings.split_page_break_mark) {
                     return Some(same(total));
                 }
                 // The room this one needs to start on the page with the kept paragraph before
@@ -2138,6 +2137,7 @@ fn para_ahead_or_lay(ctx: &mut Ctx, p: &Paragraph, width: f32, label: Option<(St
                 read_line_spacing: if ctx.opts.view == ViewMode::Read { ctx.opts.read_line_spacing } else { None },
                 grid: ctx.grid,
                 fit_objects: false,
+                turned: false,
                 fitted: &[],
                 joined: false,
             };

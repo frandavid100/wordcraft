@@ -106,6 +106,10 @@ pub fn level_from(mut l: Level, i: usize, v: &Value) -> Level {
             _ => Align::Left,
         };
     }
+    // Places set here replace the ones a Word 6 number had.
+    if ["alignedAt", "indentAt", "follow", "tabAt"].iter().any(|k| v.get(*k).is_some()) {
+        l.legacy = None;
+    }
     let aligned = pt("alignedAt").unwrap_or(l.indent - l.hanging);
     if let Some(ind) = pt("indentAt") {
         l.indent = ind;

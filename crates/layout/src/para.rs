@@ -46,7 +46,7 @@ pub use cluster::{Cluster, Glyphs};
 pub use grid::{Exclusion, Grid, is_east_asian};
 #[cfg(test)]
 use lines::break_lines;
-pub(crate) use lines::{MIN_SPAN, block_spans, takes_room};
+pub(crate) use lines::{block_spans, takes_room};
 pub use model::{CellText, ClKind, Enclosed, Glyph, Label, LabelRun, Line, LineEnd, PARA_MARK_WIDTH, ParaEnv, RubyLayout, StyleRun, VisCl};
 #[cfg(test)]
 pub(crate) use paragraph::glue_objects;
@@ -447,6 +447,7 @@ mod label_spacing_tests {
             numeral: crate::NumeralMode::default(),
             read_line_spacing: None,
             fit_objects: false,
+            turned: false,
             fitted: &[],
             joined: false,
         };
@@ -665,6 +666,7 @@ mod tests {
             numeral: Default::default(),
             read_line_spacing: None,
             fit_objects: false,
+            turned: false,
             fitted: &[],
             joined: false,
         };

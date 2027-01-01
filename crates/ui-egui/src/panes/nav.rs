@@ -289,11 +289,9 @@ pub(super) fn nav_headings(doc: &Document) -> Vec<(Path, u8, String)> {
         let Some(p) = doc.para(StoryRef::Body, &path) else { continue };
         section_ended = p.section.is_some();
         let rp = doc.styles.resolve_para(&p.props);
-        let number = p
-            .props
-            .numbering
-            .or(rp.numbering)
-            .filter(|n| n.num != 0)
+        let number = doc
+            .styles
+            .counted_list(p)
             .and_then(|n| counters.next_label(&doc.numbering, n.num, n.level))
             .filter(|(label, def)| !label.is_empty() && !matches!(def.format, NumFormat::Bullet | NumFormat::None));
         if let Some(lv) = rp.outline_level {

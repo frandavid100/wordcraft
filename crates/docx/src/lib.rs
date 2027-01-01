@@ -72,7 +72,9 @@ pub fn read_with(bytes: &[u8], opts: &ReadOptions) -> Result<wordcraft_doc::Docu
         craft_docx::ReadOptions { password: opts.password, chunks: opts.chunks.as_ref().map(|_| &bridge_importer as craft_docx::ChunkImporter) };
 
     let shared = craft_docx::read_with(bytes, &shared_opts)?;
-    from_shared_model(shared)
+    let mut doc = from_shared_model(shared)?;
+    wordcraft_doc::framed_table::place_framed_tables(&mut doc);
+    Ok(doc)
 }
 
 /// Read a Word XML file (`.xml`).

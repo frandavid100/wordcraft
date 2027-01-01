@@ -412,6 +412,8 @@ pub struct ParaEnv<'a> {
     /// Shrink inline drawings wider than the line to fit it in text boxes or reading columns.
     /// Elsewhere such a drawing keeps its size and the page edge clips it.
     pub fit_objects: bool,
+    /// The text is turned (a cell's or a text box's direction): inline pictures stand upright in it.
+    pub turned: bool,
     /// Heights of the paragraph's inline text boxes that resize to fit their text, by object
     /// index: they take these instead of their saved heights.
     pub fitted: &'a [(usize, f32)],

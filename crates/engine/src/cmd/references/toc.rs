@@ -130,11 +130,10 @@ pub(super) fn toc_entries(s: &Session, f: &FieldCode) -> Vec<TocEntry> {
         }
         let Some(p) = s.doc.para(StoryRef::Body, &path) else { continue };
         section_ended = p.section.is_some();
-        let number = p
-            .props
-            .numbering
-            .or_else(|| s.doc.styles.resolve_para(&p.props).numbering)
-            .filter(|n| n.num != 0)
+        let number = s
+            .doc
+            .styles
+            .counted_list(p)
             .and_then(|n| counters.next_label(&s.doc.numbering, n.num, n.level))
             .filter(|(label, def)| !label.is_empty() && !matches!(def.format, NumFormat::Bullet | NumFormat::None))
             .map(|(label, def)| match def.suffix {

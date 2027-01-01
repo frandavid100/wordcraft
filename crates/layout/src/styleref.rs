@@ -182,7 +182,7 @@ impl StyleIndex {
             let ord = ordinals.entry(style.clone()).or_insert(0);
             *ord = ord.saturating_add(1);
             let ordinal = *ord;
-            let num = p.props.numbering.or_else(|| doc.styles.resolve_para(&p.props).numbering).filter(|n| n.num != 0);
+            let num = doc.styles.counted_list(p);
             let (mut label, mut levels, mut level) = (None, Vec::new(), 0u8);
             if let Some(n) = num
                 && let Some((l, def)) = counters.next_label_indexed(&numbering, n.num, n.level)

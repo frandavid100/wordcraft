@@ -336,9 +336,10 @@ impl TextWarp {
         }
         Some(w)
     }
-    /// Does the warp leave the text as it is (`textNoShape`, `textPlain`)?
+    /// Does the warp leave the text as it is (`textNoShape`)? `textPlain` doesn't bend it but
+    /// stretches it over the box.
     pub fn is_plain(&self) -> bool {
-        matches!(self.preset.as_str(), "textNoShape" | "textPlain")
+        self.preset == "textNoShape"
     }
 }
 

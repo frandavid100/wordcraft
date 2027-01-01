@@ -84,7 +84,7 @@ use cache::{MAX_PAGE_REF_PASSES, MAX_TOTAL_PASSES, Totals};
 #[cfg(test)]
 use ctx::picture_outline;
 use ctx::{Ctx, Pass};
-use floats::{EarlyFloats, MAX_MOVED_ON_PASSES, MAX_REWRAP_PASSES, MOVED_ON, merge_early};
+use floats::{EarlyFloats, MAX_MOVED_ON_PASSES, MAX_REWRAP_PASSES, MOVED_ON, STAYS_BELOW, merge_early};
 pub use floats::{is_floating, shape_figure_alt};
 #[cfg(test)]
 use floats::{left_out_objects, wrap_area};
@@ -93,7 +93,7 @@ use headers::MAX_HEADER_ITEMS;
 #[cfg(test)]
 use headers::placed_cost;
 use headers::placed_cost_by;
-pub use metafile::{MAX_METAFILE_DASHES, crop_sides, crop_window, metafile_average_color, metafile_dashes, metafile_miter_limit};
+pub use metafile::{MAX_METAFILE_DASHES, crop_sides, crop_window, metafile_average_color, metafile_dashes, metafile_miter_limit, read_metafile};
 pub use missing::{MAX_MISSING_GLYPHS, MetafileTextRun, MetafileTextSpan, MissingGlyphs, metafile_text_run, missing_watermark_glyphs, watermark_run};
 pub use notes::DECOR_STORY;
 pub(crate) use notes::NOTE_SEP_W;
@@ -392,7 +392,7 @@ pub fn layout(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions) -> 
                 passes += 1;
             }
             Pass::Rewrap(found) => {
-                if found.contains_key(&MOVED_ON) && moved_on < MAX_MOVED_ON_PASSES {
+                if (found.contains_key(&MOVED_ON) || found.contains_key(&STAYS_BELOW)) && moved_on < MAX_MOVED_ON_PASSES {
                     moved_on += 1;
                 } else {
                     rewraps += 1;

@@ -24,6 +24,7 @@ pub(crate) struct Key {
     pub(crate) read_spacing: Option<u32>,
     pub(crate) grid: (u32, u32, u32, bool),
     pub(crate) fit: bool,
+    pub(crate) turned: bool,
     /// Heights of the paragraph's inline boxes that resize to fit their text.
     pub(crate) fitted: u64,
     pub(crate) hide_deleted: HideDeleted,

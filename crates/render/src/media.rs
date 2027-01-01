@@ -443,7 +443,7 @@ pub(crate) fn placed_for(
 /// Parses a metafile and decodes its bitmaps and pattern tiles. None when the picture has no
 /// usable size.
 pub(crate) fn build_vector(bytes: &[u8]) -> Option<Vector> {
-    let mut pic = craft_metafile::parse(bytes).ok()?;
+    let mut pic = wordcraft_layout::read_metafile(bytes)?;
     if !pic.has_size() {
         return None;
     }

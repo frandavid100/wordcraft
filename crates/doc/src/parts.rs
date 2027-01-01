@@ -86,10 +86,14 @@ pub struct TextBody {
     /// Resize shape to fit text (`a:spAutoFit`, VML `mso-fit-shape-to-text`): Word grows the
     /// box to its text, so none of the text is cut.
     pub auto_fit: bool,
-    /// Wrap text in shape is off (`wps:bodyPr wrap="none"`, VML `mso-wrap-style:none`): kept so
-    /// Word still shows each paragraph on one line; lines are laid out in the box's own width.
+    /// Wrap text in shape is off (`wps:bodyPr wrap="none"`, VML `mso-wrap-style:none`): a
+    /// box that also fits its text grows as wide as its paragraphs, up to the text column.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_wrap: bool,
+    /// Do not rotate text (`wps:bodyPr upright="1"`; a VML or `.doc` shape's text never turns):
+    /// the text stays upright when the shape is turned or flipped.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub upright: bool,
     /// The colour the shape's style gives its text (`wps:style/a:fontRef`): what automatic text
     /// colour means inside this box, instead of black. Text whose colour comes from its runs,
     /// styles or the document defaults keeps it (Word, observed with synthetic documents).

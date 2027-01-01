@@ -499,7 +499,7 @@ fn meta_runs(bytes: &[u8]) -> Vec<MetaRun> {
     if !craft_metafile::is_metafile(bytes) {
         return Vec::new();
     }
-    let Ok(pic) = craft_metafile::parse(bytes) else { return Vec::new() };
+    let Some(pic) = crate::metafile::read_metafile(bytes) else { return Vec::new() };
     if !pic.has_size() {
         return Vec::new();
     }

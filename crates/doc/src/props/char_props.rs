@@ -645,7 +645,11 @@ impl CharProps {
     fn overlay_text_style(&mut self, patch: &CharProps) {
         overlay_fields!(self, patch; style, font, sym_font, size, bold, italic, underline, underline_color, underline_words, strike, double_strike, color,
             highlight, shading, border, vert_align, caps, small_caps, hidden, spacing, scale, position, kern, outline, shadow, emboss, engrave, lang);
-        // A shading replaces a stated lack of one, and the other way round.
+        self.overlay_no_shading(patch);
+    }
+
+    /// A shading replaces a stated lack of one, and the other way round.
+    fn overlay_no_shading(&mut self, patch: &CharProps) {
         if patch.shading.is_some() {
             self.no_shading = None;
         } else if patch.no_shading == Some(true) {

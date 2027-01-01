@@ -1,7 +1,7 @@
 use super::ctx::{Ctx, Joining, page_anchored};
 use super::floats::{
     AnchoredFloat, AreaKind, ObjFrame, ObjectPlacement, WrapArea, align_in, drawing_wrap, drawn_size, float_rect, floating, left_out_objects,
-    place_objects, rel_exclusions, wrap_area,
+    place_objects, rel_exclusions, takes_page_place, wrap_area,
 };
 use super::flow::again;
 use super::page::{PageFrame, margin_y};
@@ -175,7 +175,7 @@ fn layout_table_block(input: TableBlockContext<'_, '_, '_>) -> bool {
     let layout = table::layout_table(ctx, story, t, path, width, depth + 1, in_cell);
     let (tx, ty) = match t.props.float {
         Some(float) => {
-            let place = FloatPlace { shift: table::float_offset_shift(ctx, t), modern: ctx.doc.settings.effective_compat_mode() >= 15 };
+            let place = FloatPlace::of(ctx, t);
             let (rect, area) = box_float_table_rect(frame, width, *y, &layout, &float, place, float_tables);
             exclusions.push((area, false, None, WrapText::BothSides, AreaKind::Table));
             float_tables.push(area);
@@ -274,10 +274,17 @@ fn early_floats(
 }
 
 /// Where across an object in a table cell goes: only one placed by an offset is moved, when its
-/// box crosses the outer cell edge. Cell text margins and wrap distances do not move the object.
+/// box crosses the outer cell edge. One in front of the text stays where its offset puts it, and
+/// so does one behind it unless it is all to the left of the cell: page-wide backgrounds and
+/// photos of the next column are anchored in cells so (57 of 10,000 published documents). Cell
+/// text margins and wrap distances do not move the object.
 fn in_its_cell(r: Rect, float: &Float, left: f32, right: f32) -> f32 {
-    let moves = !float.outside_cell && float.h_align.is_none() && float.wrap != Wrap::InFrontOfText;
-    if moves { keep_in_cell(r.x, r.w, left, right) } else { r.x }
+    let stays = match float.wrap {
+        Wrap::InFrontOfText => true,
+        Wrap::BehindText => r.right() > left,
+        _ => false,
+    };
+    if stays || float.outside_cell || float.h_align.is_some() { r.x } else { keep_in_cell(r.x, r.w, left, right) }
 }
 
 /// Whether `story` is a header in a document of Word 2010's layout or older (compatibility mode
@@ -344,13 +351,14 @@ fn legacy_header_reach(text_bottom: f32, reach: &[(f32, f32)]) -> f32 {
     reach.iter().filter(|(top, _)| *top < text_bottom).map(|(_, bottom)| *bottom).fold(0.0, f32::max)
 }
 
-/// Whether every paragraph of a cell is in the same text frame: the frame is then the one its
+/// Whether every paragraph of a cell is in the same text frame, by its place: the frame is then the one its
 /// table was put in before tables could float (Word 97 and its frames), and the cell's text runs
 /// in the cell instead of each paragraph being placed on top of the others.
 fn frames_whole_cell(doc: &Document, blocks: &[Arc<Block>], table: Option<&para::CellText>) -> bool {
     let mut frames = blocks.iter().filter_map(|b| b.as_para()).map(|p| doc.styles.resolve_para_in(&p.props, table.map(|t| &t.para)).frame);
     let Some(Some(first)) = frames.next() else { return false };
-    frames.all(|f| f.as_ref() == Some(&first))
+    let place = |f: &TextFrame| (f.x, f.y, f.x_align.clone(), f.y_align.clone(), f.h_anchor.clone(), f.v_anchor.clone());
+    frames.all(|f| f.as_ref().map(place) == Some(place(&first)))
 }
 
 /// The text frame block `i` is in and the paragraphs that share it: those in a row with the same
@@ -606,6 +614,8 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     } else if keeps_legacy_text(legacy_footer, legacy_footer_contours, float.wrap) {
                         // Nor the legacy footer's.
                         reach_above = reach_above.max(place_legacy_footer_object(frame, float, &mut r));
+                    } else if in_cell && takes_page_place(ctx.doc, float) {
+                        // Placed on the page once its row is: it takes no room in the cell.
                     } else if !early.contains(&(i, oi)) {
                         // One placed before the text (`early_floats`) is in the wrap areas already.
                         let outline = ctx.wrap_outline(o, (r.w, r.h));
@@ -662,9 +672,12 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                             depth,
                         },
                     );
+                    let leaves =
+                        |off: usize| in_cell && p.object_at(off).and_then(|o| o.frame()).is_some_and(|(_, _, f)| takes_page_place(ctx.doc, f));
                     for placed in back.iter().chain(front.iter()) {
-                        if let Placed::Object { rect, spin, wrap, .. } = placed
+                        if let Placed::Object { rect, spin, wrap, off, .. } = placed
                             && !matches!(wrap, Wrap::Inline | Wrap::BehindText | Wrap::InFrontOfText)
+                            && !leaves(*off)
                         {
                             float_objects_bottom = float_objects_bottom.max(spin.bounds(*rect).bottom());
                         }
@@ -834,11 +847,23 @@ pub(crate) struct BoxLayout {
 
 /// How a floating table placed by an offset stands from it.
 #[derive(Clone, Copy)]
-struct FloatPlace {
+pub(crate) struct FloatPlace {
     /// How far left of the offset its edge stands ([`table::float_offset_shift`]).
     shift: f32,
     /// Word 2013 layout (compatibility mode 15).
     modern: bool,
+}
+
+impl FloatPlace {
+    pub(crate) fn of(ctx: &Ctx, t: &wordcraft_doc::Table) -> Self {
+        FloatPlace { shift: table::float_offset_shift(ctx, t), modern: ctx.doc.settings.effective_compat_mode() >= 15 }
+    }
+
+    /// How far left of where `align` puts it the table's edge stands. Before Word 2013 layout one
+    /// aligned on the left has its first cell's text there, as one at an offset of 0.
+    pub(crate) fn out(self, align: Option<FloatAlign>) -> f32 {
+        if align.is_none() || !self.modern && align == Some(FloatAlign::Start) { self.shift } else { 0.0 }
+    }
 }
 
 /// Where floating table `tl` goes in a box `width` wide whose next paragraph starts at `y`, and
@@ -882,7 +907,8 @@ fn box_float_table_rect(
     };
     // Nor is there an area to align in: the table starts where the text is.
     let v_align = if frame.is_none() && matches!(f.v_rel, Anchor::Page | Anchor::Margin) { None } else { f.v_align };
-    let x = align_in(h_area, f.x, w, PageFrame::h_align(frame.as_ref(), f.h_align)) - if f.h_align.is_none() { place.shift } else { 0.0 };
+    let align = PageFrame::h_align(frame.as_ref(), f.h_align);
+    let x = align_in(h_area, f.x, w, align) - place.out(align);
     let r = clear_of_float_tables(Rect::new(x, align_in(v_area, y_off, h, v_align), w, h), f, place.modern, h_area.0 - place.shift, float_tables);
     let [dl, dt, dr, db] = f.dist_from_text();
     (r, r.inset(-dl, -dt, -dr, -db))
@@ -1368,22 +1394,48 @@ pub(crate) fn join_shading(items: &mut Vec<Placed>, reading: &mut Vec<usize>) {
 /// line it meets, or half its own width where there is none, so single-line boxes close at the
 /// corners; a side line runs on to the outer edge of the top or bottom line it meets, or by half
 /// its own width where there is none, unless the box goes on there (`joined`: at the top, at the
-/// bottom).
+/// bottom). The lines of a compound border are placed on their own, each meeting its own one of
+/// the sides.
 pub(crate) fn box_rules(items: &mut Vec<Placed>, (x0, y0, x1, y1): (f32, f32, f32, f32), sides: [Option<Border>; 4], joined: [bool; 2]) {
     let [top, bottom, left, right] = sides.map(|b| b.filter(Border::is_visible));
     let half = |t: &Border| display::rule_width(t) / 2.0;
-    for (t, y) in [(top, y0), (bottom, y1)] {
-        if let Some(t) = t {
-            let over = |side: Option<Border>| half(&side.unwrap_or(t));
-            items.push(Placed::Rule { x0: x0 - over(left), y0: y, x1: x1 + over(right), y1: y, border: t });
+    for (t, y, outwards) in [(top, y0, 1.0), (bottom, y1, -1.0)] {
+        for (off, rank, t) in t.map(|t| box_lines(t, outwards)).unwrap_or_default() {
+            let over =
+                |side: Option<Border>, outwards: f32| side.and_then(|s| line_reach(s, outwards, rank)).unwrap_or_else(|| half(&side.unwrap_or(t)));
+            items.push(Placed::Rule { x0: x0 - over(left, 1.0), y0: y - off, x1: x1 + over(right, -1.0), y1: y - off, border: t });
         }
     }
-    for (t, x) in [(left, x0), (right, x1)] {
-        if let Some(t) = t {
-            let end = |o: Option<Border>, joined: bool| if joined { 0.0 } else { half(&o.unwrap_or(t)) };
-            items.push(Placed::Rule { x0: x, y0: y0 - end(top, joined[0]), x1: x, y1: y1 + end(bottom, joined[1]), border: t });
+    for (t, x, outwards) in [(left, x0, 1.0), (right, x1, -1.0)] {
+        for (off, rank, t) in t.map(|t| box_lines(t, outwards)).unwrap_or_default() {
+            let end = |o: Option<Border>, outwards: f32, joined: bool| match o {
+                _ if joined => 0.0,
+                o => o.and_then(|o| line_reach(o, outwards, rank)).unwrap_or_else(|| half(&o.unwrap_or(t))),
+            };
+            items.push(Placed::Rule {
+                x0: x - off,
+                y0: y0 - end(top, 1.0, joined[0]),
+                x1: x - off,
+                y1: y1 + end(bottom, -1.0, joined[1]),
+                border: t,
+            });
         }
     }
+}
+
+/// The lines side `t` of a box is drawn with: how far each is above or to the left of the side,
+/// its rank from the inside, and the line itself. `outwards` is 1 for a top or left side, where
+/// that is out of the box, and -1 for the others.
+fn box_lines(t: Border, outwards: f32) -> Vec<(f32, Option<usize>, Border)> {
+    let Some(strokes) = t.strokes() else { return vec![(0.0, None, t)] };
+    let last = strokes.len().saturating_sub(1);
+    let line = |width| Border { style: wordcraft_doc::props::BorderStyle::Single, width, ..t };
+    strokes.iter().enumerate().map(|(i, (off, width))| (*off, Some(if outwards > 0.0 { i } else { last - i }), line(*width))).collect()
+}
+
+/// How far out of the box the line of rank `rank` of compound side `t` reaches ([`box_lines`]).
+fn line_reach(t: Border, outwards: f32, rank: Option<usize>) -> Option<f32> {
+    box_lines(t, outwards).iter().find(|(_, r, _)| rank.is_some() && *r == rank).map(|(off, _, line)| off * outwards + line.width / 2.0)
 }
 
 /// The shadow of a box with its sides at `x0, y0, x1, y1`: a line as wide as the border, along

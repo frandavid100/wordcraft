@@ -54,6 +54,8 @@ pub(crate) struct Ctx<'a> {
     /// Whether tracked deletions are left out in the story being laid out
     /// ([`LayoutOptions::hides_deleted`]): the body's, or the story of the [`layout_box`] at work.
     pub(crate) hide_deleted: HideDeleted,
+    /// Laying out turned text ([`with_turn`]).
+    pub(crate) turned: bool,
     /// Whether body text (or its notes) laid out so far shows a page total (`NUMPAGES`,
     /// `SECTIONPAGES`), which is only known once the whole body is paginated.
     pub(crate) uses_totals: bool,
@@ -294,6 +296,7 @@ impl Ctx<'_> {
             read_line_spacing: None,
             grid: para::Grid::default(),
             fit_objects: false,
+            turned: false,
             fitted: &[],
             joined: false,
         };
@@ -330,14 +333,24 @@ impl Ctx<'_> {
     /// The list `p` is an item of, when it gets a label: its definition, which a list started over
     /// shares.
     pub(crate) fn list_of(&self, p: &Paragraph) -> Option<u32> {
-        p.props
-            .numbering
-            .or_else(|| self.doc.styles.resolve_para(&p.props).numbering)
-            .filter(|n| n.num != 0 && self.numbering.shows_label(n.num, n.level))
+        self.doc
+            .styles
+            .list_of(p)
+            .filter(|n| self.numbering.shows_label(n.num, n.level))
             .map(|n| self.numbering.num(n.num).map_or(n.num, |l| l.abstract_id))
     }
+
+    /// The list whose label `p` shows. An empty paragraph that only ends a section shows no number
+    /// ([`wordcraft_doc::StyleSheet::counted_list`]), but it keeps its bullet.
+    pub(crate) fn labelled_list(&self, p: &Paragraph) -> Option<wordcraft_doc::props::NumRef> {
+        let bullet = |n: &wordcraft_doc::props::NumRef| {
+            self.numbering.level(n.num, n.level).is_some_and(|l| l.format == wordcraft_doc::section::NumFormat::Bullet)
+        };
+        self.doc.styles.list_of(p).filter(|n| !p.only_ends_section() || bullet(n))
+    }
+
     pub(crate) fn next_label(&mut self, p: &Paragraph) -> Option<(String, Level)> {
-        let n = p.props.numbering.or_else(|| self.doc.styles.resolve_para(&p.props).numbering).filter(|n| n.num != 0)?;
+        let n = self.labelled_list(p)?;
         if let Some(log) = &mut self.num_log
             && !log.contains(&n.num)
         {
@@ -501,8 +514,8 @@ impl Ctx<'_> {
     fn fitted_boxes(&mut self, p: &Paragraph) -> Vec<(usize, f32)> {
         let mut out = Vec::new();
         for (k, o) in p.objects.iter().enumerate() {
-            let InlineObject::Shape { story: Some(id), w, float, .. } = o else { continue };
-            if float.wrap != Wrap::Inline || float.rot != 0.0 {
+            let InlineObject::Shape { story: Some(id), w, float, extra, .. } = o else { continue };
+            if float.wrap != Wrap::Inline || float.rot != 0.0 || extra.warped() {
                 continue;
             }
             if let Some(h) = self.fitted_height(*id, *w) {
@@ -524,10 +537,11 @@ impl Ctx<'_> {
     }
 
     /// The height floating object `o`, `w` wide and `h` tall, takes: a text box that resizes to
-    /// fit its text is as tall as its text, anything else its own height.
+    /// fit its text is as tall as its text, anything else its own height. So does WordArt, whose
+    /// text is stretched over its box whatever its size (Word writes 1 pt letters there).
     pub(crate) fn float_height(&mut self, o: &InlineObject, w: f32, h: f32) -> f32 {
         match o {
-            InlineObject::Shape { story: Some(id), .. } => self.fitted_height(*id, w).unwrap_or(h),
+            InlineObject::Shape { story: Some(id), extra, .. } if !extra.warped() => self.fitted_height(*id, w).unwrap_or(h),
             _ => h,
         }
     }
@@ -562,7 +576,8 @@ impl Ctx<'_> {
         let key = Key {
             rev: p.rev,
             width: width.to_bits(),
-            label: label.map(|(t, l)| format!("{t}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", l.left(), l.hang(), l.suffix, l.align, l.tab, l.chr)),
+            label: label
+                .map(|(t, l)| format!("{t}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", l.left(), l.hang(), l.suffix, l.align, l.tab, l.legacy, l.chr)),
             page_from: if page.is_some() && !self.fields.page_from.is_empty() { hash_of(&self.fields.page_from) } else { 0 },
             page,
             table: table.map(|t| self.table_key(t)).unwrap_or(0),
@@ -573,6 +588,7 @@ impl Ctx<'_> {
             read_spacing: if self.opts.view == ViewMode::Read { self.opts.read_line_spacing.map(f32::to_bits) } else { None },
             grid: self.grid.key(),
             fit: self.fit_inline_objects(),
+            turned: self.turned && p.objects.iter().any(|o| matches!(o, InlineObject::Image { .. })),
             fitted: if fitted.is_empty() { 0 } else { hash_of(&format!("{fitted:?}")) },
             hide_deleted: self.hide_deleted,
             section_end: p.section.is_some(),
@@ -618,6 +634,7 @@ impl Ctx<'_> {
             read_line_spacing: if self.opts.view == ViewMode::Read { self.opts.read_line_spacing } else { None },
             grid: self.grid,
             fit_objects: self.fit_inline_objects(),
+            turned: self.turned,
             fitted,
             joined,
         }
@@ -628,6 +645,14 @@ impl Ctx<'_> {
     fn fit_inline_objects(&self) -> bool {
         self.boxes.inside() || self.opts.view == ViewMode::Read
     }
+}
+
+/// Lay out text turned (or not) onto the page.
+pub(crate) fn with_turn<T>(ctx: &mut Ctx, turned: bool, f: impl FnOnce(&mut Ctx) -> T) -> T {
+    let before = std::mem::replace(&mut ctx.turned, turned);
+    let out = f(ctx);
+    ctx.turned = before;
+    out
 }
 
 /// Lay out with percentage-width tables sized by `base` (see [`HfLinks::defining_width`]).
@@ -697,6 +722,7 @@ mod tests {
             chains: Default::default(),
             grid: Default::default(),
             hide_deleted: opts.hides_deleted(StoryRef::Body),
+            turned: false,
             uses_totals: false,
             track_totals: false,
             pct_base: None,

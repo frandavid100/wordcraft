@@ -59,6 +59,25 @@ pub(crate) fn floating(o: &InlineObject) -> Option<(f32, f32, &Float)> {
     o.frame().filter(|(_, _, float)| float.wrap != Wrap::Inline)
 }
 
+/// Whether an object anchored in a table cell is placed from the page and its text column rather
+/// than in the cell: one with Layout in table cell off. Word 2013's layout has them all in their
+/// cells.
+pub(crate) fn leaves_cell(doc: &wordcraft_doc::Document, float: &Float) -> bool {
+    float.outside_cell && doc.settings.effective_compat_mode() < wordcraft_doc::COMPAT_MODE_CURRENT
+}
+
+/// Whether the object's offset down counts from the page or its margins, not from its text.
+pub(crate) fn measured_down_the_page(float: &Float) -> bool {
+    use Anchor::{BottomMargin, InsideMargin, Margin, OutsideMargin, Page, TopMargin};
+    matches!(float.v_rel, Page | Margin | TopMargin | BottomMargin | InsideMargin | OutsideMargin)
+}
+
+/// Whether an object anchored in a table cell is placed on the page once the cell's row is, wherever
+/// that puts the cell: it takes no room there.
+pub(crate) fn takes_page_place(doc: &wordcraft_doc::Document, float: &Float) -> bool {
+    leaves_cell(doc, float) && measured_down_the_page(float)
+}
+
 /// Where a floating object goes, in the coordinates of the box `frame` places on the page.
 /// `col` is the column (or cell) left edge and width, `y0` the anchor paragraph's top. Without a
 /// frame (table cells, text boxes, notes) positions relative to the page or margins fall back
@@ -162,6 +181,12 @@ pub(crate) fn drawn_size(ctx: &mut Ctx, frame: Option<&PageFrame>, o: &InlineObj
     // Thinner than a point stays thin (a 0.25 pt rule, a flat line): Word keeps the size.
     let own = |v: f32| wordcraft_geom::finite(v).clamp(0.0, 4000.0);
     let (w, h) = frame.map_or((own(w), own(h)), |f| relative_size(f, float, own(w), own(h)));
+    let w = match (o, frame) {
+        (InlineObject::Shape { story: Some(id), extra, .. }, Some(f)) if !extra.warped() => {
+            crate::textbox::fitted_width(ctx, *id, w, f.sect.text_width())
+        }
+        _ => w,
+    };
     let fitted = ctx.float_height(o, w, h);
     (w, if fitted == h { h } else { own(fitted) })
 }
@@ -208,10 +233,10 @@ pub(crate) type EarlyFloats = HashMap<usize, Vec<(usize, usize, WrapArea)>>;
 pub(crate) const MOVED_ON: usize = usize::MAX;
 
 /// The entry of [`EarlyFloats`] (no page's) for the floats that stay at the top of their paragraph:
-/// one with text only above and below it, placed from its paragraph, pushes the text above it down,
+/// one placed from its paragraph with no room for text beside it pushes the text above it down,
 /// and that moves the paragraph and the float with it, over that text again. No room kept for it
-/// settles it, and each pass would add more.
-const STAYS_BELOW: usize = usize::MAX - 1;
+/// settles it, and each pass would add more, until the paragraph left the page.
+pub(crate) const STAYS_BELOW: usize = usize::MAX - 1;
 
 /// Layout passes made again at most for [`EarlyFloats`] (a float moving with the text it pushes
 /// down may move again). The pass after the last one keeps each float clear of the text laid
@@ -275,7 +300,7 @@ pub(crate) fn early_covered(found: &EarlyFloats, early: &EarlyFloats) -> bool {
 /// float found somewhere else on the same page keeps text clear of both places (one plain
 /// rectangle around them), so the areas only grow.
 pub(crate) fn merge_early(early: &mut EarlyFloats, found: EarlyFloats) {
-    for (b, ..) in found.get(&MOVED_ON).into_iter().flatten() {
+    for (b, ..) in [MOVED_ON, STAYS_BELOW].iter().filter_map(|key| found.get(key)).flatten() {
         early.values_mut().for_each(|v| v.retain(|(eb, ..)| eb != b));
     }
     let mut below = Vec::new();
@@ -283,8 +308,11 @@ pub(crate) fn merge_early(early: &mut EarlyFloats, found: EarlyFloats) {
         let have = early.entry(page).or_default();
         for (b, k, area) in v {
             match have.iter_mut().find(|(eb, ek, _)| (*eb, *ek) == (b, k)) {
-                // Text only above and below both, and the float moved down as it was.
-                Some((_, _, seed)) if seed.1 && area.1 && area.0.y > seed.0.y + 0.5 && (area.0.h - seed.0.h).abs() < 0.5 => {
+                // The float moved down as it was: text only above and below both, or pushed down by
+                // the most of its own height.
+                Some((_, _, seed))
+                    if (area.0.h - seed.0.h).abs() < 0.5 && area.0.y > seed.0.y + if seed.1 && area.1 { 0.5 } else { (seed.0.h / 2.0).max(0.5) } =>
+                {
                     below.push((b, k, area));
                 }
                 Some((_, _, seed)) if !covers(seed, &area) => {
@@ -1051,25 +1079,35 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
             // A box linked from another shows (and edits) that box's story.
             let shown = text_box.map(|id| textbox::shown_story(ctx, id));
             // Its text (a group: its text boxes', each where the group's turn carries it; the
-            // text itself stays upright), unless the box budget says no (a box inside itself,
+            // group's turn doesn't turn the text itself), unless the box budget says no (a box inside itself,
             // too deep, too many).
             let centre = Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-            let boxes: Vec<(u32, Rect)> = match obj {
+            let boxes: Vec<textbox::Shown> = match obj {
                 InlineObject::Group { .. } => group_members(obj, rect)
                     .into_iter()
                     .filter_map(|(r, c)| {
-                        c.text_box()
-                            .filter(|id| ctx.doc.parts.get(id).is_some_and(|p| p.kind == wordcraft_doc::PartKind::TextBox))
-                            .map(|id| (id, carried(r, float.spin(), centre)))
+                        c.text_box().filter(|id| ctx.doc.parts.get(id).is_some_and(|p| p.kind == wordcraft_doc::PartKind::TextBox)).map(|id| {
+                            textbox::Shown {
+                                id,
+                                rect: carried(r, float.spin(), centre),
+                                spin: c.frame().map(|(_, _, f)| f.spin()).unwrap_or_default(),
+                                // WordArt's letters are bent, and turned, as one.
+                                member: !matches!(c, InlineObject::Shape { extra, .. } if extra.warped()),
+                            }
+                        })
                     })
                     .collect(),
-                _ => text_box.map(|id| (id, rect)).into_iter().collect(),
+                _ => text_box.map(|id| textbox::Shown { id, rect, spin: float.spin(), member: false }).into_iter().collect(),
             };
             // A group's text boxes are where a click edits their text (#6027): kept on the
             // group's area, relative to it so they move with it.
             let group_boxes = match obj {
                 InlineObject::Group { .. } => {
-                    boxes.iter().map(|&(id, r)| (Rect::new(r.x - rect.x, r.y - rect.y, r.w, r.h), textbox::shown_story(ctx, id))).collect()
+                    let area = |b: &textbox::Shown| {
+                        let r = textbox::text_room(ctx, *b);
+                        (Rect::new(r.x - rect.x, r.y - rect.y, r.w, r.h), textbox::shown_story(ctx, b.id))
+                    };
+                    boxes.iter().map(area).collect()
                 }
                 _ => Vec::new(),
             };
@@ -1085,8 +1123,8 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
                 origin,
                 group_boxes,
             });
-            for (id, rect) in boxes {
-                let items = textbox::box_items(ctx, id, rect, depth);
+            for shown in boxes {
+                let items = textbox::box_items(ctx, shown, depth);
                 let layer = if float.wrap == Wrap::BehindText { &mut behind } else { &mut front };
                 layer.extend(items);
             }

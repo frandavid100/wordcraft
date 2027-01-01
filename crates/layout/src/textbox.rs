@@ -15,9 +15,11 @@ use wordcraft_doc::para::{Float, InlineObject, Wrap};
 use wordcraft_doc::props::{TextDirection, TextVert, VAlign};
 use wordcraft_doc::section::SectionStart;
 use wordcraft_doc::{Block, Blocks, Path, StoryRef, TextBody};
-use wordcraft_geom::Rect;
+use wordcraft_geom::{Rect, Spin};
 
-use crate::boxes::fit_last_box;
+use crate::boxes::{fit_last_box, natural_width};
+use crate::ctx::with_turn;
+use crate::para::LineEnd;
 use crate::{BoxInput, Ctx, Placed, fit_box, layout_box};
 
 /// Linked text boxes for one layout, worked out when a linked box is first laid out.
@@ -109,15 +111,84 @@ fn lay(ctx: &mut Ctx, id: u32, blocks: &Blocks, len: f32, vert: TextVert, depth:
                 _ => b.clone(),
             })
             .collect();
-        return layout_box(ctx, BoxInput::other(story, &stacked, STACK_WIDTH, depth + 1, None)).items;
+        return with_turn(ctx, false, |ctx| layout_box(ctx, BoxInput::other(story, &stacked, STACK_WIDTH, depth + 1, None))).items;
     }
-    layout_box(ctx, BoxInput::other(story, blocks, len, depth + 1, None)).items
+    with_turn(ctx, vert.turn().is_turned(), |ctx| layout_box(ctx, BoxInput::other(story, blocks, len, depth + 1, None))).items
 }
 
-/// The items showing text box `id` in its frame `rect` (page coordinates): its text, or its
-/// share of a linked chain's, cut to what fits, aligned and turned as the box says.
-pub(crate) fn box_items(ctx: &mut Ctx, id: u32, rect: Rect, depth: usize) -> Vec<Placed> {
-    let body = ctx.doc.parts.get(&id).map(|p| p.body).unwrap_or_default();
+/// Where and how a shape turned by `spin` shows its text, `rect` being its unturned frame.
+///
+/// Text that stays upright ([`TextBody::upright`]) goes in the frame the shape takes on the page:
+/// the other way round when it lies on its side, with what its geometry keeps free of text turned
+/// and flipped with it. So does the text of a `member` of a group, which turns with the member:
+/// it runs up or down there. (A text box of its own is drawn turned, whatever its angle.)
+fn level(mut body: TextBody, rect: Rect, spin: Spin, member: bool) -> (TextBody, Rect) {
+    let quarter = ((spin.deg / 90.0).round() as i64).rem_euclid(4);
+    let on_side = quarter % 2 == 1;
+    let turned = |[l, t, r, b]: [u32; 4]| match quarter {
+        1 => [b, l, t, r],
+        2 => [r, b, l, t],
+        3 => [t, r, b, l],
+        _ => [l, t, r, b],
+    };
+    if body.upright {
+        body.area = body.area.map(|[l, t, r, b]| {
+            let (l, r) = if spin.flip_h { (r, l) } else { (l, r) };
+            let (t, b) = if spin.flip_v { (b, t) } else { (t, b) };
+            turned([l, t, r, b])
+        });
+    } else {
+        let square = (spin.deg / 90.0 - (spin.deg / 90.0).round()).abs() < 0.01;
+        let vert = match (quarter, body.vert) {
+            (1, TextVert::Horz) => TextVert::Vert,
+            (3, TextVert::Horz) => TextVert::Vert270,
+            (1, TextVert::Vert270) | (3, TextVert::Vert) => TextVert::Horz,
+            _ => return (body, rect),
+        };
+        if !member || !square || spin.flip_v {
+            return (body, rect);
+        }
+        body.vert = vert;
+        body.area = body.area.map(turned);
+        body.inset = body.inset.or(Some(wordcraft_doc::TEXT_BOX_INSET)).map(turned);
+    }
+    let (cx, cy) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    (body, if on_side { Rect::new(cx - rect.h / 2.0, cy - rect.w / 2.0, rect.h, rect.w) } else { rect })
+}
+
+/// Whether [`level`] lays the text of a group's member turned by `spin` out running up or down,
+/// or upright, in the frame it takes on the page: nothing is left to turn.
+pub(crate) fn runs_sideways(body: &TextBody, spin: Spin) -> bool {
+    body.upright || level(*body, Rect::default(), spin, true).0.vert != body.vert
+}
+
+/// A text box to show: its id, its unturned frame on the page, how it turns and whether it is a
+/// group's.
+#[derive(Clone, Copy)]
+pub(crate) struct Shown {
+    pub id: u32,
+    pub rect: Rect,
+    pub spin: Spin,
+    pub member: bool,
+}
+
+/// How a text box shows its text and the frame it goes in ([`level`]); a linked box's as they are.
+fn shown_in(ctx: &mut Ctx, shown: Shown) -> (TextBody, Rect) {
+    let body = ctx.doc.parts.get(&shown.id).map(|p| p.body).unwrap_or_default();
+    ctx.chains.build(ctx.doc);
+    if ctx.chains.member.contains_key(&shown.id) { (body, shown.rect) } else { level(body, shown.rect, shown.spin, shown.member) }
+}
+
+/// Where the text of a group's text box is, for a click on it.
+pub(crate) fn text_room(ctx: &mut Ctx, shown: Shown) -> Rect {
+    shown_in(ctx, shown).1
+}
+
+/// The items showing a text box in its frame (page coordinates): its text, or its share of a
+/// linked chain's, cut to what fits, aligned and turned as the box says.
+pub(crate) fn box_items(ctx: &mut Ctx, shown: Shown, depth: usize) -> Vec<Placed> {
+    let id = shown.id;
+    let (body, rect) = shown_in(ctx, shown);
     let (len, across) = frame(&body, rect.w, rect.h);
     let items = match chain_share(ctx, id, depth) {
         Some(items) => items,
@@ -134,6 +205,33 @@ pub(crate) fn box_items(ctx: &mut Ctx, id: u32, rect: Rect, depth: usize) -> Vec
         }
     };
     place(items, &body, rect, across)
+}
+
+/// The width of text box `id`, `w` wide, when it resizes to fit text it doesn't wrap
+/// ([`TextBody::no_wrap`]): its widest paragraph's on one line, up to the `most` a text column
+/// gives. Word leaves boxes it has not yet fitted two inches wide in the file.
+pub(crate) fn fitted_width(ctx: &mut Ctx, id: u32, w: f32, most: f32) -> f32 {
+    let body = ctx.doc.parts.get(&id).map(|p| p.body).unwrap_or_default();
+    if !(body.no_wrap && body.auto_fit) || body.vert.turn() != TextDirection::Horizontal || w >= most {
+        return w;
+    }
+    ctx.chains.build(ctx.doc);
+    if ctx.chains.member.contains_key(&id) || !ctx.boxes.enter(id) {
+        return w;
+    }
+    let blocks = ctx.doc.parts.get(&id).map(|p| p.blocks.clone()).unwrap_or_default();
+    let (len, _) = frame(&body, most, 0.0);
+    // Measuring doesn't count the box's list numbers and equations: `box_items` lays it out again.
+    let snap = (ctx.counters.clone(), ctx.eq_count);
+    let items = lay(ctx, id, &blocks, len, body.vert, 0);
+    (ctx.counters, ctx.eq_count) = snap;
+    ctx.boxes.leave();
+    let text = items.iter().filter_map(|it| if let Placed::Lines { para, .. } = it { Some(para) } else { None }).fold(0.0f32, |widest, para| {
+        // Text that wraps even in the whole column takes all of it.
+        widest.max(if para.lines.iter().rev().skip(1).any(|l| l.end == LineEnd::Wrap) { len } else { natural_width(para) })
+    });
+    // A little more, so that rounding doesn't wrap the widest line again.
+    (text + most - len + 0.1).clamp(w, most)
 }
 
 /// The height of a `w` wide text box `id` that resizes to fit its text (`a:spAutoFit`): its text's

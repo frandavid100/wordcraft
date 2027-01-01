@@ -277,6 +277,10 @@ impl ShapeExtra {
     pub fn is_empty(&self) -> bool {
         *self == ShapeExtra::default()
     }
+    /// Is the text WordArt: bent or stretched over the whole box, whatever its size?
+    pub fn warped(&self) -> bool {
+        self.warp.as_ref().is_some_and(|w| !w.is_plain())
+    }
 }
 
 /// The largest rounded-rectangle corner: half the shorter side, which makes its ends round.

@@ -403,6 +403,76 @@ fn a_warped_text_box_in_a_group_is_drawn_bent() {
     assert_eq!(drawn(None), (Vec::new(), Vec::new()), "plain text without a warp");
 }
 
+/// How the letters of a 200 × 60 pt text box are drawn: each item turned with its box, by its turn
+/// and the area it takes before turning. The box is on the page or, `grouped`, alone in a group.
+fn turned_letters(warp: Option<&str>, deg: f32, size: f32, grouped: bool) -> Vec<(f32, kurbo::Rect)> {
+    use kurbo::Shape as _;
+    use wordcraft_doc::para::{Anchor, Float, GroupChild, ShapeKind, Wrap};
+    let mut d = Document::from_text("Under the box.");
+    let props = wordcraft_doc::CharProps { size: Some(size), ..Default::default() };
+    let id = d.add_part(PartKind::TextBox, vec![para_block(Paragraph::with_text("Wide", props))]);
+    d.parts.get_mut(&id).unwrap().body = TextBody { auto_fit: true, inset: Some([0; 4]), ..Default::default() };
+    let float = Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 20.0, y: 20.0, ..Default::default() };
+    let member = InlineObject::Shape {
+        kind: ShapeKind::TextBox,
+        w: 200.0,
+        h: 60.0,
+        fill: None,
+        stroke: None,
+        stroke_width: 0.0,
+        float: Float { rot: deg, ..float.clone() },
+        story: Some(id),
+        effects: Default::default(),
+        freeform: None,
+        extra: wordcraft_doc::connector::ShapeExtra { warp: warp.and_then(wordcraft_doc::wordart::TextWarp::new), ..Default::default() },
+    };
+    let object = if grouped {
+        InlineObject::Group {
+            w: 200.0,
+            h: 60.0,
+            float,
+            ch_w: 200.0,
+            ch_h: 60.0,
+            children: vec![GroupChild { x: 0.0, y: 0.0, obj: member }],
+            canvas: None,
+        }
+    } else {
+        member
+    };
+    d.insert_object(&Pos::body(0, 0), object, &Default::default()).unwrap();
+    let l = lay(&d);
+    let mut out = Vec::new();
+    for draw in crate::display::page_display(&d, &l.pages[0], &Default::default()) {
+        let crate::display::Draw::Rotated { spin, items, .. } = draw else { continue };
+        out.extend(items.iter().filter_map(|i| match i {
+            crate::display::Draw::Art { path, .. } => Some((spin.deg, path.bounding_box())),
+            crate::display::Draw::Glyphs { text, alpha, .. } if *alpha > 0.0 && text.contains("Wide") => Some((spin.deg, kurbo::Rect::ZERO)),
+            _ => None,
+        }));
+    }
+    out
+}
+
+/// WordArt fills its box whatever its letters' size, as Word writes plain WordArt with letters of
+/// 1 pt in a box that resizes to fit its text, and turns with the box, in a group too.
+#[test]
+fn plain_wordart_fills_its_box_and_turns_with_it() {
+    for (grouped, size) in [(false, 1.0), (false, 20.0), (true, 1.0)] {
+        let drawn = turned_letters(Some("textPlain"), 40.0, size, grouped);
+        let [(deg, art)] = drawn.as_slice() else { panic!("one turned text: {drawn:?}") };
+        assert_eq!(*deg, 40.0);
+        assert!((art.width() - 200.0).abs() < 2.0 && (art.height() - 60.0).abs() < 2.0, "{grouped} {size} {art:?}");
+    }
+}
+
+/// The text of a group's text box turns with it at any angle.
+#[test]
+fn the_text_of_a_turned_member_of_a_group_turns_with_it() {
+    let drawn = turned_letters(None, 40.0, 12.0, true);
+    assert_eq!(drawn.iter().map(|(deg, _)| *deg).collect::<Vec<_>>(), [40.0]);
+    assert!(turned_letters(None, 0.0, 12.0, true).is_empty(), "an upright one is drawn as it is");
+}
+
 /// A floating box that resizes to fit its text takes its text's height too, both where it is
 /// drawn and the room the text beside it wraps around (an OpenDocument frame without a height).
 #[test]

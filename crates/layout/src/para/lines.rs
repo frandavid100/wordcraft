@@ -556,6 +556,11 @@ impl<'e> Breaker<'e> {
             {
                 end
             }
+            // A Word 6 number with neither a width nor a space goes by the paragraph's own indents and
+            // tab stops: documents with them hang their text, which would touch the number.
+            LevelSuffix::Tab if let Some([width, space]) = self.level.and_then(|l| l.legacy).filter(|[w, s]| w + s > 0.0) => {
+                (left + width).max(end + space)
+            }
             LevelSuffix::Tab => {
                 // Text can't be aligned on a right or centre stop here: those are for the tabs after it.
                 let tabs: Vec<TabStop> = self.rp.tabs.iter().copied().filter(|t| t.align == TabAlign::Left).collect();
@@ -768,6 +773,8 @@ impl<'e> Breaker<'e> {
                 let (a, d) = st.line_extent();
                 let a = a.max(c.obj_h() + st.shift);
                 let d = d.max(c.obj_d());
+                let room = st.rc.border.filter(wordcraft_doc::props::Border::is_visible).map_or(0.0, |b| b.space + b.full_width());
+                let (a, d) = (a + room, d + room);
                 let h = if c.run_h() > 0.0 { c.run_h() } else { a + d };
                 (a, d, h)
             };
@@ -1622,8 +1629,9 @@ fn line_end_kern(pl: &ParaLayout, j: usize) -> f32 {
 }
 
 /// Narrowest span text flows into beside a floating table, points. Word puts an empty
-/// paragraph beside a floating table in a 21.3pt gap but not in an 18.6pt one.
-pub(crate) const MIN_SPAN: f32 = 20.0;
+/// paragraph beside a floating table in a 21.3pt gap, and by the page count it saved in a 19.3pt
+/// one, but not in an 18.6pt one.
+const MIN_SPAN: f32 = 19.0;
 
 /// Narrowest span text flows into beside a floating picture or shape, points: Word puts a line
 /// in an 18pt gap to its wrap area but not in a 17.95pt one, for square, tight and through
@@ -1817,31 +1825,31 @@ mod tests {
     }
 
     /// #6316: 18pt beside pictures and shapes; Tight and Through 9pt before Word 2013 layout;
-    /// floating tables keep 20.
+    /// floating tables need 19.
     #[test]
     fn the_narrowest_span_depends_on_the_object() {
         for current in [true, false] {
             assert!(fits(area(50.0, false, false), 18.0, current) && !fits(area(50.0, false, false), 17.9, current));
-            assert!(fits(area(50.0, true, false), 20.0, current) && !fits(area(50.0, true, false), 19.9, current));
+            assert!(fits(area(50.0, true, false), 19.0, current) && !fits(area(50.0, true, false), 18.9, current));
         }
         assert!(fits(area(50.0, false, true), 18.0, true) && !fits(area(50.0, false, true), 17.9, true));
-        assert!(fits(Exclusion { joint: true, ..area(50.0, false, false) }, 20.0, true));
-        assert!(!fits(Exclusion { joint: true, ..area(50.0, false, false) }, 19.9, true));
+        assert!(fits(Exclusion { joint: true, ..area(50.0, false, false) }, 19.0, true));
+        assert!(!fits(Exclusion { joint: true, ..area(50.0, false, false) }, 18.9, true));
         assert!(fits(area(50.0, false, true), 9.0, false) && !fits(area(50.0, false, true), 8.9, false));
-        // A span between a picture and a table needs the table's 20.
+        // A span between a picture and a table needs the table's 19.
         let both = |gap: f32| {
             let table = Exclusion { left: 50.0 + gap, right: 300.0, ..area(0.0, true, false) };
             row_spans(&[area(50.0, false, false), table], (0.0, 12.0, 12.0), (0.0, 300.0), (0.0, 300.0), false, true).is_ok()
         };
-        assert!(both(20.0) && !both(19.9));
+        assert!(both(19.0) && !both(18.9));
         // A span bordered only by a picture needs 18, whichever order the objects come in, also
-        // when a table cut the span first (a table at 0..70, a picture at 80..100, a 19pt span
+        // when a table cut the span first (a table at 0..70, a picture at 80..100, an 18.5pt span
         // right of the picture).
         let table = area(70.0, true, false);
         let picture = Exclusion { left: 80.0, right: 100.0, ..area(0.0, false, false) };
         for order in [[table.clone(), picture.clone()], [picture.clone(), table.clone()]] {
-            let spans = row_spans(&order, (0.0, 12.0, 12.0), (0.0, 119.0), (0.0, 119.0), false, true);
-            assert_eq!(spans, Ok(VecDeque::from([(100.0, 119.0)])), "{order:?}");
+            let spans = row_spans(&order, (0.0, 12.0, 12.0), (0.0, 118.5), (0.0, 118.5), false, true);
+            assert_eq!(spans, Ok(VecDeque::from([(100.0, 118.5)])), "{order:?}");
         }
     }
 
@@ -1857,21 +1865,21 @@ mod tests {
         assert!(row_spans(&[left, too_close], row, text, column, false, true).is_err());
     }
 
-    /// A picture and a table ending at the same edge: the span after them needs the table's 20,
+    /// A picture and a table ending at the same edge: the span after them needs the table's 19,
     /// whichever comes first, and on the other side too.
     #[test]
     fn objects_sharing_an_edge_need_the_larger_minimum() {
         let row = (0.0, 12.0, 12.0);
         let (picture, table) = (area(70.0, false, false), area(70.0, true, false));
         for order in [[picture.clone(), table.clone()], [table.clone(), picture.clone()]] {
-            assert!(row_spans(&order, row, (0.0, 89.0), (0.0, 89.0), false, true).is_err(), "19pt: {order:?}");
-            assert_eq!(row_spans(&order, row, (0.0, 90.0), (0.0, 90.0), false, true), Ok(VecDeque::from([(70.0, 90.0)])), "20pt: {order:?}");
+            assert!(row_spans(&order, row, (0.0, 88.5), (0.0, 88.5), false, true).is_err(), "18.5pt: {order:?}");
+            assert_eq!(row_spans(&order, row, (0.0, 89.0), (0.0, 89.0), false, true), Ok(VecDeque::from([(70.0, 89.0)])), "19pt: {order:?}");
         }
         let picture = Exclusion { left: 30.0, right: 100.0, ..picture };
         let table = Exclusion { left: 30.0, right: 100.0, ..table };
         for order in [[picture.clone(), table.clone()], [table.clone(), picture.clone()]] {
-            assert!(row_spans(&order, row, (11.0, 100.0), (11.0, 100.0), false, true).is_err(), "19pt: {order:?}");
-            assert_eq!(row_spans(&order, row, (10.0, 100.0), (10.0, 100.0), false, true), Ok(VecDeque::from([(10.0, 30.0)])), "20pt: {order:?}");
+            assert!(row_spans(&order, row, (11.5, 100.0), (11.5, 100.0), false, true).is_err(), "18.5pt: {order:?}");
+            assert_eq!(row_spans(&order, row, (11.0, 100.0), (11.0, 100.0), false, true), Ok(VecDeque::from([(11.0, 30.0)])), "19pt: {order:?}");
         }
     }
 }

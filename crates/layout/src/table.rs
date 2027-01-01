@@ -9,6 +9,7 @@ use wordcraft_doc::{Block, Blocks, Paragraph, Row, StoryRef, Table};
 use wordcraft_geom::Rect;
 
 use crate::boxes::BoxContext;
+use crate::ctx::with_turn;
 use crate::para::{CellText, ClKind, ParaLayout};
 use crate::{BoxInput, BoxLayout, Ctx, Placed, ViewMode, layout_box};
 
@@ -391,6 +392,7 @@ pub fn measure_table_columns(doc: &wordcraft_doc::Document, t: &Table) -> Vec<(f
                 read_line_spacing: None,
                 grid: crate::para::Grid::default(),
                 fit_objects: false,
+                turned: false,
                 fitted: &[],
                 joined: false,
             };
@@ -510,7 +512,7 @@ fn first_row_left_border(t: &Table, borders: &Borders, cell: usize) -> f32 {
     let table_side = |b: Borders| if cell == 0 { b.left } else { b.inside_v };
     let own = row.and_then(|r| r.cells.get(cell)).and_then(|c| c.props.borders.and_then(|b| b.left));
     let exception = row.and_then(|r| r.props.exceptions.as_ref()).and_then(|e| e.borders).and_then(table_side);
-    own.or(exception).or(table_side(*borders)).filter(Border::is_visible).map_or(0.0, |b| b.full_width().clamp(0.0, 12.0))
+    own.or(exception).or(table_side(*borders)).filter(Border::is_visible).map_or(0.0, |b| line_room(&b))
 }
 
 fn first_cell_left_margin_in(t: &Table, def: [f32; 4]) -> f32 {
@@ -1152,7 +1154,8 @@ impl TableLayout {
                         cpath.extend([ri as u32, ci as u32]);
                         let text = self.cell_text.iter().find(|(r, _)| *r == tn.region).map(|(_, c)| c);
                         let now = (std::mem::replace(&mut ctx.counters, tn.snap.0.clone()), std::mem::replace(&mut ctx.eq_count, tn.snap.1));
-                        let mut b = layout_box(ctx, BoxInput::cell(StoryRef::Body, &cell.blocks, &cpath, new_len, text, 1));
+                        let mut b =
+                            with_turn(ctx, true, |ctx| layout_box(ctx, BoxInput::cell(StoryRef::Body, &cell.blocks, &cpath, new_len, text, 1)));
                         let across = turned_across(cell, &b);
                         (ctx.counters, ctx.eq_count) = now;
                         place_turned(&mut b.items, tn.frame, new_len, across);
@@ -1285,7 +1288,7 @@ fn bottom_borders(t: &Table, style: Option<&TableStyleProps>, ri: usize, ncols: 
 
 /// The room a border takes in its row.
 fn band(b: Option<Border>) -> f32 {
-    b.filter(Border::is_visible).map_or(0.0, |b| b.full_width().clamp(0.0, 12.0))
+    b.filter(Border::is_visible).map_or(0.0, |b| line_room(&b))
 }
 
 fn layout_rows(
@@ -1440,13 +1443,14 @@ fn layout_rows(
                     (Some(h), HeightRule::Exact, _) if h > 0.0 => (h + row_bottom - insets).clamp(4.0, TURNED_LIMIT),
                     (_, _, Some(h)) => h,
                     _ => {
-                        let probe = layout_box(ctx, BoxInput::cell(story, &cell.blocks, &cpath, TURNED_MAX, text, depth)).items;
+                        let probe =
+                            with_turn(ctx, true, |ctx| layout_box(ctx, BoxInput::cell(story, &cell.blocks, &cpath, TURNED_MAX, text, depth))).items;
                         (ctx.counters, ctx.eq_count) = (snap.0.clone(), snap.1);
                         natural_length(&probe).clamp(4.0, TURNED_MAX)
                     }
                 };
                 let prev_nums = ctx.num_log.replace(Vec::new());
-                let layout = layout_box(ctx, BoxInput::cell(story, &cell.blocks, &cpath, len, text, depth));
+                let layout = with_turn(ctx, true, |ctx| layout_box(ctx, BoxInput::cell(story, &cell.blocks, &cpath, len, text, depth)));
                 let nums = ctx.num_log.take().unwrap_or_default();
                 ctx.num_log = prev_nums.map(|mut prev| {
                     for &num in &nums {
@@ -1702,6 +1706,12 @@ fn cont_height(cont: &[Vec<usize>], heights: &[f32], ri: usize, g: usize, rh: f3
     total
 }
 
+/// The room a cell's border takes from its content. A compound of thin and thick lines takes its
+/// nominal width: with the whole of it a document Word lays out in 36 pages needs one more.
+fn line_room(b: &Border) -> f32 {
+    if b.bands().is_some() { b.width } else { b.full_width() }.clamp(0.0, 12.0)
+}
+
 /// Reach perpendicular to a centred rule, including the outer strokes of compound styles.
 pub(crate) fn border_outset(border: Option<Border>) -> f32 {
     border.filter(Border::is_visible).map_or(0.0, |b| border_axis_outset(&b, 1.0))
@@ -1849,7 +1859,7 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
                     let text = cell_text.iter().find(|(r, _)| *r == tn.region).map(|(_, c)| c);
                     // Same list numbers as the first layout: lay it out from the same counters.
                     let now = (std::mem::replace(&mut ctx.counters, tn.snap.0), std::mem::replace(&mut ctx.eq_count, tn.snap.1));
-                    let b = layout_box(ctx, BoxInput::cell(story, &cell.blocks, &cpath, len, text, depth));
+                    let b = with_turn(ctx, true, |ctx| layout_box(ctx, BoxInput::cell(story, &cell.blocks, &cpath, len, text, depth)));
                     across = turned_across(cell, &b);
                     cell_items = b.items;
                     (ctx.counters, ctx.eq_count) = now;
@@ -1953,7 +1963,7 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
                 clip: turned_over || (exact && c.h > span_h + 0.01) || (t.props.fixed && c.w - c.margins[1] - c.margins[3] < 4.0),
                 foot: bottoms.get(at).copied().unwrap_or(0.0),
             });
-            let top = c.gap[0] + c.margins[0] + top.map_or(0.0, |b| b.full_width().clamp(0.0, 12.0));
+            let top = c.gap[0] + c.margins[0] + top.map_or(0.0, |b| line_room(&b));
             // Every item of a row is in one of its cells: the table's own borders go in the last.
             if ci + 1 == ncells && spaced.get(at).copied().unwrap_or(false) {
                 push_table_frame(&mut items, &frame, (total, rh), (ri == 0, ri + 1 == t.rows.len()));

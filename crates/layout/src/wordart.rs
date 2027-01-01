@@ -199,6 +199,9 @@ pub struct Warp {
     thick: f32,
 }
 
+fn flat(_: f32, _: f32) -> (f32, f32) {
+    (0.0, 1.0)
+}
 fn slant_up(u: f32, k: f32) -> (f32, f32) {
     (k * (1.0 - u), 1.0 - k * u)
 }
@@ -234,7 +237,7 @@ fn triangle_down(u: f32, k: f32) -> (f32, f32) {
 
 impl Warp {
     /// The warp `w` fitted to `frame` for text whose box is `aspect` times as tall as it is
-    /// wide. `None` for warps drawn flat (plain, and those WordCraft doesn't bend).
+    /// wide. `None` for text that isn't warped.
     pub fn new(w: &TextWarp, frame: Rect, aspect: f32) -> Option<Warp> {
         use std::f32::consts::PI;
         if !(frame.w > 0.5 && frame.h > 0.5 && frame.w.is_finite() && frame.h.is_finite()) {
@@ -258,7 +261,9 @@ impl Warp {
             "textArchUp" => (Bend::Arc { start: PI / 2.0 + sweep / 2.0, sweep: -sweep, outward: true }, 0.0),
             "textArchDown" => (Bend::Arc { start: 1.5 * PI - sweep / 2.0, sweep, outward: false }, 0.0),
             "textCircle" => (Bend::Arc { start: 1.5 * PI - 0.02, sweep: -(2.0 * PI - 0.04), outward: true }, 0.0),
-            _ => return None,
+            "textNoShape" => return None,
+            // `textPlain`, and those WordCraft doesn't bend: stretched over the box at least.
+            _ => edges(flat, 0.0),
         };
         // Along an arc the text keeps its proportions: as thick as its length along the mean
         // radius makes it, within reason.
@@ -467,11 +472,14 @@ mod tests {
     }
 
     #[test]
-    fn flat_and_unknown_warps_draw_flat() {
+    fn plain_and_unbent_warps_fill_the_frame() {
         crate::test_fonts();
         let frame = Rect::new(0.0, 0.0, 100.0, 50.0);
-        assert!(Warp::new(&TextWarp::new("textPlain").unwrap(), frame, 0.2).is_none());
-        assert!(Warp::new(&TextWarp::new("textCanUp").unwrap(), frame, 0.2).is_none());
+        assert!(Warp::new(&TextWarp::new("textNoShape").unwrap(), frame, 0.2).is_none());
+        for preset in ["textPlain", "textCanUp"] {
+            let w = Warp::new(&TextWarp::new(preset).unwrap(), frame, 0.2).unwrap();
+            assert_eq!((w.map(0.0, 0.0), w.map(1.0, 1.0), w.map(0.5, 0.0)), ((0.0, 0.0), (100.0, 50.0), (50.0, 0.0)), "{preset}");
+        }
         // Hostile adjust values stay within the frame.
         let mut t = TextWarp::new("textSlantUp").unwrap();
         t.set_adj("adj", i64::MAX);
