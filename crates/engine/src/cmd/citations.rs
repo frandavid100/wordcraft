@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 use wordcraft_doc::collate::{SortKey, heading_letter, sort_key};
-use wordcraft_doc::para::InlineObject;
+use wordcraft_doc::para::{InlineObject, OBJ};
 use wordcraft_doc::props::{CharProps, TabAlign, TabLeader, TabStop};
 use wordcraft_doc::{Block, Document, Paragraph, Path, Pos, Source, StoryRef};
 
@@ -12,37 +12,40 @@ use super::references::FieldCode;
 use super::{delete_selection, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
+mod bibliography;
 mod cross_refs;
+mod field;
 mod generated;
 mod render;
 mod sources;
 mod styles;
+mod words;
 
+pub use bibliography::bibliography_at;
 use cross_refs::cross_ref;
 pub(crate) use cross_refs::leading_breaks;
 pub use cross_refs::{caption_labels, ref_targets};
-#[cfg(test)]
-use generated::ENTRY_STYLE;
+pub use field::{CiteField, CiteRef};
 use generated::table_of_figures;
 pub(crate) use generated::{caption_entries, generated_list};
 pub use generated::{figures_instr, update_generated};
 pub(super) use generated::{is_list_entry, wrapped_list};
-pub use render::{cite, entry};
-pub use sources::update_citations;
+pub use render::{cite, entry, is_thesis};
 use sources::{citation, sources};
+pub use sources::{citation_at, citation_counts, citation_text, source_label, update_citations};
 pub use styles::{Cite, CiteStyle, Name, Names, Order, STYLES, find_style, style};
 
 /// Whether `p` is the title/field paragraph of a generated list (bibliography, index, table of
 /// authorities or table of figures). The caret after a TOC must not enter one of these.
 pub(crate) fn starts_generated_list(p: &Paragraph) -> bool {
-    generated::list_kind(p).is_some()
+    generated::list_kind(p).is_some() || p.objects.iter().any(bibliography::starts)
 }
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("references.sources", "Manage Sources", "References › Citations & Bibliography", sources)
             .params(r#"{"add"?: Source, "remove"?: tag, "import"?: path (a Word bibliography file, `b:Sources` / `Sources.xml`)} → list"#),
-        CommandSpec::new("references.citation", "Insert Citation", "References › Citations & Bibliography", citation).params(r#"{"tag"?: string, "source"?: Source (added, or edited when its tag exists, and cited when no tag is given), "pages"?: string}"#),
+        CommandSpec::new("references.citation", "Insert Citation", "References › Citations & Bibliography", citation).params(r#"{"tag"?: string, "source"?: Source (added, or edited when its tag exists, and cited when no tag is given), "pages"?: string, "items"?: [{"tag": string, "pages"?, "prefix"?, "suffix"?, "volume"?: string, "noAuthor"?, "noYear"?, "noTitle"?: bool}] (several sources in one citation), "edit"?: bool (change the citation at the caret)}"#),
         CommandSpec::new("references.citationStyle", "Style", "References › Citations & Bibliography", |s, v| {
             let st = p::str(v, "style").unwrap_or("APA");
             let st = find_style(st).ok_or_else(|| {
@@ -55,13 +58,9 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(json!({"style": s.bib_style}))
         })
         .params(
-            r#"{"style": "APA|Chicago|GB/T 7714|GOST (name sort)|GOST (title sort)|Harvard (Anglia)|IEEE|ISO 690 (author-date)|ISO 690 (numerical)|MLA|SIST02|Turabian" (Word's style names work too)}"#,
+            r#"{"style": "APA|APA 6|Chicago|GB/T 7714|GOST (name sort)|GOST (title sort)|Harvard (Anglia)|IEEE|ISO 690 (author-date)|ISO 690 (numerical)|MLA|SIST02|Turabian" (Word's style names work too)}"#,
         ),
-        CommandSpec::new("references.bibliography", "Bibliography", "References › Citations & Bibliography", |s, v| {
-            let title = p::str(v, "title").unwrap_or(style(&s.bib_style).bib_title).to_string();
-            generated_list(s, "BIBLIOGRAPHY", &title)?;
-            sel_result(s)
-        })
+        CommandSpec::new("references.bibliography", "Bibliography", "References › Citations & Bibliography", bibliography::insert)
         .params(r#"{"title"?: string}"#),
         CommandSpec::new("references.tableOfFigures", "Insert Table of Figures", "References › Captions", table_of_figures).params(
             r#"{"label"?: "Figure|Table|Equation" or a caption label of your own, "includeLabel"?: bool, "pageNumbers"?: bool, "rightAlign"?: bool, "tabLeader"?: "dot|hyphen|underscore|none"}"#,

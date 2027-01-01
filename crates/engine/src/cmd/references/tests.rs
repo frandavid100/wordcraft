@@ -1028,6 +1028,8 @@ fn a_toc_before_a_wrapped_bibliography_leaves_room_for_body_text() {
     assert_eq!(s.doc.para_at(&bibliography.start).unwrap().plain_text(), first_entry);
     assert_eq!(s.doc.para_at(&bibliography.end).unwrap().plain_text(), last_entry);
 
+    let source = json!({"tag": "A", "title": "Listed source"});
+    s.run("references.sources", &json!({ "add": source })).unwrap();
     let body_text = "A new paragraph after the contents.";
     s.run("text.insert", &json!({ "text": body_text })).unwrap();
     s.run("references.updateFields", &json!({ "all": true })).unwrap();

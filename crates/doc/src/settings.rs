@@ -24,6 +24,8 @@ pub struct Source {
     pub url: String,
     /// More bibliography fields (Create Source › Show All Bibliography Fields).
     pub editor: String,
+    /// A translated work's translators, "Last, First; Last, First" like `author` (`b:Translator`).
+    pub translator: String,
     pub edition: String,
     pub issue: String,
     pub month: String,
@@ -31,6 +33,11 @@ pub struct Source {
     /// Date accessed (websites).
     pub accessed: String,
     pub doi: String,
+    /// What else a source's type asks for, by Word's element name: a text (`Institution`,
+    /// `InternetSiteTitle`, `BookTitle`, `ConferenceName`, `PeriodicalTitle`, `ThesisType`…) or the
+    /// people of a role, like `author` (`BookAuthor`, `Director`, `Inventor`…).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub more: std::collections::BTreeMap<String, String>,
 }
 
 /// A custom document property (File › Info › Properties › Custom). Citation managers keep

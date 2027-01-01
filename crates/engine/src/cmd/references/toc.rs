@@ -626,7 +626,7 @@ pub fn update_toc(s: &mut Session) -> Result<(), CmdError> {
 /// Take the section breaks off body blocks `blocks`, which are about to be deleted: the last one,
 /// with what the sections before it hand down to it. Deleting a break takes the section's page
 /// setup, headers and footers with it.
-pub(super) fn take_breaks(s: &mut Session, blocks: std::ops::Range<usize>) -> Result<Option<Box<SectionProps>>, CmdError> {
+pub(crate) fn take_breaks(s: &mut Session, blocks: std::ops::Range<usize>) -> Result<Option<Box<SectionProps>>, CmdError> {
     let mut last: Option<Box<SectionProps>> = None;
     for i in blocks.rev() {
         if s.doc.body.get(i).and_then(|b| b.as_para()).is_none_or(|p| p.section.is_none()) {

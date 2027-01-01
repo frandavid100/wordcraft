@@ -68,13 +68,13 @@ fn update_fields_adds_the_entry_style_only_with_a_list() {
     let mut s = Session::new(wordcraft_doc::Document::from_text("plain text"));
     s.run("select.all", &json!({})).unwrap();
     s.run("references.updateFields", &json!({})).unwrap();
-    assert!(s.doc.styles.get(ENTRY_STYLE).is_none());
+    assert!(s.doc.styles.get("Bibliography").is_none());
     s.run("caret.docEnd", &json!({})).unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
     s.run("references.citation", &json!({"source": {"author": "Rivera, Alex", "title": "Shared Spaces", "year": "2021"}})).unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
     s.run("references.bibliography", &json!({})).unwrap();
-    assert!(s.doc.styles.get(ENTRY_STYLE).is_some());
+    assert!(s.doc.styles.get("Bibliography").is_some());
 }
 
 #[test]
@@ -123,7 +123,10 @@ fn bibliography_round_trip_docx() {
     s2.run("references.citationStyle", &json!({"style": "Harvard (Anglia)"})).unwrap();
     let t = s2.doc.plain_text(StoryRef::Body);
     assert!(t.contains("(Rivera and Chen, 2021)"), "{t}");
-    assert!(t.contains("Rivera, A. and Chen, M., 2021. Shared Spaces. Portland: Harbor Books."), "{t}");
+    assert!(
+        t.contains("Rivera, A. and Chen, M., 2021. Shared Spaces. 2nd ed. Portland: Harbor Books. Available at: https://doi.org/10.1000/182."),
+        "{t}"
+    );
 }
 
 #[test]
@@ -267,7 +270,7 @@ fn list_entries(s: &Session) -> Vec<(String, Option<TabLeader>)> {
         .body
         .iter()
         .filter_map(|b| b.as_para())
-        .filter(|p| p.props.style.as_deref() == Some(ENTRY_STYLE))
+        .filter(|p| p.props.style.as_deref() == Some(generated::ENTRY_STYLE))
         .map(|p| (p.plain_text(), p.props.tabs.as_ref().and_then(|t| t.last()).map(|t| t.leader)))
         .collect()
 }
@@ -634,7 +637,7 @@ fn editing_author_and_year_keeps_the_tag_and_updates_the_citation_text() {
     assert_eq!(s.doc.sources.len(), 1);
     assert_eq!(s.doc.sources[0].tag, "Smi20");
     let f = fields(&s);
-    assert_eq!(f[0].0, "CITATION Smi20");
+    assert_eq!(f[0].0, "CITATION Smi20 \\l 1033");
     assert!(f[0].1.contains("Jones") && f[0].1.contains("2021"), "{:?}", f[0].1);
 }
 
@@ -650,7 +653,7 @@ fn citing_an_edited_source_that_is_not_last_cites_that_source() {
     let tags: Vec<_> = s.doc.sources.iter().map(|x| x.tag.as_str()).collect();
     assert_eq!(tags, ["Ali00", "Bob01"]);
     let f = fields(&s);
-    assert_eq!(f[0].0, "CITATION Ali00");
+    assert_eq!(f[0].0, "CITATION Ali00 \\l 1033");
     assert!(f[0].1.contains("Alice Edited") && f[0].1.contains("2000"), "{:?}", f[0].1);
 }
 
@@ -704,7 +707,7 @@ fn author_date_styles_cite_and_list() {
         (
             "ISO 690 - First Element and Date",
             "(Rivera and Chen 2021, p. 12)(Okafor 2019)",
-            "OKAFOR, Ngozi, 2019. Kilns and Clay. Studio Quarterly, 4, 10-20.\nRIVERA, Alex and CHEN, Mei, 2021. Shared Spaces. Portland: Harbor Books.",
+            "OKAFOR, Ngozi, 2019. Kilns and Clay. Studio Quarterly, vol. 4, pp. 10-20.\nRIVERA, Alex and CHEN, Mei, 2021. Shared Spaces. Portland: Harbor Books.",
         ),
         (
             "turabian",
@@ -821,22 +824,22 @@ fn numbered_styles_count_in_order_of_first_citation() {
         (
             "ISO 690 (numerical)",
             "(1)Later (2, p. 12)",
-            "1. OKAFOR, Ngozi. Kilns and Clay. Studio Quarterly. 2019, 4, 10-20.\n2. RIVERA, Alex and CHEN, Mei. Shared Spaces. Portland: Harbor Books, 2021.",
+            "1.\tOKAFOR, Ngozi. Kilns and Clay. Studio Quarterly. 2019, vol. 4, pp. 10-20.\n2.\tRIVERA, Alex and CHEN, Mei. Shared Spaces. Portland: Harbor Books, 2021.",
         ),
         (
             "GB/T 7714",
             "[1]Later [2, 12]",
-            "[1] OKAFOR N. Kilns and Clay[J]. Studio Quarterly, 2019, 4: 10-20.\n[2] RIVERA A, CHEN M. Shared Spaces[M]. Portland: Harbor Books, 2021.",
+            "[1]\tOKAFOR N. Kilns and Clay[J]. Studio Quarterly, 2019, 4: 10-20.\n[2]\tRIVERA A, CHEN M. Shared Spaces[M]. Portland: Harbor Books, 2021.",
         ),
         (
             "SIST02",
             "(1)Later (2, p. 12)",
-            "1) Okafor, Ngozi. Kilns and Clay. Studio Quarterly. 2019, vol. 4, p. 10-20.\n2) Rivera, Alex; Chen, Mei. Shared Spaces. Portland, Harbor Books, 2021.",
+            "1)\tOkafor, Ngozi. Kilns and Clay. Studio Quarterly. 2019, vol. 4, p. 10-20.\n2)\tRivera, Alex; Chen, Mei. Shared Spaces. Portland, Harbor Books, 2021.",
         ),
         (
             "IEEE",
-            "[1]Later [2]",
-            "[1] N. Okafor, “Kilns and Clay,” Studio Quarterly, 4, 10-20, 2019.\n[2] A. Rivera, M. Chen, “Shared Spaces,” Portland: Harbor Books, 2021.",
+            "[1]Later [2, p. 12]",
+            "[1]\tN. Okafor, “Kilns and Clay,” Studio Quarterly, vol. 4, pp. 10-20, 2019.\n[2]\tA. Rivera and M. Chen, Shared Spaces, Portland: Harbor Books, 2021.",
         ),
     ];
     for (style, cites, list) in cases {
@@ -860,10 +863,10 @@ fn gost_numbers_follow_its_name_or_title_sort() {
     s.run("references.citationStyle", &json!({"style": "\\GostName.XSL"})).unwrap();
     assert_eq!(s.bib_style, "GOST (name sort)");
     let t = s.doc.plain_text(StoryRef::Body);
-    assert!(t.starts_with("[2][1, p. 15]") && t.contains(&format!("1. {okafor}\n2. {rivera}")), "{t}");
+    assert!(t.starts_with("[2][1, p. 15]") && t.contains(&format!("1.\t{okafor}\n2.\t{rivera}")), "{t}");
     s.run("references.citationStyle", &json!({"style": "GOST - Title Sort"})).unwrap();
     let t = s.doc.plain_text(StoryRef::Body);
-    assert!(t.starts_with("[1][2, p. 15]") && t.contains(&format!("1. {rivera}\n2. {okafor}")), "{t}");
+    assert!(t.starts_with("[1][2, p. 15]") && t.contains(&format!("1.\t{rivera}\n2.\t{okafor}")), "{t}");
     assert_eq!(find_style("ISO 690 - Numerical Reference").map(|x| x.name), Some("ISO 690 (numerical)"));
     assert_eq!(find_style("Harvard - Anglia 2008").map(|x| x.name), Some("Harvard (Anglia)"));
     assert!(find_style("").is_none() && find_style("Vancouver").is_none());
@@ -907,7 +910,7 @@ fn citation_source_lookups_keep_first_duplicates_case_and_style_order() {
     let original = s.doc.clone();
     for st in &STYLES {
         s.bib_style = st.name.into();
-        let expected = if st.order == Order::Cited { vec![1, 0, 3] } else { vec![1, 2, 3, 0] };
+        let expected = if st.order == Order::Cited { vec![1, 0, 3, 2, 4] } else { vec![1, 2, 3, 4, 0] };
         assert_eq!(sources::bib_order(&s.doc, st, None), expected, "{}", st.name);
         update_citations(&mut s).unwrap();
         let p = s.doc.para(StoryRef::Body, &Path::top(0)).unwrap();
@@ -1054,4 +1057,179 @@ fn update_fields_keeps_a_table_of_figures_pages_beside_a_table_of_contents() {
     }
     s.run("references.updateFields", &json!({"all": true})).unwrap();
     assert_eq!(list_entries(&s), inserted);
+}
+
+fn word_source(v: Value) -> Source {
+    serde_json::from_value(v).unwrap()
+}
+
+fn citing(instr: &str, result: &str) -> InlineObject {
+    InlineObject::Field { instr: instr.into(), result: result.into(), locked: false, dirty: false, code: false, form: String::new() }
+}
+
+/// The texts Word wrote with its APA (the sixth edition) in real documents.
+#[test]
+fn the_sixth_apa_is_words_own() {
+    let list = [
+        json!({"tag": "Kum10", "kind": "article", "author": "Kumar, Pardeep; Summerton, Duncan; Terry, Tim", "title": "The Artificial Urinary Sphincter", "journal": "Urology", "year": "2010", "volume": "76", "issue": "3", "pages": "S3-4"}),
+        json!({"tag": "Sch09", "kind": "article", "author": "Schröder, A; Abrams, P; Andersson, K E; Artibani, W; Chapple, C; Drake, M; Hampel, C", "title": "What now?", "journal": "EAU", "year": "2009"}),
+        json!({"tag": "Gov20", "kind": "website", "corporate": "HM Government", "title": "Staying alert", "year": "2020", "month": "March", "day": "22", "url": "https://gov.example/a", "more": {"InternetSiteTitle": "Gov.UK"}}),
+        json!({"tag": "NIC10", "kind": "report", "corporate": "NICE", "title": "Urinary incontinence", "year": "2010", "more": {"ThesisType": "Clinical Guidance", "Institution": "National Institute"}}),
+    ];
+    let mut s = Session::new(Document::new());
+    s.doc.sources = list.into_iter().map(word_source).collect();
+    s.doc.settings.bib_style = Some("APA".into());
+    s.run("references.citationStyle", &json!({"style": "APA 6"})).unwrap();
+    s.run("references.citation", &json!({"items": [{"tag": "Kum10"}, {"tag": "Sch09", "pages": "4-6"}, {"tag": "NIC10", "noAuthor": true}]}))
+        .unwrap();
+    assert_eq!(fields(&s)[0].1, "(Kumar, Summerton, & Terry, 2010; Schröder, et al., 2009, pp. 4-6; 2010)");
+    assert_eq!(fields(&s)[0].0, r"CITATION Kum10 \l 1033 \m Sch09 \p 4-6 \m NIC10 \n");
+    s.run("text.newParagraph", &json!({})).unwrap();
+    s.run("references.bibliography", &json!({})).unwrap();
+    let t = s.doc.plain_text(StoryRef::Body);
+    for line in [
+        "HM Government. (2020, March 22). Staying alert. Retrieved from Gov.UK: https://gov.example/a",
+        "Kumar, P., Summerton, D., & Terry, T. (2010). The Artificial Urinary Sphincter. Urology, 76(3), S3-4.",
+        "NICE. (2010). Urinary incontinence. Clinical Guidance, National Institute.",
+        "Schröder, A., Abrams, P., Andersson, K. E., Artibani, W., Chapple, C., Drake, M., et al. (2009). What now? EAU.",
+    ] {
+        assert!(t.lines().any(|l| l == line), "{line}\n{t}");
+    }
+}
+
+/// The bibliography is a field around its entries, in the document's language, with italics, and it
+/// is rebuilt where it is: the text around it stays, and so does the look of its first entry.
+#[test]
+fn a_bibliography_is_rebuilt_in_place() {
+    let mut s = Session::new(Document::from_text("Antes\nDespués"));
+    std::sync::Arc::make_mut(&mut s.doc.styles).default_chr.lang = Some("es-ES".into());
+    two_sources(&mut s, "Atlas");
+    s.sel = Selection::caret(Pos::body(0, 5));
+    s.run("references.bibliography", &json!({})).unwrap();
+    let texts = |s: &Session| s.doc.body.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect::<Vec<_>>();
+    let t = texts(&s);
+    assert_eq!(
+        t[..4],
+        [
+            "Antes",
+            "Referencias",
+            "Okafor, N. (2019). Kilns and Clay. Studio Quarterly, 4, 10-20.",
+            "Rivera, A. y Chen, M. (2021). Atlas. Harbor Books."
+        ],
+        "{t:?}"
+    );
+    assert_eq!(t.last().map(String::as_str), Some("Después"));
+    let entry = s.doc.body[2].as_para().unwrap();
+    assert_eq!((entry.props.style.as_deref(), entry.props.indent_first), (Some("Bibliography"), Some(-36.0)));
+    let italic: String = entry
+        .runs
+        .iter()
+        .scan(0, |at, r| {
+            let from = *at;
+            *at += r.len;
+            Some((from, r))
+        })
+        .filter(|(_, r)| r.props.italic == Some(true))
+        .map(|(from, r)| &entry.text[from..from + r.len])
+        .collect();
+    assert_eq!(italic, "Studio Quarterly, 4");
+    // A change to a source and to the style reach it; an entry's own formatting stays.
+    for i in [2, 3] {
+        s.doc.para_mut(StoryRef::Body, &Path::top(i)).unwrap().props.space_after = Some(3.0);
+    }
+    s.run("references.sources", &json!({"add": {"tag": "C", "author": "Abad, Eva", "year": "2020", "title": "Inicio"}})).unwrap();
+    assert_eq!(texts(&s)[2], "Abad, E. (2020). Inicio.");
+    s.run("references.citationStyle", &json!({"style": "IEEE"})).unwrap();
+    let t = texts(&s);
+    assert_eq!(t[2], "[1]\tA. Rivera y M. Chen, Atlas, Portland: Harbor Books, 2021.");
+    let entry = s.doc.body[2].as_para().unwrap();
+    assert_eq!((entry.props.space_after, entry.props.indent_first), (Some(3.0), Some(-24.0)));
+    assert_eq!(s.doc.field_ranges(StoryRef::Body).len(), 1);
+    assert_eq!((t[0].as_str(), t[1].as_str(), t.last().map(String::as_str)), ("Antes", "Referencias", Some("Después")));
+    // It survives a save, in the content controls Word puts around it.
+    let back = wordcraft_docx::read(&wordcraft_docx::write(&s.doc).unwrap()).unwrap();
+    assert!(back.plain_text(StoryRef::Body).contains("[3]\tN. Okafor") || back.plain_text(StoryRef::Body).contains("N. Okafor"));
+}
+
+/// A change to the sources or the citations doesn't touch a text that someone else wrote: an
+/// application's own or one corrected by hand.
+#[test]
+fn a_change_leaves_other_texts_alone() {
+    let mut s = Session::new(Document::from_text("x"));
+    two_sources(&mut s, "Atlas");
+    let p = s.doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
+    p.insert_object(1, citing("CITATION A", "(Rivera & Chen, 2021)"), &CharProps::default()).unwrap();
+    p.insert_object(1, citing("CITATION B", "(see Okafor)"), &CharProps::default()).unwrap();
+    s.run("references.sources", &json!({"add": {"tag": "C", "author": "Rivera, Alex; Chen, Mei", "year": "2021", "title": "Zenith"}})).unwrap();
+    let shown = |s: &Session| fields(s).into_iter().map(|f| f.1).collect::<Vec<_>>();
+    assert_eq!(shown(&s), ["(see Okafor)", "(Rivera & Chen, 2021a)"]);
+    update_citations(&mut s).unwrap();
+    assert_eq!(shown(&s), ["(Okafor, 2019)", "(Rivera & Chen, 2021a)"]);
+    // A style of someone else's: nothing is written again until the document is given one of ours.
+    s.doc.settings.bib_style = Some("ASA*".into());
+    if let Some(InlineObject::Field { result, .. }) = s.doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap().objects.get_mut(0) {
+        *result = "(Okafor 2019)".into();
+    }
+    update_citations(&mut s).unwrap();
+    assert_eq!(shown(&s)[0], "(Okafor 2019)");
+}
+
+/// Citations in notes count where their marks are, and the caret's citation can be changed.
+#[test]
+fn citations_in_notes_count_and_the_one_at_the_caret_changes() {
+    let mut s = Session::new(Document::from_text("First. Last."));
+    two_sources(&mut s, "Atlas");
+    s.run("references.citationStyle", &json!({"style": "IEEE"})).unwrap();
+    s.run("caret.docEnd", &json!({})).unwrap();
+    s.run("references.citation", &json!({"tag": "A"})).unwrap();
+    assert_eq!(fields(&s)[0].1, "[1]");
+    s.sel = Selection::caret(Pos::body(0, 6));
+    s.run("references.footnote", &json!({})).unwrap();
+    s.run("references.citation", &json!({"tag": "B"})).unwrap();
+    assert_eq!(fields(&s)[0].1, "[2]", "the note's citation comes first");
+    let at = s.doc.body[0].as_para().unwrap().len();
+    s.sel = Selection::caret(Pos::body(0, at));
+    let (_, field) = citation_at(&s, &s.sel.focus.clone()).unwrap();
+    assert_eq!(field.items[0].tag, "A");
+    s.run("references.citation", &json!({"edit": true, "items": [{"tag": "A", "pages": "3"}, {"tag": "B"}]})).unwrap();
+    assert_eq!(fields(&s)[0].1, "[2, p. 3], [1]");
+    assert_eq!(citation_counts(&s.doc).get("B"), Some(&2));
+    s.run("edit.undo", &json!({})).unwrap();
+    assert_eq!(fields(&s)[0].1, "[2]");
+}
+
+/// The kinds of source, in the styles used most.
+#[test]
+fn every_kind_of_source_has_its_form() {
+    let web = word_source(
+        json!({"kind": "website", "author": "Ruiz, Ana", "title": "Mareas", "year": "2021", "month": "5", "day": "3", "url": "https://x.example", "accessed": "2024-5-17", "more": {"InternetSiteTitle": "Costa"}}),
+    );
+    let section = word_source(
+        json!({"kind": "bookSection", "author": "Ruiz, Ana", "title": "El puerto", "year": "1999", "publisher": "Faro", "city": "Cádiz", "editor": "Gil, Eva; Sanz, Leo", "pages": "10-20", "edition": "2", "more": {"BookTitle": "Ciudades"}}),
+    );
+    let thesis = word_source(
+        json!({"kind": "report", "author": "Ruiz, Ana", "title": "Mareas", "year": "2021", "more": {"ThesisType": "Tesis doctoral", "Institution": "Universidad de Cádiz"}}),
+    );
+    let es = |src: &Source, name: &str| {
+        render::entry_rich(src, style(name), &render::Mark { number: 1, ..Default::default() }, words::Language::new(Some("es"))).plain()
+    };
+    for (src, name, expected) in [
+        (&web, "APA", "Ruiz, A. (2021, 3 de mayo). Mareas. Costa. https://x.example"),
+        (&web, "APA 6", "Ruiz, A. (2021, 3 de mayo). Mareas. Recuperado el 17 de mayo de 2024, de Costa: https://x.example"),
+        (&web, "MLA", "Ruiz, Ana. “Mareas.” Costa, 3 de mayo de 2021, https://x.example. Consultado el 17 de mayo de 2024."),
+        (
+            &web,
+            "ISO 690 (author-date)",
+            "RUIZ, Ana, 2021. Mareas [en línea]. Costa. [consulta: 17 de mayo de 2024]. Disponible en: https://x.example",
+        ),
+        (&web, "Chicago", "Ruiz, Ana. 2021. “Mareas.” Costa. 3 de mayo. https://x.example."),
+        (&section, "APA", "Ruiz, A. (1999). El puerto. En E. Gil y L. Sanz (Eds.), Ciudades (2.ª ed., pp. 10-20). Faro."),
+        (&section, "Chicago", "Ruiz, Ana. 1999. “El puerto.” En Ciudades, editado por Eva Gil y Leo Sanz, 10-20. Cádiz: Faro."),
+        (&section, "MLA", "Ruiz, Ana. “El puerto.” Ciudades, editado por Eva Gil y Leo Sanz, 2.ª ed., Faro, 1999, pp. 10-20."),
+        (&section, "ISO 690 (author-date)", "RUIZ, Ana, 1999. El puerto. En: GIL, Eva y SANZ, Leo, eds. Ciudades. 2.ª ed. Cádiz: Faro, pp. 10-20."),
+        (&thesis, "APA", "Ruiz, A. (2021). Mareas [Tesis doctoral, Universidad de Cádiz]."),
+        (&thesis, "APA 6", "Ruiz, A. (2021). Mareas. Tesis doctoral, Universidad de Cádiz."),
+    ] {
+        assert_eq!(es(src, name), expected, "{name}");
+    }
 }
