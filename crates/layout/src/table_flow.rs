@@ -3,11 +3,13 @@ use super::ctx::{Ctx, with_pct_base};
 use super::floats::{AreaKind, WrapArea, align_in, body_wraps, rel_exclusions};
 use super::flow::again;
 use super::headers::{begins_section, header_areas, header_items_cap, header_table_areas, keeps_body_clear, placed_cost};
+use super::kept_rows::KeptTable;
 use super::merge_flow::{self, MergeFlow};
 use super::notes::{NoteBox, keep_table_notes, measure_table_notes, table_notes};
 use super::page::{PageBuilder, PageFrame, page_frame};
 use super::para::{MIN_SPAN, block_spans};
 use super::placed::Placed;
+use super::reuse::{Noting, Place};
 use super::{Anchor, Arc, HeightRule, Path, Rect, StoryRef, TableFloat, ViewMode, WrapText, table};
 
 /// What the page's footer keeps the body clear of: its page tables wrap only the intersecting
@@ -446,17 +448,75 @@ fn split_noted_row(
     best
 }
 
-pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc::Table, block: usize, body_top: f32) {
-    pb.prev = None;
-    // A page break before the first row's paragraph moves the whole table to a new page, as
-    // Word does (and as an ODT table starting a page opens). Before the table is laid out, so
-    // its cells' fields (PAGE) are those of the page it lands on.
-    if t.props.float.is_none() && !pb.at_top() && !pb.web && table_page_break_before(ctx.doc, t) {
-        pb.new_page(block, body_top);
+/// A body table laid out to be placed.
+struct Laid {
+    table: table::TableLayout,
+    /// Whether later layouts can go on from it.
+    plain: bool,
+    /// Whether only its changed rows were laid out: the others have their sizes only.
+    partly: bool,
+}
+
+/// Lay out body table `t`, only the rows that changed since the layout `rec` goes on from when it
+/// can. `None` when the document has to be laid out whole.
+fn lay_out_rows(ctx: &mut Ctx, t: &wordcraft_doc::Table, block: usize, parts: &table::TableParts, rec: &mut Option<Noting<'_, '_>>) -> Option<Laid> {
+    let going_on = rec.as_ref().and_then(|(rec, _)| rec.go_on_in(block));
+    let inside = going_on.as_ref().is_some_and(|(_, _, row)| row.is_some());
+    let headers = t.rows.iter().take_while(|r| r.props.header).count();
+    let again = going_on.and_then(|(was, changed, _)| was.again(ctx, t, parts, (headers, changed)));
+    let partly = again.is_some();
+    if !partly && inside {
+        if let Some((rec, _)) = rec {
+            rec.lost = true;
+        }
+        return None;
+    }
+    let (table, kept) = match again {
+        Some((table, kept)) => (table, Some(kept)),
+        None => {
+            let table = parts.layout(ctx, (StoryRef::Body, t, &[block as u32]), 1, 0..t.rows.len());
+            let kept = rec.as_ref().filter(|(rec, _)| rec.is_on()).and_then(|_| KeptTable::of(ctx, block, t, parts, &table));
+            (table, kept)
+        }
+    };
+    let plain = kept.is_some();
+    if let (Some(kept), Some((rec, _))) = (kept, rec) {
+        rec.keep_table(kept);
+    }
+    Some(Laid { table, plain, partly })
+}
+
+/// A page break before the first row's paragraph moves the whole table to a new page, as
+/// Word does (and as an ODT table starting a page opens). Before the table is laid out, so
+/// its cells' fields (PAGE) are those of the page it lands on.
+fn break_page_before(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc::Table, at: Place) {
+    if at.row.is_none() && t.props.float.is_none() && !pb.at_top() && !pb.web && table_page_break_before(ctx.doc, t) {
+        pb.new_page(at.block, at.body_top);
         ctx.fields.page = pb.number;
     }
+}
+
+/// Notes the state at a row. Whether the layout before was the same from there on.
+fn note_row(ctx: &Ctx, pb: &PageBuilder, at: Place, rec: &mut Option<Noting<'_, '_>>) -> bool {
+    rec.as_mut().is_some_and(|(rec, endnotes)| rec.at(ctx, pb, at, endnotes))
+}
+
+/// Place body table `t`. With `rec` it notes the state where rows start pages, can go on from one
+/// of those rows, and stops at one that is reached as in the layout before.
+pub(crate) fn place_table(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder,
+    t: &wordcraft_doc::Table,
+    block: usize,
+    body_top: f32,
+    mut rec: Option<Noting<'_, '_>>,
+) {
+    let from = rec.as_ref().and_then(|(rec, _)| rec.go_on_in(block)).and_then(|(_, _, row)| row);
+    pb.prev = None;
+    break_page_before(ctx, pb, t, Place { block, row: from, section: pb.sect_idx, body_top });
     let width = pb.col_w();
-    let mut tl = table::layout_table(ctx, StoryRef::Body, t, &[block as u32], width, 1, false);
+    let parts = table::TableParts::of(ctx, t, width, 1, false);
+    let Some(Laid { table: mut tl, plain, partly }) = lay_out_rows(ctx, t, block, &parts, &mut rec) else { return };
     // One too tall for a page that keeps its vertical offset, and whether it stands there.
     let mut tall: Option<TableFloat> = None;
     let mut at_offset = false;
@@ -488,13 +548,13 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
         page_x = matches!(f.h_rel, Anchor::Page | Anchor::Margin).then(|| pb.col_x() + tl.x);
     }
     // Its own space above (ODT), not at the top of a page. One at its offset has it already.
-    if !at_offset && !pb.at_top() {
+    if from.is_none() && !at_offset && !pb.at_top() {
         pb.y += table_space(t.props.space_before);
     }
     let inline = t.props.float.is_none() && !pb.web;
     let mut remaining: f64 = tl.rows.iter().map(|r| f64::from(r.height)).sum();
     let bound = |remaining: f64| remaining as f32 + tl.rows.last().map_or(0.0, |r| r.edge);
-    let (mut x, mut fragment_bottom) = if inline {
+    let (mut x, mut fragment_bottom) = if inline && from.is_none() {
         let first = tl.rows.first().map_or((0.0, 0.0), |row| (row.height + row.edge, -merged_content_span(row, true).0));
         inline_fragment(ctx, pb, (&tl, block), bound(remaining), first, true)
     } else {
@@ -570,7 +630,7 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
     let first_painted_row = |row: &table::RowLayout, headers: f32| {
         let (content_top, content_bottom) = merged_content_span(row, true);
         let (header_top, header_bottom) = if headers > 0.0 { (header_content_top, header_content_bottom) } else { (0.0, 0.0) };
-        let leading = (-header_top).max(-headers - content_top);
+        let leading = f32::max(-header_top, -headers - content_top);
         let first = (headers + (row.height + row.edge).max(content_bottom)).max(header_bottom);
         ((first, leading), header_bottom)
     };
@@ -744,7 +804,8 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
     // kept with (#6870), the table starts on the next page. Before Word 2013 layout
     // (compatibility mode 15) they do (measured in modes 12 and 14).
     let first = header_rows.len();
-    if !header_rows.is_empty()
+    if from.is_none()
+        && !header_rows.is_empty()
         && ctx.doc.settings.effective_compat_mode() >= wordcraft_doc::COMPAT_MODE_CURRENT
         && (!pb.at_top() || fragment_bottom < pb.bottom)
         && let Some(row) = tl.rows.get(first)
@@ -816,7 +877,16 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
     };
     // The text of merged cells still to place, beside the rows they run on over.
     let mut flows: Vec<MergeFlow> = Vec::new();
-    for (ri, row) in tl.rows.iter().enumerate() {
+    for (ri, row) in tl.rows.iter().enumerate().skip(from.unwrap_or(0)) {
+        let at_margin = fragment_bottom == f32::INFINITY && x == pb.col_x() + tl.x && pb.excl.is_empty() && pb.cols.len() == 1;
+        let reached = Place { block, row: Some(ri), section: pb.sect_idx, body_top };
+        if plain && ri > header_rows.len() && at_margin && note_row(ctx, pb, reached, &mut rec) {
+            return;
+        }
+        // One that is as it was has only its size so far.
+        let unmade = partly && row.cells.is_empty();
+        let now = unmade.then(|| parts.layout(ctx, (StoryRef::Body, t, &[block as u32]), 1, ri..ri + 1).rows.pop()).flatten();
+        let row = now.as_ref().unwrap_or(row);
         // Word never splits a row of an exact height: it moves on whole.
         let splittable = ri >= header_rows.len() && t.rows.get(ri).is_some_and(can_split_body_row);
         // A Can't Split row (not an exact one) that is taller than a page splits where the page

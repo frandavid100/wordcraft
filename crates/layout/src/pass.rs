@@ -12,7 +12,7 @@ use super::line_index::{LineIndex, PageLines};
 use super::notes::{MAX_NOTE_PAGES, NoteSeps, note_info, place_endnotes};
 use super::page::{PageBuilder, body_top_for, foot_top_for, item_bottom};
 use super::placed::Placed;
-use super::reuse::{Previous, Recorder, Start};
+use super::reuse::{Noting, Place, Previous, Recorder, Start};
 use super::table_flow::place_table;
 use super::{
     Arc, Block, Counters, DocLayout, Document, FieldCtx, HashMap, InlineObject, LayoutOptions, Page, Paragraph, SectionProps, SectionStart, StoryRef,
@@ -471,13 +471,14 @@ fn prepare_section_end(pb: &mut PageBuilder, sections: &[(usize, &SectionProps)]
     balance
 }
 
-fn place_block(ctx: &mut Ctx, pb: &mut PageBuilder, outline: &Option<OutlinePass>, block: usize, body_top: f32) {
+fn place_block(ctx: &mut Ctx, pb: &mut PageBuilder, outline: &Option<OutlinePass>, at: Place, rec: Option<Noting<'_, '_>>) {
+    let Place { block, body_top, .. } = at;
     let Some(b) = ctx.doc.body.get(block) else { return };
     match (&**b, outline) {
         (Block::Para(p), Some(o)) => place_outline_para(ctx, pb, p, block, o),
         (Block::Table(_), Some(o)) if o.hidden.get(block).copied().unwrap_or(false) => {}
         (Block::Para(p), None) => place_para(ctx, pb, p, block, body_top),
-        (Block::Table(t), _) => place_table(ctx, pb, t, block, body_top),
+        (Block::Table(t), _) => place_table(ctx, pb, t, block, body_top, rec),
     }
     after_block(ctx, block);
 }
@@ -501,16 +502,24 @@ fn place_section_blocks<'p>(
     outline: &Option<OutlinePass>,
     (mut block, last): (usize, usize),
     (balance, body_top): (bool, f32),
-    (rec, endnotes): (&mut Recorder, &VecDeque<(u32, usize)>),
+    ((rec, endnotes), mut row): (Noting<'_, '_>, Option<usize>),
 ) -> (usize, usize) {
     let mut from = balance.then(|| (block, Snap::take(pb, ctx)));
     while block <= last && ctx.doc.body.get(block).is_some() {
-        if !balance && rec.at_block(ctx, pb, (block, pb.sect_idx, body_top), endnotes) {
+        let place = Place { block, row: None, section: pb.sect_idx, body_top };
+        // Going on inside a table, that one is already started.
+        let inside = row.take().is_some();
+        if !inside && !balance && rec.at(ctx, pb, place, endnotes) {
             break;
         }
         let before = balance.then(|| (pb.pages.len(), Snap::take(pb, ctx)));
-        pb.mark_block();
-        place_block(ctx, pb, outline, block, body_top);
+        if !inside {
+            pb.mark_block();
+        }
+        place_block(ctx, pb, outline, place, if balance { None } else { Some((rec, endnotes)) });
+        if rec.met.is_some() || rec.lost {
+            break;
+        }
         if let Some((pages, snap)) = before
             && pb.pages.len() != pages
         {
@@ -709,6 +718,8 @@ fn place_sections<'p>(ctx: &mut Ctx, pb: &mut PageBuilder<'p>, all: &Sections<'p
     let mut boxes_discarded = 0usize;
     let mut block = 0usize;
     let mut prev_turn = TextDirection::Horizontal;
+    // The row to go on from, in the first block placed.
+    let mut row = from.and_then(|s| s.mark.row);
     // The section before ended with its endnotes, below its last paragraph.
     let mut noted = false;
     for (si, (end, sect)) in sections.iter().enumerate().skip(from.map_or(0, |s| s.mark.section)) {
@@ -757,9 +768,10 @@ fn place_sections<'p>(ctx: &mut Ctx, pb: &mut PageBuilder<'p>, all: &Sections<'p
             (prepare_section_end(pb, sections, (si, mode.web)), sec.tops.body)
         };
         prev_turn = turn;
-        let (next, discarded) = place_section_blocks(ctx, pb, outline, (block, last), (balance, body_top), (rec, &endnotes));
+        let (next, discarded) = place_section_blocks(ctx, pb, outline, (block, last), (balance, body_top), ((rec, &endnotes), row));
+        row = None;
         (block, boxes_discarded) = (next, boxes_discarded + discarded);
-        if rec.met.is_some() {
+        if rec.met.is_some() || rec.lost {
             break;
         }
         noted = section_endnotes(ctx, pb, &mut endnotes, (sect, si, block));
@@ -778,7 +790,7 @@ pub(crate) fn layout_again(doc: &Document, cache: &mut LayoutCache, opts: &Layou
     if !Previous::covers(opts) || env_hash(doc, cache, opts) != cache.env || !previous.fits(doc, cache) {
         return None;
     }
-    let mut ctx = new_ctx(doc, cache, opts, (&HashMap::new(), None, &Totals::first_guess(1)));
+    let mut ctx = new_ctx(doc, cache, opts, (previous.note_pages(), None, &Totals::first_guess(1)));
     let hf = Arc::clone(&ctx.hf);
     let sections = &hf.sections;
     let mode = Mode::of(opts.view);
@@ -791,6 +803,9 @@ pub(crate) fn layout_again(doc: &Document, cache: &mut LayoutCache, opts: &Layou
     let all = Sections { hf: &hf, turned: &turned, reflowed: &reflowed, mode, outline: &None, totals: &totals };
     let mut rec = std::mem::take(&mut start.recorder);
     let placed = place_sections(&mut ctx, &mut pb, &all, Some(&start), &mut rec);
+    if rec.lost {
+        return None;
+    }
     let met = rec.met.is_some();
     start.recorder = rec;
     let redone = start.done();
@@ -848,7 +863,7 @@ pub(crate) fn layout_pass(
     pb.split_break_mark = ctx.doc.settings.split_page_break_mark;
     let turned = turned_sections(&mut ctx, sections, mode.web);
     let all = Sections { hf: &hf, turned: &turned, reflowed: sect_ref, mode, outline: &outline, totals };
-    let mut rec = Recorder::whole(Previous::covers(opts) && early.is_empty() && note_pages.is_empty());
+    let mut rec = Recorder::whole(Previous::covers(opts) && early.is_empty());
     let Placement { block, endnotes, boxes_discarded } = place_sections(&mut ctx, &mut pb, &all, None, &mut rec);
     if pb.pages.is_empty() {
         pb.new_page(0, sect_ref.margin_top.abs());
@@ -881,7 +896,7 @@ pub(crate) fn layout_pass(
         balloons::add(&mut ctx, &mut lay);
     }
     lay.text_boxes = ctx.boxes.total().saturating_sub(boxes_discarded);
-    let kept = Previous::keep(&ctx, &lay, Totals::of(&lay.pages, sections), rec);
+    let kept = Previous::keep(&ctx, &lay, Totals::of(&lay.pages, sections), (rec, note_pages));
     ctx.cache.previous = kept.map(Box::new);
     Pass::Done(lay)
 }
@@ -966,7 +981,7 @@ fn balance_pass<'a>(
     for block in first..end {
         match ctx.doc.body.get(block).map(|b| &**b) {
             Some(Block::Para(p)) => place_para(ctx, pb, p, block, body_top),
-            Some(Block::Table(t)) => place_table(ctx, pb, t, block, body_top),
+            Some(Block::Table(t)) => place_table(ctx, pb, t, block, body_top, None),
             None => break,
         }
         after_block(ctx, block);

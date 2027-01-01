@@ -1,4 +1,6 @@
 use super::RecoveryInfo;
+use read_back::{Header, ReadThrough};
+use serde::de::DeserializeSeed;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -339,6 +341,21 @@ fn generation(path: &Path) -> Option<u64> {
     path.file_name()?.to_str()?.strip_prefix("snapshot-")?.strip_suffix(".json")?.parse().ok()
 }
 fn read_snapshot(path: &Path) -> Result<Snapshot, String> {
+    let s: Snapshot = read_snapshot_with(path, std::marker::PhantomData)?;
+    if s.version != 1 || !id_ok(&s.info.id) {
+        return Err("unsupported recovery file".into());
+    }
+    Ok(s)
+}
+/// [`read_snapshot`] without keeping the document; an error unless it is the one of `written`.
+fn read_through(path: &Path, written: Option<&Snapshot>) -> Result<Header, String> {
+    let header = read_snapshot_with(path, ReadThrough(written))?;
+    if header.version != 1 || !id_ok(&header.info.id) {
+        return Err("unsupported recovery file".into());
+    }
+    Ok(header)
+}
+fn read_snapshot_with<S: for<'de> DeserializeSeed<'de, Value = V>, V>(path: &Path, seed: S) -> Result<V, String> {
     let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return Err("not a regular recovery file, or it exceeds 256 MiB".into());
@@ -348,11 +365,7 @@ fn read_snapshot(path: &Path) -> Result<Snapshot, String> {
         return Err("not a regular recovery file".into());
     }
     // Snapshot wraps Document one JSON level deeper than a native `.json` file.
-    let s: Snapshot = crate::io::read_json_file_bounded(&mut file, MAX_BYTES, crate::io::NATIVE_MAX_DEPTH + 1)?;
-    if s.version != 1 || !id_ok(&s.info.id) {
-        return Err("unsupported recovery file".into());
-    }
-    Ok(s)
+    crate::io::read_json_file_bounded(&mut file, MAX_BYTES, crate::io::NATIVE_MAX_DEPTH + 1, seed)
 }
 fn read_in_place_manifest(path: &Path, expected_id: &str) -> Result<InPlaceBackupManifest, String> {
     let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
@@ -499,7 +512,7 @@ impl Store {
                 }
             }
             for path in Self::files(&dir)? {
-                match read_snapshot(&path) {
+                match read_through(&path, None) {
                     Ok(s) if s.info.id == id && Some(s.generation) == generation(&path) => {
                         entries.insert(id.to_string(), Entry { info: s.info, path });
                         break;
@@ -798,9 +811,12 @@ impl Store {
             drop(writer);
             // The copy was written and synchronized; one that does not decode back to the same
             // document fails the same way every time.
-            let check = read_snapshot(&tmp).map_err(SaveError::permanent)?;
-            if check.document != s.document {
-                return Err(SaveError::permanent("recovery format did not preserve the full document"));
+            if read_through(&tmp, Some(&s)).is_err() {
+                // Reading it whole has the last word, and says why.
+                let check = read_snapshot(&tmp).map_err(SaveError::permanent)?;
+                if check.document != s.document {
+                    return Err(SaveError::permanent("recovery format did not preserve the full document"));
+                }
             }
             // A new generation is never written over the last valid file.
             fs::rename(&tmp, &final_path).map_err(|e| e.to_string())?;
@@ -1552,5 +1568,6 @@ impl Recovery {
     }
 }
 
+mod read_back;
 #[cfg(test)]
 mod tests;

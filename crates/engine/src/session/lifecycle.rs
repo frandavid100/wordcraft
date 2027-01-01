@@ -155,6 +155,7 @@ impl Session {
             ime_origin: false,
             cache,
             layout,
+            shared_pages: None,
             typing,
             originals,
             md_source,

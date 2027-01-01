@@ -62,6 +62,7 @@ mod ctx;
 mod floats;
 mod flow;
 mod headers;
+mod kept_rows;
 mod line_index;
 mod merge_flow;
 mod metafile;
@@ -366,8 +367,7 @@ pub fn layout(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions) -> 
     // Page totals shown in the body (`NUMPAGES`, `SECTIONPAGES`) are known only after
     // paginating: lay out again with the totals found until they hold (bounded). Footnotes
     // numbered again on each page likewise settle over a few more passes.
-    let per_page = opts.view == ViewMode::Print
-        && doc.sections().iter().any(|(_, s)| doc.note_options(s, false).num_restart == wordcraft_doc::section::NoteRestart::EachPage);
+    let per_page = opts.view == ViewMode::Print && notes::restart_on_pages(doc);
     let mut note_pages = HashMap::new();
     let mut note_passes = 1;
     let mut totals = Totals::first_guess(doc.sections().len());
