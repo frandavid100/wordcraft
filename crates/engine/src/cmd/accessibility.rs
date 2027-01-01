@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use wordcraft_doc::fill::Fill;
+use wordcraft_doc::graphic::GraphicKind;
 use wordcraft_doc::para::{COLUMN_BREAK, InlineObject, OBJ, PAGE_BREAK, ShapeKind};
 use wordcraft_doc::props::{Rgb, TextColor, VMerge};
 use wordcraft_doc::table::Table;
@@ -227,8 +228,8 @@ impl Checker<'_> {
             }
             if o.is_floating() {
                 let mut v = json!({"kind": "tip", "rule": "floating", "issue": "Object isn't in line with text, so its reading order is unclear", "what": kind_of(o), "where": path.0, "pos": pos, "select": select, "fix": "Place it in line with text (Layout › Wrap Text)"});
-                // Charts and diagrams keep their imported placement (see objects.rs).
-                if !matches!(o, InlineObject::Graphic { .. }) {
+                // Diagrams keep their imported placement (see objects.rs).
+                if !matches!(o, InlineObject::Graphic { graphic, .. } if graphic.kind != GraphicKind::Chart) {
                     v["action"] = json!({"label": "In Line with Text", "command": "arrange.wrap", "params": {"wrap": "inline"}});
                 }
                 self.push(v);

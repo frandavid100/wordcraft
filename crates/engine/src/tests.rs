@@ -11349,16 +11349,18 @@ fn timestamps_come_from_the_clock() {
 }
 
 #[test]
-fn charts_and_diagrams_can_be_selected_and_deleted_but_not_moved() {
+fn diagrams_can_be_selected_and_deleted_but_not_moved() {
     use std::sync::Arc;
+    use wordcraft_doc::graphic::{Graphic, GraphicKind};
     use wordcraft_doc::para::InlineObject;
     let mut s = s();
     run(&mut s, "text.insert", json!({"text": "Before "}));
-    let chart = InlineObject::Graphic { w: 200.0, h: 100.0, alt: String::new(), float: Default::default(), graphic: Arc::new(Default::default()) };
-    s.doc.insert_object(&Pos::body(0, 7), chart, &Default::default()).unwrap();
+    let graphic = Arc::new(Graphic { kind: GraphicKind::Diagram, ..Default::default() });
+    let diagram = InlineObject::Graphic { w: 200.0, h: 100.0, alt: String::new(), float: Default::default(), graphic };
+    s.doc.insert_object(&Pos::body(0, 7), diagram, &Default::default()).unwrap();
     let end = 7 + wordcraft_doc::para::OBJ.len_utf8();
     run(&mut s, "select.range", json!({"anchor": Pos::body(0, 7), "focus": Pos::body(0, end)}));
-    assert!(crate::cmd::objects::object_selection(&s).is_some(), "the chart is selected");
+    assert!(crate::cmd::objects::object_selection(&s).is_some(), "the diagram is selected");
     for (id, v) in [
         ("arrange.bounds", json!({"width": 50})),
         ("picture.size", json!({"width": 50})),
@@ -11368,10 +11370,52 @@ fn charts_and_diagrams_can_be_selected_and_deleted_but_not_moved() {
         ("arrange.align", json!({"value": "left"})),
         ("arrange.bringForward", json!({})),
     ] {
-        assert!(s.run(id, &v).is_err(), "{id} must not change a chart");
+        assert!(s.run(id, &v).is_err(), "{id} must not change a diagram");
     }
     run(&mut s, "text.delete", json!({}));
-    assert!(s.doc.para_at(&Pos::body(0, 0)).is_some_and(|p| p.objects.is_empty()), "the chart is deleted");
+    assert!(s.doc.para_at(&Pos::body(0, 0)).is_some_and(|p| p.objects.is_empty()), "the diagram is deleted");
+}
+
+/// The first object of the body's first paragraph: its size, its place and what it draws.
+fn first_graphic(s: &Session) -> ((f32, f32), wordcraft_doc::para::Float, Vec<wordcraft_doc::graphic::GraphicItem>) {
+    use wordcraft_doc::para::InlineObject;
+    match s.doc.para_at(&Pos::body(0, 0)).and_then(|p| p.objects.first()) {
+        Some(InlineObject::Graphic { w, h, float, graphic, .. }) => ((*w, *h), float.clone(), graphic.items.clone()),
+        other => panic!("no graphic: {other:?}"),
+    }
+}
+
+#[test]
+fn a_chart_is_resized_and_wrapped_but_not_turned() {
+    use wordcraft_doc::para::Wrap;
+    let mut s = s();
+    run(&mut s, "insert.chart", json!({"type": "column"}));
+    let (size, _, items) = first_graphic(&s);
+    run(&mut s, "arrange.bounds", json!({"width": size.0 / 2.0, "height": size.1}));
+    let (small, _, redrawn) = first_graphic(&s);
+    assert!((small.0 - size.0 / 2.0).abs() < 0.1, "{small:?}");
+    assert_ne!(items, redrawn, "drawn again for its new size, not squeezed");
+    run(&mut s, "arrange.wrap", json!({"wrap": "square"}));
+    let (_, float, _) = first_graphic(&s);
+    assert_eq!(float.wrap, Wrap::Square);
+    assert!(crate::cmd::chart::selected_chart(&s).is_some(), "still the selected chart");
+    assert!(s.run("arrange.rotate", &json!({"direction": "right"})).is_err());
+    let back = wordcraft_docx::read(&wordcraft_docx::write(&s.doc).unwrap()).unwrap();
+    let kept = first_graphic(&Session::new(back));
+    assert_eq!((kept.0, kept.1.wrap), (small, Wrap::Square));
+}
+
+#[test]
+fn chart_series_keep_the_formatting_of_the_series_they_come_from() {
+    let mut s = s();
+    run(&mut s, "insert.chart", json!({"type": "scatter"}));
+    let data = |from: serde_json::Value| json!({"data": {"categories": ["1", "2"], "series": [{"name": "A", "values": [1, 2], "from": from}]}});
+    let no_line = |s: &Session| first_chart(&s.doc).is_some_and(|c| c.series[0].no_line);
+    assert!(no_line(&s));
+    run(&mut s, "chart.editData", data(json!(0)));
+    assert!(no_line(&s), "from the first series");
+    run(&mut s, "chart.editData", data(json!(7)));
+    assert!(first_chart(&s.doc).is_some_and(|c| c.series.len() == 1), "a place that isn't there is no error");
 }
 
 /// The chart model of the first object in the body's first paragraph.
