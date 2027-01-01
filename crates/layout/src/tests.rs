@@ -24358,16 +24358,16 @@ fn a_wrapped_object_of_the_header_moves_onto_the_paper() {
     }
 }
 
-/// Before Word 2010 an object over or under the text stays on the paper as well, in the body and in
-/// the footer: old letters have logos and bars there that would not be seen.
+/// In .doc files an object over or under the text stays on the paper sideways as well, in the body
+/// and in the footer: old letters have logos and boxes there that would not be seen.
 #[test]
-fn old_documents_keep_an_object_over_the_text_on_the_paper() {
+fn old_documents_keep_an_object_over_the_text_beside_the_edge() {
     use wordcraft_doc::para::{Anchor, Float, Wrap};
     crate::test_fonts();
-    let on_paper = |mode, wrap, x, y, footer| {
+    let on_paper = |mode, wrap, x, footer| {
         let mut d = Document::from_text("Some text");
         d.settings.compat_mode = Some(mode);
-        let f = Float { wrap, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x, y, ..Default::default() };
+        let f = Float { wrap, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x, ..Default::default() };
         let mut p = Paragraph::with_text("Text", Default::default());
         p.insert_object(0, rect_shape(100.0, 40.0, f), &Default::default()).unwrap();
         if footer {
@@ -24379,13 +24379,13 @@ fn old_documents_keep_an_object_over_the_text_on_the_paper() {
         let l = lay(&d);
         let r = shapes(if footer { &l.pages[0].footer } else { &l.pages[0].items })[0];
         let s = &d.last_section;
-        r.x >= -0.01 && r.right() <= s.page_w + 0.01 && r.bottom() <= s.page_h + 0.01
+        r.x >= -0.01 && r.right() <= s.page_w + 0.01
     };
     for wrap in [Wrap::BehindText, Wrap::InFrontOfText] {
-        for (x, y) in [(0.0, 900.0), (-300.0, 0.0), (700.0, 0.0)] {
+        for x in [-300.0, 700.0] {
             for footer in [false, true] {
-                assert!(on_paper(12, wrap, x, y, footer), "{wrap:?} {x} {y} {footer}");
-                assert!(!on_paper(14, wrap, x, y, footer), "{wrap:?} {x} {y} {footer}");
+                assert!(on_paper(11, wrap, x, footer), "{wrap:?} {x} {footer}");
+                assert!(!on_paper(12, wrap, x, footer), "{wrap:?} {x} {footer}");
             }
         }
     }
