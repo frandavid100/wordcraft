@@ -1,6 +1,65 @@
 //! Drawing rules the page renderer and the PDF export share for metafile pictures and picture
 //! crops, so the two outputs draw the same file the same way.
 
+use std::borrow::Cow;
+
+/// The picture of a metafile, or None when its bytes can't be read as one. Two shapes real files
+/// have and the reader draws blank are put in order first ([`mended`]).
+pub fn read_metafile(bytes: &[u8]) -> Option<craft_metafile::Picture> {
+    craft_metafile::parse(&mended(bytes)).ok()
+}
+
+/// `bytes` with what the reader misses put in order:
+///
+/// - A WMF without a placeable header that saves its state before it sets its window and restores
+///   it at the end: the picture took the size of the window before, one unit. The save goes.
+/// - A placeable WMF inside an EMF+ picture, with its 22-byte header padded to 24: its records
+///   were read two bytes early. They move up.
+fn mended(bytes: &[u8]) -> Cow<'_, [u8]> {
+    if matches!(bytes, [1 | 2, 0, 9, 0, ..]) {
+        return save_before_window(bytes).map_or(Cow::Borrowed(bytes), |at| Cow::Owned([&bytes[..at], &bytes[at + 6..]].concat()));
+    }
+    if bytes.get(40..44) == Some(b" EMF") { without_padding(bytes) } else { Cow::Borrowed(bytes) }
+}
+
+fn u32_at(b: &[u8], at: usize) -> Option<usize> {
+    usize::try_from(u32::from_le_bytes(*b.get(at..)?.first_chunk()?)).ok()
+}
+
+/// Where the record that saves the state (META_SAVEDC, 6 bytes) is, when it comes before the one
+/// that sets the window's size (META_SETWINDOWEXT).
+fn save_before_window(b: &[u8]) -> Option<usize> {
+    let (mut at, mut save) = (18, None);
+    loop {
+        let size = u32_at(b, at)?.checked_mul(2).filter(|s| *s >= 6)?;
+        match b.get(at + 4..at + 6)? {
+            [0x1E, 0] if size == 6 => save = save.or(Some(at)),
+            [0x0C, 2] => return save,
+            _ => {}
+        }
+        at = at.checked_add(size)?;
+    }
+}
+
+/// An EMF whose placeable WMFs have their header (22 bytes) followed at once by their records.
+fn without_padding(bytes: &[u8]) -> Cow<'_, [u8]> {
+    const KEY: [u8; 4] = [0xD7, 0xCD, 0xC6, 0x9A];
+    let mut out = Cow::Borrowed(bytes);
+    let mut from = 0;
+    while let Some(found) = bytes.get(from..).and_then(|b| b.windows(4).position(|w| w == KEY)) {
+        let header = from + found + 22;
+        from += found + 4;
+        // The size the WMF gives itself, in words, is 6 bytes into its own header.
+        if bytes.get(header..header + 6) == Some(&[0, 0, 1, 0, 9, 0])
+            && let Some(end) = u32_at(bytes, header + 8).and_then(|words| words.checked_mul(2)?.checked_add(header + 2))
+            && end <= bytes.len()
+        {
+            out.to_mut().copy_within(header + 2..end, header);
+        }
+    }
+    out
+}
+
 /// Most dashes and gaps one metafile stroke is split into. A path that a pen's pattern would split
 /// into more draws solid.
 pub const MAX_METAFILE_DASHES: f64 = 100_000.0;
@@ -72,4 +131,58 @@ pub fn metafile_average_color(px: &[u8]) -> [u8; 4] {
         return [0; 4];
     }
     [(r / a) as u8, (g / a) as u8, (b / a) as u8, (a / n) as u8]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A WMF of `records` (function, parameters in words).
+    fn wmf(records: &[(u16, &[u16])]) -> Vec<u8> {
+        let mut words = Vec::new();
+        for (function, params) in records {
+            words.extend([params.len() as u16 + 3, 0, *function]);
+            words.extend_from_slice(params);
+        }
+        words.extend([3, 0, 0]);
+        let size = words.len() as u16 + 9;
+        [&[1, 9, 0x300, size, 0, 1, 12, 0, 0][..], &words].concat().iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn a_wmf_that_saves_its_state_before_its_window_keeps_its_size() {
+        let (window, restore, line): (_, _, (u16, &[u16])) = ((0x020C, &[50u16, 80][..]), (0x0127, &[0xFFFF][..]), (0x0213, &[40, 60]));
+        let plain = read_metafile(&wmf(&[window, line])).expect("read");
+        let saved = read_metafile(&wmf(&[(0x001E, &[]), window, line, restore])).expect("read");
+        assert_eq!((saved.width, saved.height), (plain.width, plain.height));
+        assert_eq!(saved.items.len(), plain.items.len());
+    }
+
+    #[test]
+    fn a_padded_placeable_header_is_followed_by_its_records() {
+        let inner = wmf(&[(0x020C, &[50, 80]), (0x0213, &[40, 60])]);
+        let mut header = vec![0xD7, 0xCD, 0xC6, 0x9A];
+        header.resize(22, 7);
+        let mut emf = vec![0; 40];
+        emf.extend(*b" EMF");
+        emf.extend(&header);
+        let close = [&emf[..], &inner, &[5, 5]].concat();
+        let padded = [&emf[..], &[0, 0], &inner].concat();
+        assert_eq!(*mended(&close), close[..]);
+        let moved = mended(&padded);
+        assert_eq!((moved.len(), &moved[..close.len() - 2]), (padded.len(), &close[..close.len() - 2]));
+    }
+
+    #[test]
+    fn hostile_sizes_change_nothing() {
+        let mut short = wmf(&[(0x001E, &[]), (0x020C, &[50, 80])]);
+        short[18..22].fill(0xFF);
+        assert_eq!(*mended(&short), short[..]);
+        let mut emf = vec![0; 40];
+        emf.extend(*b" EMF");
+        emf.extend([0xD7, 0xCD, 0xC6, 0x9A]);
+        emf.resize(emf.len() + 18, 0);
+        emf.extend([0, 0, 1, 0, 9, 0, 0, 3, 0xFF, 0xFF, 0xFF, 0xFF]);
+        assert_eq!(*mended(&emf), emf[..]);
+    }
 }
