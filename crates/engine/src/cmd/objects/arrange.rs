@@ -186,6 +186,8 @@ fn move_object_once(s: &mut Session, pos: &Pos, page: usize, x: f32, y: f32, (w,
         pos.clone()
     } else {
         let obj = s.doc.para_at(pos).and_then(|p| p.object_at(pos.off)).cloned().ok_or_else(|| CmdError::Failed("object vanished".into()))?;
+        // Its text formatting goes with it, or the line it was on and the new one change height.
+        let props = s.doc.para_at(pos).map(|p| p.props_of_char(pos.off).clone()).unwrap_or_default();
         let len = wordcraft_doc::para::OBJ.len_utf8();
         s.doc.delete_range(pos, &Pos { off: pos.off + len, ..pos.clone() })?;
         let mut at = anchor;
@@ -193,7 +195,7 @@ fn move_object_once(s: &mut Session, pos: &Pos, page: usize, x: f32, y: f32, (w,
             at.off = at.off.saturating_sub(len);
         }
         let at = s.doc.clamp(&at);
-        s.doc.insert_object(&at, obj, &wordcraft_doc::CharProps::default())?;
+        s.doc.insert_object(&at, obj, &props)?;
         at
     };
     // First on the page where it was dropped, so the text wraps around it as it will in the end.

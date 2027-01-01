@@ -2,9 +2,6 @@ use super::arrange::{MAX_OFFSET, move_object, unalign};
 use super::select::{FROZEN, INK_GROUP, edit_float, holds_ink, movable_story, object_ref, object_selection, picked_objects, selected, shown_members};
 use super::{CmdError, CmdResult, Float, InlineObject, Pos, Selection, Session, Spin, Value, Wrap, json, sel_result};
 
-/// What is smaller than this both ways can't be taken hold of, points.
-const LEAST: f32 = 4.0;
-
 /// Add objects to the selection (Shift+click): the first one is selected if no object is yet;
 /// one already selected is taken out again.
 pub(super) fn add_object(s: &mut Session, v: &Value) -> CmdResult {
@@ -47,7 +44,7 @@ fn hold(s: &mut Session, page: usize, objects: &[(Pos, f32, f32)]) -> Result<(),
     let float =
         |s: &Session, pos: &Pos| s.doc.para_at(pos).and_then(|p| p.object_at(pos.off)).and_then(InlineObject::frame).map(|(_, _, f)| f.clone());
     let before: Vec<Option<Float>> = objects.iter().map(|(pos, ..)| float(s, pos)).collect();
-    for _ in 0..2 {
+    for turn in 0..4 {
         s.touch();
         let layout = s.layout();
         let mut moved = false;
@@ -57,6 +54,12 @@ fn hold(s: &mut Session, page: usize, objects: &[(Pos, f32, f32)]) -> Result<(),
             if dx.abs() > 0.5 || dy.abs() > 0.5 {
                 moved = true;
                 edit_float(s, pos, |f| {
+                    // What its paragraph doesn't let it keep, one past the foot of the paper or
+                    // one that pushes its own paragraph, it keeps from the page.
+                    if turn > 1 && dy.abs() > 0.5 && f.v_align.is_none() {
+                        (f.v_rel, f.y) = (wordcraft_doc::para::Anchor::Page, y.clamp(-MAX_OFFSET, MAX_OFFSET));
+                        return;
+                    }
                     if f.h_align.is_none() {
                         f.x = (f.x + dx).clamp(-MAX_OFFSET, MAX_OFFSET);
                     }
@@ -182,18 +185,27 @@ pub(super) fn group(s: &mut Session, _: &Value) -> CmdResult {
         .unwrap_or_default();
     float.set_spin(Spin::default());
     let grouped = InlineObject::Group { w, h, float, ch_w: w, ch_h: h, children, canvas: None };
+    let first = picks.first().cloned().ok_or_else(|| CmdError::Failed("nothing to group".into()))?;
+    // Its line stays as high: the first one's text formatting is the group's.
+    let props = s.doc.para_at(&first).map(|p| p.props_of_char(first.off).clone()).unwrap_or_default();
     // Take the members out, last first so the earlier positions hold, and put the group where
     // the first one was.
     let len = wordcraft_doc::para::OBJ.len_utf8();
     for pos in picks.iter().rev() {
         s.doc.delete_range(pos, &Pos { off: pos.off + len, ..pos.clone() })?;
     }
-    let first = picks.first().cloned().ok_or_else(|| CmdError::Failed("nothing to group".into()))?;
     let at = s.doc.clamp(&first);
-    s.doc.insert_object(&at, grouped, &wordcraft_doc::CharProps::default())?;
+    s.doc.insert_object(&at, grouped, &props)?;
     s.touch();
     let pos = move_object(s, at, Some(page as u64), x0, y0, (w, h))?;
     hold(s, page, &[(pos.clone(), x0, y0)])?;
+    // Text going around all of it can push its paragraph, and the group with it, to another page:
+    // then it goes over the text, where its members were.
+    if s.layout().object(&pos, page).is_none_or(|hit| hit.page != page) {
+        edit_float(s, &pos, |f| f.wrap = Wrap::InFrontOfText)?;
+        s.touch();
+        hold(s, page, &[(pos.clone(), x0, y0)])?;
+    }
     s.also_selected.clear();
     s.sel = Selection { anchor: pos.clone(), focus: Pos { off: pos.off + len, ..pos.clone() } };
     let o = s.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)).cloned();
@@ -270,20 +282,15 @@ pub(super) fn ungroup(s: &mut Session, _: &Value) -> CmdResult {
         .into_iter()
         .map(|([x, y, cw, ch], spin, c)| {
             let mut c = c.clone();
-            // A line, or a rectangle as thin as one, is as thin after: only what would be too
-            // small to take hold of grows.
-            let least = if cw.max(ch) < LEAST { LEAST } else { 0.0 };
-            let (mw, mh) = (cw.max(least), ch.max(least));
-            c.set_size(mw, mh);
-            // Grown to its smallest size about its centre, so it stays centred where it was.
-            let (x, y) = (x - (mw - cw) / 2.0, y - (mh - ch) / 2.0);
+            // A line, or a rectangle as thin as one, is as thin after.
+            c.set_size(cw, ch);
             corners.push((x, y));
             if let Some(f) = c.float_mut() {
                 // Each member keeps its own alt text; the group's placement is shared out.
                 let alt = std::mem::take(&mut f.alt);
                 *f = Float { x: (float.x + x).clamp(-MAX_OFFSET, MAX_OFFSET), y: (float.y + y).clamp(-MAX_OFFSET, MAX_OFFSET), alt, ..float.clone() };
                 f.set_spin(spin);
-                (f.rel_w, f.rel_h) = (part(group_share.0, mw, true), part(group_share.1, mh, false));
+                (f.rel_w, f.rel_h) = (part(group_share.0, cw, true), part(group_share.1, ch, false));
             }
             c
         })
@@ -292,12 +299,13 @@ pub(super) fn ungroup(s: &mut Session, _: &Value) -> CmdResult {
         return Err(CmdError::Failed("the group is empty".into()));
     }
     let len = wordcraft_doc::para::OBJ.len_utf8();
+    let props = s.doc.para_at(&pos).map(|p| p.props_of_char(pos.off).clone()).unwrap_or_default();
     s.doc.delete_range(&pos, &Pos { off: pos.off + len, ..pos.clone() })?;
     let mut at = s.doc.clamp(&pos);
     let mut placed = Vec::new();
     for m in members {
         placed.push(at.clone());
-        at = s.doc.insert_object(&at, m, &wordcraft_doc::CharProps::default())?;
+        at = s.doc.insert_object(&at, m, &props)?;
     }
     let first = placed.first().cloned().unwrap_or(pos);
     s.sel = Selection { anchor: first.clone(), focus: Pos { off: first.off + len, ..first } };

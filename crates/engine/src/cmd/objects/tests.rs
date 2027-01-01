@@ -3533,3 +3533,26 @@ fn width_rect(s: &mut Session, width: i32) -> [f32; 4] {
     let pos = all_objects(s).into_iter().find(|(_, o)| obj_size(o).0 as i32 == width).unwrap().0;
     rect_of(s, &pos)
 }
+
+/// A shape past the foot of the paper, and a dot too small to see, stay as they are when their
+/// group is taken apart.
+#[test]
+fn ungrouping_keeps_what_is_off_the_paper_and_dots() {
+    let mut s = shapes_at(&[(100.0, 400.0), (100.0, 780.0)]);
+    for (i, size) in [(0, 0.5), (1, 50.0)] {
+        let pos = all_objects(&s)[i].0.clone();
+        super::select::edit_float(&mut s, &pos, |f| f.wrap = Wrap::Square).unwrap();
+        s.sel = Selection { anchor: pos.clone(), focus: Pos { off: pos.off + 3, ..pos } };
+        s.run("shape.size", &json!({"width": size, "height": size})).unwrap();
+    }
+    let places = |s: &mut Session| -> Vec<[f32; 4]> { all_objects(s).iter().map(|(p, _)| rect_of(s, p)).collect() };
+    pick_objects(&mut s, &[0, 1]);
+    s.run("arrange.group", &json!({})).unwrap();
+    let group = places(&mut s)[0];
+    s.run("arrange.ungroup", &json!({})).unwrap();
+    let now = places(&mut s);
+    let top = now.iter().map(|r| r[1]).fold(f32::MAX, f32::min);
+    let foot = now.iter().map(|r| r[1] + r[3]).fold(0.0, f32::max);
+    assert!((top - group[1]).abs() < 1.0 && (foot - group[1] - group[3]).abs() < 1.0, "{group:?} {now:?}");
+    assert!(now.iter().any(|r| r[2] < 2.0), "{now:?}");
+}
