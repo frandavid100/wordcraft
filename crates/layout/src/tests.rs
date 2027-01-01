@@ -11295,6 +11295,75 @@ fn body_starts_right_below_a_tall_header() {
     assert!((body - header_bottom - 14.0).abs() < 0.01, "body at {body}, header ends at {header_bottom}");
 }
 
+/// A header that takes over half of every page pushes the text below it when that is a table of
+/// ordinary rows; a picture that tall doesn't, and the text starts at the margin, over it.
+#[test]
+fn a_table_half_a_page_tall_in_the_header_pushes_the_text_down() {
+    let body_top = |blocks: Vec<Arc<Block>>| {
+        let mut d = Document::from_text("Body");
+        let id = d.add_part(wordcraft_doc::PartKind::Header, blocks);
+        d.last_section.headers.default = Some(id);
+        let l = lay(&d);
+        let body = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { y, .. } = i { Some(*y) } else { None }).unwrap();
+        (body, d.last_section.page_h / 2.0, d.last_section.margin_top)
+    };
+    let mut t = Table::new(20, 1, 200.0);
+    t.rows.iter_mut().for_each(|r| r.props.height = Some(20.0));
+    let (body, half, _) = body_top(vec![Arc::new(Block::Table(t))]);
+    assert!(body > half, "below the table: {body}");
+    let mut p = wordcraft_doc::Paragraph::with_text("", Default::default());
+    p.insert_object(0, picture(100.0, 500.0, Default::default()), &Default::default()).unwrap();
+    let (body, _, margin) = body_top(vec![wordcraft_doc::para_block(p)]);
+    assert!((body - margin).abs() < 1.0, "over the picture: {body}");
+}
+
+/// A picture in turned text stands upright: along the line it takes its height, and it is drawn
+/// turned back (Word; a logo and a footer's pictures in published documents).
+#[test]
+fn a_picture_in_turned_text_stands_upright() {
+    for turn in [TextDirection::Up, TextDirection::Down] {
+        let mut d = Document::from_text("Body");
+        let mut t = Table::new(1, 1, 200.0);
+        t.rows[0].props.height = Some(150.0);
+        let mut p = wordcraft_doc::Paragraph::with_text("", Default::default());
+        let image = InlineObject::Image {
+            media: "logo".into(),
+            w: 40.0,
+            h: 90.0,
+            alt: String::new(),
+            float: Default::default(),
+            crop: [0.0; 4],
+            fx: Default::default(),
+            ole: None,
+        };
+        p.insert_object(0, image, &Default::default()).unwrap();
+        t.rows[0].cells[0].blocks = vec![wordcraft_doc::para_block(p)];
+        t.rows[0].cells[0].props.text_direction = turn;
+        d.body.insert(0, Arc::new(Block::Table(t)));
+        let l = lay(&d);
+        let line = l.pages[0].items.iter().find_map(|i| match i {
+            Placed::Lines { para, turn, .. } if turn.is_turned() => Some((para.clusters[0].adv, para.lines[0].height)),
+            _ => None,
+        });
+        let (long, thick) = line.unwrap();
+        assert!((long - 90.0).abs() < 1.0 && (40.0..90.0).contains(&thick), "{turn:?}: {long} long, {thick} thick");
+        let drawn = display::page_display(&d, &l.pages[0], &Default::default());
+        let back = drawn.iter().find_map(|x| match x {
+            display::Draw::Turned { items, .. } => items.iter().find_map(|i| match i {
+                display::Draw::Rotated { spin, items, .. } => match items.first() {
+                    Some(display::Draw::Image { rect, .. }) => Some((spin.deg, *rect)),
+                    _ => None,
+                },
+                _ => None,
+            }),
+            _ => None,
+        });
+        let (deg, rect) = back.expect("turned back");
+        assert_eq!(deg, if turn == TextDirection::Up { 90.0 } else { 270.0 });
+        assert!((rect.w - 40.0).abs() < 0.1 && (rect.h - 90.0).abs() < 0.1, "{turn:?}: {rect:?}");
+    }
+}
+
 /// A picture placed from its paragraph never runs off the foot of the paper: Word moves it up, and
 /// when it then takes its own paragraph's line, both go to the next page.
 #[test]

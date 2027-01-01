@@ -447,6 +447,7 @@ mod label_spacing_tests {
             numeral: crate::NumeralMode::default(),
             read_line_spacing: None,
             fit_objects: false,
+            turned: false,
             fitted: &[],
             joined: false,
         };
@@ -665,6 +666,7 @@ mod tests {
             numeral: Default::default(),
             read_line_spacing: None,
             fit_objects: false,
+            turned: false,
             fitted: &[],
             joined: false,
         };

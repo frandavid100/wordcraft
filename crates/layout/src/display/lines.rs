@@ -11,12 +11,13 @@ use crate::display::Paint;
 use wordcraft_doc::Paragraph;
 use wordcraft_doc::graphic::PathSeg;
 use wordcraft_doc::para::ShapeKind;
+use wordcraft_doc::props::TextDirection;
 use wordcraft_geom::Point;
 
 /// Append display items for the half-open line range `l0..l1` of a laid-out paragraph.
 /// `(x, y)` positions the paragraph's left origin and the first selected line's top; later lines
 /// retain their layout offsets. Includes glyphs, inline objects, decorations and requested markup.
-/// `down` keeps vertical East Asian glyphs upright before the caller turns the resulting draws.
+/// `turn` keeps vertical East Asian glyphs, and pictures, upright before the caller turns the resulting draws.
 pub(super) struct LineRender<'a, 'authors, 'author_doc> {
     pub doc: &'a Document,
     pub story: StoryRef,
@@ -27,7 +28,7 @@ pub(super) struct LineRender<'a, 'authors, 'author_doc> {
     pub opts: &'a DisplayOptions,
     pub authors: &'authors Authors<'author_doc>,
     pub alpha: f32,
-    pub down: bool,
+    pub turn: TextDirection,
     /// What automatic text is drawn against (see [`Backdrop`]).
     pub behind: Backdrop<'a>,
 }
@@ -61,7 +62,7 @@ struct LineContext<'a, 'authors, 'author_doc> {
     opts: &'a DisplayOptions,
     authors: &'authors Authors<'author_doc>,
     alpha: f32,
-    down: bool,
+    turn: TextDirection,
     auto: Option<Rgb>,
     /// The cell or paragraph shading behind the line, or its text box's own fill: what automatic
     /// text is drawn against when
@@ -91,7 +92,7 @@ fn fill_at(behind: Backdrop<'_>, story: StoryRef, p: Point) -> Option<Rgb> {
 }
 
 pub(super) fn lines(input: LineRender<'_, '_, '_>, out: &mut Vec<Draw>) {
-    let LineRender { doc, story, path, pl, range, origin: (x, y), opts, authors, alpha, down, behind } = input;
+    let LineRender { doc, story, path, pl, range, origin: (x, y), opts, authors, alpha, turn, behind } = input;
     let (l0, l1) = (range.start, range.end);
     let Some(first) = pl.lines.get(l0) else { return };
     let para = doc.para(story, path);
@@ -107,7 +108,7 @@ pub(super) fn lines(input: LineRender<'_, '_, '_>, out: &mut Vec<Draw>) {
         let under = fill_at(behind, story, Point::new(x + mid, top + line.height / 2.0));
         let base = top + (line.baseline - line.top);
         let bottom = top + line.height;
-        let ctx = LineContext { doc, story, path, pl, para, line, li, x, top, base, bottom, opts, authors, alpha, down, auto, under };
+        let ctx = LineContext { doc, story, path, pl, para, line, li, x, top, base, bottom, opts, authors, alpha, turn, auto, under };
         comment_backgrounds(&ctx, out);
         character_backgrounds(&ctx, out);
         draw_label_and_hyphen(&ctx, out);
@@ -227,7 +228,7 @@ fn collect_glyph_run(
 
 fn draw_glyph_runs(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
     let (doc, pl, line, x, base, opts, authors, alpha, down) =
-        (ctx.doc, ctx.pl, ctx.line, ctx.x, ctx.base, ctx.opts, ctx.authors, ctx.alpha, ctx.down);
+        (ctx.doc, ctx.pl, ctx.line, ctx.x, ctx.base, ctx.opts, ctx.authors, ctx.alpha, ctx.turn == TextDirection::Down);
     let mut k = line.c0;
     while k < line.c1 {
         let Some(c) = pl.clusters.get(k) else { break };
@@ -805,6 +806,11 @@ fn inline_objects(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
         let link = pl.styles.get(c.style as usize).and_then(|style| style.rc.link.as_deref());
         let modern = doc.settings.effective_compat_mode() >= wordcraft_doc::COMPAT_MODE_CURRENT;
         let rect = inline_rect(obj, cx, base, c.adv, (c.obj_h(), c.obj_d()), pl.rule_room(line, k), modern);
+        if let (TextDirection::Down | TextDirection::Up, Some(o @ InlineObject::Image { .. })) = (ctx.turn, obj) {
+            let room = Rect::new(cx, base - c.obj_h().max(0.0), c.adv, c.obj_h() + c.obj_d());
+            upright_picture((doc, opts), o, (ctx.turn, room), (c, modern), alpha, link, out);
+            continue;
+        }
         let spin = obj.and_then(InlineObject::frame).map(|(_, _, f)| f.spin()).unwrap_or_default();
         match obj {
             // A turn its line keeps no room for overhangs the line; Word cuts it at the line's top
@@ -840,6 +846,26 @@ fn inline_objects(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
             _ => {}
         }
     }
+}
+
+/// A picture in turned text, in the room `room` its line kept for it: turned back, so that it stands
+/// upright on the page.
+fn upright_picture(
+    (doc, opts): (&Document, &DisplayOptions),
+    o: &InlineObject,
+    (turn, room): (TextDirection, Rect),
+    (c, modern): (&crate::para::Cluster, bool),
+    alpha: f32,
+    link: Option<&str>,
+    out: &mut Vec<Draw>,
+) {
+    let (wide, tall) = (c.obj_h() + c.obj_d(), c.adv);
+    let (cx, cy) = (room.x + room.w / 2.0, room.y + room.h / 2.0);
+    let rect = inline_rect(Some(o), cx - wide / 2.0, cy + tall / 2.0, wide, (tall, 0.0), wide, modern);
+    let mut items = Vec::new();
+    object_draws((doc, opts), o, rect, Spin::default(), alpha, link, &mut items);
+    let back = if turn == TextDirection::Down { -90.0 } else { 90.0 };
+    out.push(Draw::Rotated { cx, cy, spin: Spin::new(back, false, false), items });
 }
 
 fn proofing_marks(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {

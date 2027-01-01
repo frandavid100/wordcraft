@@ -438,17 +438,21 @@ impl<'a> Shaped<'a> {
             // so a rounding error in the stored points cannot cost a whole twip.
             let h = if env.doc.settings.odf.is_some() { h } else { (((h as f64 * 12_700.0).round() / 635.0).floor() / 20.0) as f32 };
             let (w, h) = (w.clamp(1.0, 4000.0), h.clamp(1.0, 4000.0));
-            let s = if env.fit_objects && w > maxw { maxw / w } else { 1.0 };
+            // Word leaves a picture upright in turned text: along the line it is as long as it is tall.
+            let upright = env.turned && matches!(o, InlineObject::Image { .. });
+            let along = if upright { h } else { w };
+            let s = if env.fit_objects && along > maxw { maxw / along } else { 1.0 };
             // The line makes room for effects (shadows) around the picture too, and
             // for a rotated one's bounds, as Word does.
             let [el, et, er, eb] = float.effect_extent();
             let (px, py) = float.line_pad(w * s, h * s, env.doc.settings.effective_compat_mode() >= wordcraft_doc::COMPAT_MODE_CURRENT);
-            let tall = h * s + et + eb + 2.0 * py;
+            let (wide, tall) = (w * s + el + er + 2.0 * px, h * s + et + eb + 2.0 * py);
+            let (wide, tall) = if upright { (tall, wide) } else { (wide, tall) };
             // Lowered further than its height, its top stays on the baseline while the line
             // reaches as far down as the lowering (Word, measured: a 6 pt picture lowered 30 pt
             // makes a 30 pt line); `obj_h` is then negative. Word's positions run to 1584 pt.
             let raise = if raise.is_finite() { raise.clamp(-1584.0, 1584.0) } else { 0.0 };
-            self.b.clusters.push(slot.cluster(ClKind::Object(k), w * s + el + er + 2.0 * px, (tall + raise, -raise)));
+            self.b.clusters.push(slot.cluster(ClKind::Object(k), wide, (tall + raise, -raise)));
             if let InlineObject::Shape { kind, story, .. } = o
                 && (*kind == wordcraft_doc::para::ShapeKind::TextBox || story.is_some())
             {

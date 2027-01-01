@@ -54,6 +54,8 @@ pub(crate) struct Ctx<'a> {
     /// Whether tracked deletions are left out in the story being laid out
     /// ([`LayoutOptions::hides_deleted`]): the body's, or the story of the [`layout_box`] at work.
     pub(crate) hide_deleted: HideDeleted,
+    /// Laying out turned text ([`with_turn`]).
+    pub(crate) turned: bool,
     /// Whether body text (or its notes) laid out so far shows a page total (`NUMPAGES`,
     /// `SECTIONPAGES`), which is only known once the whole body is paginated.
     pub(crate) uses_totals: bool,
@@ -294,6 +296,7 @@ impl Ctx<'_> {
             read_line_spacing: None,
             grid: para::Grid::default(),
             fit_objects: false,
+            turned: false,
             fitted: &[],
             joined: false,
         };
@@ -584,6 +587,7 @@ impl Ctx<'_> {
             read_spacing: if self.opts.view == ViewMode::Read { self.opts.read_line_spacing.map(f32::to_bits) } else { None },
             grid: self.grid.key(),
             fit: self.fit_inline_objects(),
+            turned: self.turned && p.objects.iter().any(|o| matches!(o, InlineObject::Image { .. })),
             fitted: if fitted.is_empty() { 0 } else { hash_of(&format!("{fitted:?}")) },
             hide_deleted: self.hide_deleted,
             section_end: p.section.is_some(),
@@ -629,6 +633,7 @@ impl Ctx<'_> {
             read_line_spacing: if self.opts.view == ViewMode::Read { self.opts.read_line_spacing } else { None },
             grid: self.grid,
             fit_objects: self.fit_inline_objects(),
+            turned: self.turned,
             fitted,
             joined,
         }
@@ -639,6 +644,14 @@ impl Ctx<'_> {
     fn fit_inline_objects(&self) -> bool {
         self.boxes.inside() || self.opts.view == ViewMode::Read
     }
+}
+
+/// Lay out text turned (or not) onto the page.
+pub(crate) fn with_turn<T>(ctx: &mut Ctx, turned: bool, f: impl FnOnce(&mut Ctx) -> T) -> T {
+    let before = std::mem::replace(&mut ctx.turned, turned);
+    let out = f(ctx);
+    ctx.turned = before;
+    out
 }
 
 /// Lay out with percentage-width tables sized by `base` (see [`HfLinks::defining_width`]).
@@ -708,6 +721,7 @@ mod tests {
             chains: Default::default(),
             grid: Default::default(),
             hide_deleted: opts.hides_deleted(StoryRef::Body),
+            turned: false,
             uses_totals: false,
             track_totals: false,
             pct_base: None,

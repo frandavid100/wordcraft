@@ -225,7 +225,7 @@ fn stories_display(
                     opts,
                     authors,
                     alpha: a,
-                    down: false,
+                    turn: TextDirection::Horizontal,
                     behind: Backdrop { fills: [before, &fills], boxes },
                 };
                 lines(render, &mut inner);
@@ -740,7 +740,7 @@ fn item_in(doc: &Document, it: &Placed, opts: &DisplayOptions, authors: &Authors
                     opts,
                     authors,
                     alpha,
-                    down: *turn == TextDirection::Down,
+                    turn: *turn,
                     behind: Backdrop::default(),
                 },
                 &mut items,
@@ -773,7 +773,7 @@ fn item_in(doc: &Document, it: &Placed, opts: &DisplayOptions, authors: &Authors
                 opts,
                 authors,
                 alpha,
-                down: false,
+                turn: TextDirection::Horizontal,
                 behind: Backdrop::default(),
             },
             out,

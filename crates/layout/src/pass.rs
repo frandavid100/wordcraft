@@ -85,6 +85,7 @@ fn new_ctx<'a>(
         cache,
         opts,
         hide_deleted: opts.hides_deleted(StoryRef::Body),
+        turned: false,
         counters: Counters::default(),
         chain_start: None,
         chain_table: None,
