@@ -20,8 +20,10 @@
 //! moves at mode 14 and the body ends where the text alone puts it. A 60 pt logo with Square,
 //! Tight or Through wrap leaves three short footer paragraphs at the margin at mode 14 (moved up
 //! to end at the page's edge) and pushes them right of it at mode 15. Mode 11 (Word 2003's layout)
-//! places the picture otherwise (12.24 pt above the text's top, the body ending above it) and is
-//! not modelled; neither are footer table cells.
+//! places a top and bottom picture otherwise (12.24 pt above the text's top, the body ending above it) and is
+//! not modelled; neither are footer table cells. A Square picture across the page leaves the text in
+//! place at mode 11 too, by the page count Word saved in a .doc file (13 pages; 14 with the text
+//! below it).
 
 use super::{lay, rect_shape, shapes};
 use crate::{DocLayout, Placed, StoryRef};
@@ -180,4 +182,12 @@ fn mode_14_footer_text_ignores_a_logo_with_square_tight_or_through_wrap() {
         let modern = three(15, Some(float));
         assert!(footer_lines(&modern).iter().all(|(x, _)| *x > footer_lines(&l)[0].0 + 59.5), "{wrap:?}: mode 15 lines {:?}", footer_lines(&modern));
     }
+}
+
+#[test]
+fn mode_11_footer_text_ignores_a_square_picture() {
+    let plain = line(11, None);
+    let square = line(11, Some(Float { wrap: Wrap::Square, x: 0.0, ..tb(-10.0) }));
+    assert_same_lines(&square, &plain, "square");
+    assert!((body_bottom(&square) - body_bottom(&plain)).abs() < 0.5, "body ends at {}, {} without it", body_bottom(&square), body_bottom(&plain));
 }

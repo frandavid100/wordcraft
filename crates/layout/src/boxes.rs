@@ -242,7 +242,6 @@ fn early_floats(
         }
     };
     let legacy = cell.is_none() && is_legacy_header(ctx, story);
-    let contours = legacy && ctx.doc.settings.effective_compat_mode() == 14;
     for (i, b) in blocks.iter().enumerate() {
         let Block::Para(p) = &**b else { continue };
         if p.objects.is_empty() || ctx.doc.styles.resolve_para(&p.props).frame.is_some() {
@@ -255,7 +254,7 @@ fn early_floats(
                 Some(_) => from_cell_top(float),
                 None => matches!(float.v_rel, Anchor::Page | Anchor::TopMargin | Anchor::BottomMargin | Anchor::InsideMargin | Anchor::OutsideMargin),
             };
-            if !apart || float.h_rel == Anchor::Character || keeps_legacy_text(legacy, contours, float.wrap) || left_out(oi) {
+            if !apart || float.h_rel == Anchor::Character || (legacy && keeps_header_text(float.wrap)) || left_out(oi) {
                 continue;
             }
             let (w, h) = drawn_size(ctx, frame.as_ref(), o, w, h, float);
@@ -294,12 +293,24 @@ fn is_legacy_header(ctx: &Ctx, story: StoryRef) -> bool {
         && matches!(story, StoryRef::Part(id) if ctx.doc.parts.get(&id).is_some_and(|p| p.kind == wordcraft_doc::PartKind::Header))
 }
 
-/// Whether `story` is a footer in a document of Word 2007 to Word 2010's layout (compatibility
-/// modes 12 to 14), whose text keeps its place beside the footer's own floating objects (#6805).
-/// Word 2003's layout (mode 11) places them otherwise, not modelled here.
+/// Whether `story` is a footer in a document of Word 2010's layout or older (compatibility mode
+/// below 15), whose text keeps its place beside the footer's own floating objects (#6805).
 fn is_legacy_footer(ctx: &Ctx, story: StoryRef) -> bool {
-    matches!(ctx.doc.settings.effective_compat_mode(), 12..=14)
+    ctx.doc.settings.effective_compat_mode() < wordcraft_doc::COMPAT_MODE_CURRENT
         && matches!(story, StoryRef::Part(id) if ctx.doc.parts.get(&id).is_some_and(|p| p.kind == wordcraft_doc::PartKind::Footer))
+}
+
+/// Whether an object wrapped `wrap` leaves a legacy footer's text in place: Square ones in every
+/// legacy mode, Top and Bottom ones from Word 2007's layout (mode 12; Word 2003's places them
+/// otherwise, not modelled here), Tight and Through ones in the mode measured for them (14).
+fn keeps_footer_text(ctx: &Ctx, wrap: Wrap) -> bool {
+    let mode = ctx.doc.settings.effective_compat_mode();
+    match wrap {
+        Wrap::Square => true,
+        Wrap::TopAndBottom => mode >= 12,
+        Wrap::Tight | Wrap::Through => mode == 14,
+        _ => false,
+    }
 }
 
 /// How far a top and bottom object at `r` in such a footer, with its distance above, reaches
@@ -310,11 +321,16 @@ fn legacy_footer_reach_of(float: &wordcraft_doc::para::Float, r: Rect) -> f32 {
     if float.wrap == Wrap::TopAndBottom && top < 0.0 { (above - top).max(0.0) } else { 0.0 }
 }
 
-/// Whether an object wrapped `wrap` leaves a legacy header's or footer's own text in place:
-/// Square and Top and Bottom ones in every legacy mode (`legacy`), Tight and Through ones in the
-/// mode measured for them (`contours`, mode 14).
-fn keeps_legacy_text(legacy: bool, contours: bool, wrap: Wrap) -> bool {
-    (legacy && matches!(wrap, Wrap::TopAndBottom | Wrap::Square)) || (contours && matches!(wrap, Wrap::Tight | Wrap::Through))
+/// Whether an object wrapped `wrap` leaves a legacy header's own text in place: any the text would
+/// otherwise go around or below.
+fn keeps_header_text(wrap: Wrap) -> bool {
+    matches!(wrap, Wrap::TopAndBottom | Wrap::Square | Wrap::Tight | Wrap::Through)
+}
+
+/// Whether the text of `story`, a legacy header or footer, keeps its place where an object wrapped
+/// `wrap` is, outside a table.
+pub(crate) fn text_runs_over(ctx: &Ctx, story: StoryRef, wrap: Wrap) -> bool {
+    (is_legacy_header(ctx, story) && keeps_header_text(wrap)) || (is_legacy_footer(ctx, story) && keeps_footer_text(ctx, wrap))
 }
 
 /// Place an object of a legacy footer set at `r`: placed on the page (`frame`), one reaching past
@@ -455,15 +471,16 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
     // object, or one across the whole text, reaching down from the text makes the header taller
     // (#6805). Not in a table cell.
     let legacy_header = !in_cell && is_legacy_header(ctx, story);
-    // Contour wraps were measured in mode 14; earlier modes keep using their existing rule.
-    let legacy_header_contours = legacy_header && ctx.doc.settings.effective_compat_mode() == 14;
+    // The body keeps clear of a header's Tight or Through object, and of a Square one in mode 14, the
+    // one measured: in mode 11 a document has one page more than in Word if it does.
+    let mode_14 = ctx.doc.settings.effective_compat_mode() == 14;
+    let clears_body = |wrap| matches!(wrap, Wrap::Tight | Wrap::Through) || (wrap == Wrap::Square && mode_14);
     // Top and bottom objects of such a header: where each starts and ends.
     let mut legacy_reach: Vec<(f32, f32)> = Vec::new();
-    // A footer of Word 2007 to 2010's layout: its text stays put too, an object that would run
+    // A footer of Word 2010's layout or older: its text stays put too, an object that would run
     // off the page is moved up to end at its edge, and only a top and bottom object starting
     // above the text makes the footer reach higher (#6805).
     let legacy_footer = !in_cell && is_legacy_footer(ctx, story);
-    let legacy_footer_contours = legacy_footer && ctx.doc.settings.effective_compat_mode() == 14;
     let mut reach_above = 0.0f32;
     let mut table_areas = Vec::new();
     let mut legacy_wraps = Vec::new();
@@ -602,16 +619,14 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     if let Some((left, right)) = cell_edges {
                         r.x = in_its_cell(r, float, left, right);
                     }
-                    if keeps_legacy_text(legacy_header, legacy_header_contours, float.wrap) {
+                    if legacy_header && keeps_header_text(float.wrap) {
                         // These objects do not reflow the legacy header's own text in Word.
                         legacy_reach.extend(legacy_reach_of(float, r, width));
-                        // The body's text and tables do keep clear of a Square, Tight or Through one
-                        // in mode 14, the one measured.
-                        if legacy_header_contours && matches!(float.wrap, Wrap::Square | Wrap::Tight | Wrap::Through) {
+                        if clears_body(float.wrap) {
                             let outline = ctx.wrap_outline(o, (r.w, r.h));
                             legacy_wraps.extend(wrap_area(r, &drawing_wrap(ctx.doc, float), outline.as_deref().map(Vec::as_slice)));
                         }
-                    } else if keeps_legacy_text(legacy_footer, legacy_footer_contours, float.wrap) {
+                    } else if legacy_footer && keeps_footer_text(ctx, float.wrap) {
                         // Nor the legacy footer's.
                         reach_above = reach_above.max(place_legacy_footer_object(frame, float, &mut r));
                     } else if in_cell && takes_page_place(ctx.doc, float) {
