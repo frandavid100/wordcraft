@@ -1054,22 +1054,31 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
             // text itself stays upright), unless the box budget says no (a box inside itself,
             // too deep, too many).
             let centre = Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-            let boxes: Vec<(u32, Rect)> = match obj {
+            let boxes: Vec<textbox::Shown> = match obj {
                 InlineObject::Group { .. } => group_members(obj, rect)
                     .into_iter()
                     .filter_map(|(r, c)| {
-                        c.text_box()
-                            .filter(|id| ctx.doc.parts.get(id).is_some_and(|p| p.kind == wordcraft_doc::PartKind::TextBox))
-                            .map(|id| (id, carried(r, float.spin(), centre)))
+                        c.text_box().filter(|id| ctx.doc.parts.get(id).is_some_and(|p| p.kind == wordcraft_doc::PartKind::TextBox)).map(|id| {
+                            textbox::Shown {
+                                id,
+                                rect: carried(r, float.spin(), centre),
+                                spin: c.frame().map(|(_, _, f)| f.spin()).unwrap_or_default(),
+                                member: true,
+                            }
+                        })
                     })
                     .collect(),
-                _ => text_box.map(|id| (id, rect)).into_iter().collect(),
+                _ => text_box.map(|id| textbox::Shown { id, rect, spin: float.spin(), member: false }).into_iter().collect(),
             };
             // A group's text boxes are where a click edits their text (#6027): kept on the
             // group's area, relative to it so they move with it.
             let group_boxes = match obj {
                 InlineObject::Group { .. } => {
-                    boxes.iter().map(|&(id, r)| (Rect::new(r.x - rect.x, r.y - rect.y, r.w, r.h), textbox::shown_story(ctx, id))).collect()
+                    let area = |b: &textbox::Shown| {
+                        let r = textbox::text_room(ctx, *b);
+                        (Rect::new(r.x - rect.x, r.y - rect.y, r.w, r.h), textbox::shown_story(ctx, b.id))
+                    };
+                    boxes.iter().map(area).collect()
                 }
                 _ => Vec::new(),
             };
@@ -1085,8 +1094,8 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
                 origin,
                 group_boxes,
             });
-            for (id, rect) in boxes {
-                let items = textbox::box_items(ctx, id, rect, depth);
+            for shown in boxes {
+                let items = textbox::box_items(ctx, shown, depth);
                 let layer = if float.wrap == Wrap::BehindText { &mut behind } else { &mut front };
                 layer.extend(items);
             }

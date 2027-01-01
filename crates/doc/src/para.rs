@@ -96,6 +96,10 @@ impl Paragraph {
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
     }
+    /// Whether it ends a section and holds nothing else but zero-width markers.
+    pub fn only_ends_section(&self) -> bool {
+        self.section.is_some() && self.text.char_indices().all(|(i, c)| c == OBJ && self.object_at(i).is_some_and(InlineObject::is_marker))
+    }
     /// The text with objects removed or replaced by their text (fields → result).
     pub fn plain_text(&self) -> String {
         let mut out = String::with_capacity(self.text.len());
