@@ -326,7 +326,9 @@ fn page_borders(s: &mut Session, v: &Value) -> CmdResult {
         Some(x) => return Err(CmdError::Params(format!("unknown `applyTo` `{x}`"))),
     };
     for block in blocks {
-        s.doc.section_mut(block).page_borders = borders;
+        let section = s.doc.section_mut(block);
+        section.page_borders = borders;
+        section.page_border_place = Default::default();
     }
     sel_result(s)
 }

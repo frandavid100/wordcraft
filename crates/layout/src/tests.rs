@@ -14155,6 +14155,40 @@ fn floating_tables_take_no_room_and_text_wraps_beside_them() {
     assert!(bx + bleft > nx + 200.0, "body text at {}, right of the narrow table", bx + bleft);
 }
 
+/// A paragraph beside a floating table doesn't paint its shading over it, and contextual spacing
+/// between the paragraphs around the table counts as if it weren't there: the table starts where
+/// the one after it does.
+#[test]
+fn a_floating_table_stays_clear_of_the_shading_and_spacing_around_it() {
+    crate::test_fonts();
+    use wordcraft_doc::para::Anchor;
+    use wordcraft_doc::props::TableFloat;
+    let top_and_fills = |contextual: bool| {
+        let mut d = Document::from_text("Above\nBeside the table");
+        for b in &mut d.body {
+            let Block::Para(p) = Arc::make_mut(b) else { continue };
+            p.props.space_after = Some(20.0);
+            p.props.contextual_spacing = Some(contextual);
+            p.props.shading = Some(Rgb(255, 255, 255));
+        }
+        let mut t = Table::new(1, 1, 200.0);
+        t.rows[0].props.height = Some(60.0);
+        t.props.float = Some(TableFloat { h_rel: Anchor::Column, v_rel: Anchor::Paragraph, ..Default::default() });
+        d.insert_block(StoryRef::Body, &Path::top(1), Block::Table(t)).unwrap();
+        let l = lay(&d);
+        let items = &l.pages[0].items;
+        let cell = items.iter().find_map(|i| if let Placed::Cell { rect, .. } = i { Some(*rect) } else { None }).unwrap();
+        let over = items.iter().filter(|i| matches!(i, Placed::Fill { rect, .. } if rect.intersects(&cell))).count();
+        let beside = items.iter().filter(|i| matches!(i, Placed::Fill { rect, .. } if rect.x > cell.right())).count();
+        (cell.y, over, beside)
+    };
+    let (apart, together) = (top_and_fills(false), top_and_fills(true));
+    assert!((apart.0 - together.0 - 20.0).abs() < 0.01, "{apart:?} {together:?}");
+    for (_, over, beside) in [apart, together] {
+        assert!(over == 0 && beside > 0, "shading over the table: {over}, beside it: {beside}");
+    }
+}
+
 /// Before Word 2013 layout a floating table moved below another keeps its own left edge, also
 /// when its first cell has no left margin (docxide `displaced-anchor-*-compat12-overlap0-*`), in
 /// the body and in a table cell.
@@ -28940,4 +28974,61 @@ fn turned_text_asks_a_column_for_its_lines_height() {
     let (upright, turned) = (columns(false), columns(true));
     assert!(turned[2].0 - turned[0].0 < upright[2].0 - upright[0].0 + 0.1);
     assert!((turned[1].0 - upright[1].0) > 1.0, "the other columns give nothing up: {turned:?} {upright:?}");
+}
+
+/// Page borders stand on the pages their section asks for, around the paper or around its text.
+#[test]
+fn page_borders_stand_where_the_section_says() {
+    use wordcraft_doc::section::{PageBorderPages, PageBorderPlace};
+    crate::test_fonts();
+    let mut d = Document::from_text("one\ntwo\nthree");
+    for i in 1..3 {
+        d.para_mut(StoryRef::Body, &Path::top(i)).unwrap().props.page_break_before = Some(true);
+    }
+    let line = wordcraft_doc::props::Border { space: 10.0, ..wordcraft_doc::props::Border::single(1.0) };
+    d.last_section.page_borders = Some(wordcraft_doc::props::Borders::box_(line));
+    let mut tops = |from_text, pages| -> Vec<Option<f32>> {
+        d.last_section.page_border_place = PageBorderPlace { from_text, pages, ..Default::default() };
+        let top = |p: &Arc<Page>| p.items.iter().filter_map(|i| if let Placed::Rule { y0, .. } = i { Some(*y0) } else { None }).reduce(f32::min);
+        lay(&d).pages.iter().map(top).collect()
+    };
+    assert!(tops(false, PageBorderPages::All).iter().all(Option::is_some));
+    assert_eq!(tops(false, PageBorderPages::First).iter().map(Option::is_some).collect::<Vec<_>>(), [true, false, false]);
+    assert_eq!(tops(false, PageBorderPages::NotFirst).iter().map(Option::is_some).collect::<Vec<_>>(), [false, true, true]);
+    let (paper, text) = (tops(false, PageBorderPages::All)[0].unwrap(), tops(true, PageBorderPages::All)[0].unwrap());
+    assert!(paper < text && text < d.last_section.margin_top, "{paper} {text}");
+    // Around the text, they go around its header as well, unless the document says not to.
+    let head = vec![wordcraft_doc::para_block(wordcraft_doc::Paragraph::with_text("header", Default::default()))];
+    d.last_section.headers.default = Some(d.add_part(wordcraft_doc::PartKind::Header, head));
+    d.last_section.page_border_place = PageBorderPlace { from_text: true, ..Default::default() };
+    let top = |d: &Document| {
+        lay(d).pages[0].items.iter().filter_map(|i| if let Placed::Rule { y0, .. } = i { Some(*y0) } else { None }).reduce(f32::min).unwrap()
+    };
+    assert!(top(&d) < d.last_section.header);
+    d.settings.page_borders_below_header = true;
+    assert_eq!(top(&d), text);
+}
+
+/// A box with a shadow draws it past its right side and below it.
+#[test]
+fn a_boxs_shadow_lies_right_of_it_and_below() {
+    crate::test_fonts();
+    let mut d = Document::from_text("in a box");
+    let line = wordcraft_doc::props::Border { space: 4.0, ..wordcraft_doc::props::Border::single(1.0) };
+    let mut edges = |shadow| {
+        let borders = wordcraft_doc::props::Borders::box_(line);
+        let props = &mut d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props;
+        (props.borders, props.box_shadow) = (Some(borders), Some(shadow));
+        let l = lay(&d);
+        let rules: Vec<_> = l.pages[0]
+            .items
+            .iter()
+            .filter_map(|i| if let Placed::Rule { x0, y0, x1, y1, .. } = i { Some([*x0, *y0, *x1, *y1]) } else { None })
+            .collect();
+        let end = |f: fn(f32, f32) -> f32, k: usize| rules.iter().map(|r| r[k]).reduce(f).unwrap();
+        [end(f32::min, 0), end(f32::min, 1), end(f32::max, 2), end(f32::max, 3)]
+    };
+    let (plain, shadow) = (edges(false), edges(true));
+    assert_eq!(plain[..2], shadow[..2]);
+    assert!(shadow[2] > plain[2] && shadow[3] > plain[3], "{plain:?} {shadow:?}");
 }
