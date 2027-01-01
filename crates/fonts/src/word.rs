@@ -191,7 +191,7 @@ fn substitutes_by_name(family: &str) -> (&'static [&'static str], bool) {
         "comic sans ms" => (COMIC, true),
         "times new roman" | "times" => (TIMES, true),
         "courier new" | "courier" | "consolas" | "lucida console" | "cascadia code" | "cascadia mono" => (MONO, true),
-        "symbol" | "wingdings" | "wingdings 2" | "wingdings 3" | "segoe ui symbol" | "webdings" => (SYMBOL, true),
+        "symbol" | "wingdings" | "wingdings 2" | "wingdings 3" | "segoe ui symbol" | "webdings" | "monotype sorts" => (SYMBOL, true),
         // Serif faces with no open clone of their own: the generic serif list, as for any font.
         _ if KNOWN_SERIFS.contains(&f.as_str()) => (SERIF, false),
         _ if is_mono_name(family) => (MONO, false),
@@ -291,6 +291,8 @@ pub fn symbol_font_metrics(family: &str) -> Option<(f64, f64)> {
         "symbol" | "symbol (pcl6)" => Some((1.005, 0.216)),
         "wingdings" => Some((0.899, 0.205)),
         "segoe ui symbol" => Some((1.079, 0.251)),
+        // The box of the Adobe font it is, in its published metrics (`FontBBox`).
+        "monotype sorts" => Some((0.820, 0.143)),
         _ => None,
     })
 }

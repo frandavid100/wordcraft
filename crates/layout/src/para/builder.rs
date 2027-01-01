@@ -98,7 +98,7 @@ struct SegmentInput<'a> {
     primary_ea: Option<FaceRef>,
     run_face: Option<FaceRef>,
     ea_face: Option<FaceRef>,
-    sym: Option<SymbolRun<'a>>,
+    sym: SymbolRun<'a>,
     levels: &'a [u8],
     lbase: usize,
     use_levels: bool,
@@ -162,7 +162,7 @@ impl<'a> Builder<'a> {
 
     fn segment_keys(&self, input: SegmentInput<'_>) -> Vec<(usize, usize, SegKey)> {
         let SegmentInput { text, rc, rc_cs, primary, primary_cs, primary_ea, run_face, ea_face, sym, levels, lbase, use_levels, context } = input;
-        let show = |c: char| sym.map_or(c, |m| m.show(self.db, c));
+        let show = |c: char| sym.show(self.db, c);
         let mut seg_start = 0;
         let mut cur: Option<SegKey> = None;
         let mut segs = Vec::new();
@@ -487,7 +487,7 @@ impl<'a> Builder<'a> {
         let primary = resolved.face;
         // Symbol-font characters are laid out as their Unicode equivalents.
         let sym = SymbolRun::of(&rc.font, &resolved);
-        let show = |c: char| sym.map_or(c, |m| m.show(self.db, c));
+        let show = |c: char| sym.show(self.db, c);
         // A font isn't installed when it was substituted, or looked up as a missing roman font or
         // its font table alternate (#2702).
         let resolved_cs = rc_cs.as_ref().map(|r| {
@@ -582,7 +582,7 @@ impl<'a> Builder<'a> {
             // All Caps and Small Caps draw a letter's full capital, which can be several
             // characters (ß → SS, ﬀ → FF, ŉ → ʼN), as Word does (#1581). A symbol-font run
             // draws its codes as symbols, never as expanded capitals.
-            let expands = sym.is_none() && upper && sub.chars().any(caps_expands);
+            let expands = !sym.symbols() && upper && sub.chars().any(caps_expands);
             // Displayed text: numeral substitution is 1 char → 1 char and a capital may be
             // several; `map_starts` holds where each document char's displayed form starts and
             // `orig_of` maps it back to the char's original byte offset (+ a `sub.len()` sentinel).

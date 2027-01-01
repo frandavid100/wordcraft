@@ -5,21 +5,42 @@ use super::{Arc, CharProps, Document, FaceRef, FieldCtx, Level, NumFormat, Numer
 /// shows its characters. Those fonts are proprietary and usually missing: a substitute has other
 /// glyphs, or none, at their codes, so each character is drawn as its Unicode equivalent
 /// ([`wordcraft_doc::symbol_fonts`]) from a face that has it. The text itself is unchanged.
+///
+/// A run in any other font can hold codes of a symbol font too, left without theirs: another face
+/// has an unrelated icon there, or the code itself in a black square. They are drawn as Word draws
+/// what a font lacks, an empty box, which people take for the check box it was.
 #[derive(Clone, Copy)]
 pub(super) struct SymbolRun<'a> {
     family: &'a str,
+    /// `family` is one of Word's symbol fonts.
+    symbols: bool,
     /// The symbol font itself is installed (`face` is it).
     installed: bool,
     face: FaceRef,
 }
 
 impl<'a> SymbolRun<'a> {
-    pub(super) fn of(family: &'a str, r: &wordcraft_fonts::word::Resolved) -> Option<Self> {
-        wordcraft_doc::symbol_fonts::is_symbol_font(family).then_some(SymbolRun { family, installed: !r.substituted, face: r.face })
+    pub(super) fn of(family: &'a str, r: &wordcraft_fonts::word::Resolved) -> Self {
+        SymbolRun { family, symbols: wordcraft_doc::symbol_fonts::is_symbol_font(family), installed: !r.substituted, face: r.face }
+    }
+
+    /// The run's font is one of Word's symbol fonts.
+    pub(super) fn symbols(&self) -> bool {
+        self.symbols
     }
 
     /// The character drawn for `c`.
     pub(super) fn show(&self, db: &wordcraft_fonts::FontDb, c: char) -> char {
+        if !self.symbols {
+            return match c {
+                '\u{F020}'..='\u{F0FF}' if !self.face.covers(c) => match c {
+                    '\u{F020}' => ' ',
+                    '\u{F0B7}' => '\u{2022}',
+                    _ => '\u{25A1}',
+                },
+                c => c,
+            };
+        }
         if self.installed {
             if self.face.covers(c) {
                 return c;

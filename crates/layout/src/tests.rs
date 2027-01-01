@@ -4479,6 +4479,24 @@ fn a_pcl6_symbol_bullet_sizes_its_line_as_symbol() {
     assert_eq!(bullet_first_line(Some("Symbol (PCL6)")), bullet_first_line(Some("Symbol")));
 }
 
+/// Codes of a symbol font in a run that has lost it are empty boxes, not whatever some icon font
+/// has there; the text keeps them.
+#[test]
+fn symbol_codes_without_their_font_are_drawn_as_empty_boxes() {
+    test_fonts();
+    let end = |text: &str| {
+        let mut d = Document::from_text(text);
+        let chr = wordcraft_doc::CharProps { font: Some("Carlito".into()), ..Default::default() };
+        d.para_mut(StoryRef::Body, &Pos::body(0, 0).path).unwrap().runs[0].props = chr;
+        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
+        assert_eq!(d.plain_text(StoryRef::Body), text);
+        l.caret(&Pos::body(0, text.len())).unwrap().x
+    };
+    assert_eq!(end("\u{F071} Yes"), end("\u{25A1} Yes"));
+    assert_eq!(end("\u{F0B7} Yes"), end("\u{2022} Yes"));
+    assert_eq!(end("\u{F020}Yes"), end(" Yes"));
+}
+
 #[test]
 fn pcl6_symbol_draws_greater_equal() {
     crate::test_fonts();
