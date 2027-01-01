@@ -21857,6 +21857,37 @@ fn a_floating_object_is_drawn_over_the_shading_of_the_paragraphs_below_it() {
     }
 }
 
+/// A text box in front of the text, anchored in a table cell, is drawn over the rows and cells after
+/// it with its text, as Word draws it: their shading and pictures covered it.
+#[test]
+fn a_floating_object_of_a_cell_is_drawn_over_the_cells_after_it() {
+    use wordcraft_doc::para::{Anchor, Float, Wrap};
+    crate::test_fonts();
+    let mut d = Document::from_text("before\nafter");
+    let mut t = Table::new(3, 2, 400.0);
+    for row in &mut t.rows {
+        row.props.height = Some(40.0);
+        row.cells.iter_mut().for_each(|c| c.props.shading = Some(wordcraft_doc::Rgb(0xEE, 0xEE, 0xEE)));
+    }
+    d.insert_block(StoryRef::Body, &Path::top(1), wordcraft_doc::Block::Table(t)).unwrap();
+    let id = d.add_part(wordcraft_doc::PartKind::TextBox, vec![wordcraft_doc::para_block(Paragraph::with_text("Note", Default::default()))]);
+    let f = Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 100.0, y: 10.0, ..Default::default() };
+    let mut shape = rect_shape(200.0, 90.0, f);
+    if let InlineObject::Shape { story, .. } = &mut shape {
+        *story = Some(id);
+    }
+    let cell = Pos { story: StoryRef::Body, path: Path(vec![1, 0, 0, 0]), off: 0 };
+    d.insert_object(&cell, shape, &Default::default()).unwrap();
+    let l = lay(&d);
+    let items = &l.pages[0].items;
+    let last = |f: &dyn Fn(&Placed) -> bool| items.iter().rposition(f).unwrap();
+    let fill = last(&|i| matches!(i, Placed::Fill { .. }));
+    let shape = last(&|i| matches!(i, Placed::Shape { .. }));
+    let text = last(&|i| matches!(i, Placed::Lines { story: StoryRef::Part(_), .. }));
+    let body = last(&|i| matches!(i, Placed::Lines { story: StoryRef::Body, .. }));
+    assert!(fill.max(body) < shape && shape < text, "fill {fill}, text of the page {body}, box {shape}, its text {text}");
+}
+
 /// Gap #5 review: a paragraph left out whole draws no shading and no borders (they would be
 /// lines across the page at its zero height).
 #[test]

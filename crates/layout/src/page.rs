@@ -554,13 +554,16 @@ impl PageBuilder<'_> {
     /// their own order: Word draws them on top, and the shading, borders and lines of the
     /// paragraphs and tables after their anchor would otherwise cover them (#5534). Once all
     /// pages are laid out, so going back to a [`Snap`] still finds the items where they went.
+    /// Those of table cells go up too, over the rows below theirs and the cells beside them.
     /// Their place in reading order stays in [`Page::reading`].
     pub(crate) fn raise_front(&mut self) {
         for ((pg, ranges), behind) in self.pages.iter_mut().zip(&mut self.front).zip(&self.behind) {
-            if ranges.is_empty() {
+            let in_cells = crate::placed::front_objects_in_cells(&pg.items);
+            if ranges.is_empty() && in_cells.is_empty() {
                 continue;
             }
             let mut raised = vec![false; pg.items.len()];
+            in_cells.into_iter().for_each(|r| raised.get_mut(r).into_iter().flatten().for_each(|f| *f = true));
             for r in ranges.drain(..) {
                 let (start, end) = (r.start.saturating_add(*behind), r.end.saturating_add(*behind));
                 raised.get_mut(start..end.min(pg.items.len())).into_iter().flatten().for_each(|f| *f = true);

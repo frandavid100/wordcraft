@@ -1,4 +1,4 @@
-use super::{Arc, Border, ParaLayout, Path, Rect, Rgb, Spin, StoryRef, TextDirection, Wrap};
+use super::{Arc, Border, ParaLayout, Path, Point, Rect, Rgb, Spin, StoryRef, TextDirection, Wrap};
 
 /// Something placed on a page (page coordinates, points, y down).
 #[derive(Clone, Debug)]
@@ -269,4 +269,55 @@ pub enum HfSlot {
     First,
     /// An even page with "Different Odd & Even Pages".
     Even,
+}
+
+/// The items of each floating object of a table cell that isn't behind the text: what draws it,
+/// its area and the text of its boxes, which are placed one after the other.
+pub(crate) fn front_objects_in_cells(items: &[Placed]) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    for (i, it) in items.iter().enumerate() {
+        let Placed::Object { rect, story, path, off, text_box, wrap, group_boxes, .. } = it else { continue };
+        if path.0.len() < 2 || matches!(wrap, Wrap::Inline | Wrap::BehindText) || out.last().is_some_and(|r| r.end > i) {
+            continue;
+        }
+        let draws = |it: &Placed| match it {
+            Placed::Image { story: s, path: p, off: o, .. } | Placed::Graphic { story: s, path: p, off: o, .. } => (s, p, o) == (story, path, off),
+            Placed::Shape { object: Some(o), .. } => (&o.story, &o.path, &o.off) == (story, path, off),
+            Placed::Clip { rect: r, .. } => r == rect,
+            _ => false,
+        };
+        let start = i - items.iter().take(i).rev().take_while(|it| draws(it)).count();
+        let mut boxes: Vec<u32> = text_box.iter().copied().chain(group_boxes.iter().map(|(_, id)| *id)).collect();
+        let mut end = i + 1;
+        for (k, it) in items.iter().enumerate().skip(i + 1) {
+            let story = match it {
+                Placed::Lines { story, .. }
+                | Placed::Fill { story, .. }
+                | Placed::Image { story, .. }
+                | Placed::Graphic { story, .. }
+                | Placed::Cell { story, .. }
+                | Placed::Object { story, .. } => *story,
+                Placed::Shape { object: Some(o), .. } => o.story,
+                // Borders and clips don't say whose they are: they go with what comes after them,
+                // or with the box they are in.
+                Placed::Rule { x0, y0, x1, y1, .. } if !boxes.is_empty() => {
+                    if rect.contains(Point::new(*x0, *y0)) && rect.contains(Point::new(*x1, *y1)) && end == k {
+                        end = k + 1;
+                    }
+                    continue;
+                }
+                Placed::Clip { .. } if !boxes.is_empty() => continue,
+                _ => break,
+            };
+            if !matches!(story, StoryRef::Part(id) if boxes.contains(&id)) {
+                break;
+            }
+            if let Placed::Object { text_box, group_boxes, .. } = it {
+                boxes.extend(text_box.iter().copied().chain(group_boxes.iter().map(|(_, id)| *id)));
+            }
+            end = k + 1;
+        }
+        out.push(start..end);
+    }
+    out
 }
