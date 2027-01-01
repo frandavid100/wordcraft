@@ -2391,6 +2391,35 @@ impl Document {
         self.insert_fragment_inner(pos, frag, false, add_part)
     }
 
+    /// Only the document's text has notes: a reference pasted into a note, a header or a text box
+    /// is left out, as in Word, because saving would lose the note's text. A note's own mark goes
+    /// back into the note it was cut from.
+    fn leave_notes_out(&self, story: crate::StoryRef, blocks: &mut [Block]) {
+        let crate::StoryRef::Part(part) = story else { return };
+        let is_own = |o: &InlineObject| matches!(o, InlineObject::NoteRef { id, .. } if *id == part);
+        let mut marked = false;
+        for b in self.parts.get(&part).map(|p| p.blocks.as_slice()).unwrap_or_default() {
+            each_para(b, 0, &mut |p| marked |= p.objects.iter().any(is_own));
+        }
+        for b in blocks {
+            each_para_mut(b, 0, &mut |p| {
+                let mut out = Vec::new();
+                for ((off, _), o) in p.text.match_indices('\u{FFFC}').zip(&p.objects) {
+                    if is_own(o) && !marked {
+                        marked = true;
+                    } else if matches!(o, InlineObject::NoteRef { .. }) {
+                        out.push(off);
+                    }
+                }
+                for off in out.into_iter().rev() {
+                    if let Err(e) = p.delete(off, off + '\u{FFFC}'.len_utf8()) {
+                        log::warn!("paste: a note reference stays: {e}");
+                    }
+                }
+            });
+        }
+    }
+
     fn insert_fragment_inner<F>(&mut self, pos: &Pos, frag: &Fragment, same_doc: bool, add_part: &mut F) -> Result<Pos>
     where
         F: FnMut(&mut Self, Blocks) -> Result<u32>,
@@ -2406,6 +2435,7 @@ impl Document {
             frag.box_alloc.take().warn();
             return Ok(pos.clone());
         }
+        self.leave_notes_out(pos.story, &mut blocks);
         let Some(dest_para) = self.para_at(pos) else {
             return Err(DocError::BadPath(pos.path.to_string()));
         };

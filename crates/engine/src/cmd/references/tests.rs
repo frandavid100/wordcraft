@@ -1754,3 +1754,36 @@ fn a_break_in_a_heading_stays_out_of_its_entry_and_references() {
         assert_eq!(crate::cmd::citations::ref_targets(&s, "heading")[0].0, "x Kilns and clay", "{mark:?}");
     }
 }
+
+/// Word has notes only in the document's text. One pasted elsewhere would lose its own text on saving.
+#[test]
+fn pasting_outside_the_text_leaves_notes_out() {
+    let notes = |s: &Session, story| {
+        let p = s.doc.para(story, &wordcraft_doc::Path::top(0)).unwrap();
+        p.objects.iter().filter(|o| matches!(o, InlineObject::NoteRef { .. })).count()
+    };
+    let mut s = Session::new(wordcraft_doc::Document::new());
+    s.run("text.insert", &json!({"text": "Some text"})).unwrap();
+    s.run("references.footnote", &json!({"text": "the note"})).unwrap();
+    let StoryRef::Part(own) = s.sel.focus.story else { panic!("the caret is in the note") };
+    let header = s.doc.add_part(PartKind::Header, vec![para_block(Paragraph::with_text("There: ", CharProps::default()))]);
+    s.doc.last_section.headers.default = Some(header);
+    s.sel = Selection { anchor: Pos::body(0, 0), ..Selection::caret(s.doc.end_of(StoryRef::Body)) };
+    s.run("edit.copy", &json!({})).unwrap();
+    // The note keeps its own mark; in the text the pasted one is another note.
+    for (story, count) in [(StoryRef::Part(own), 1), (StoryRef::Part(header), 0), (StoryRef::Body, 2)] {
+        s.sel = Selection::caret(s.doc.end_of(story));
+        s.run("edit.paste", &json!({})).unwrap();
+        let p = s.doc.para(story, &wordcraft_doc::Path::top(0)).unwrap();
+        assert!(p.plain_text().ends_with("Some text"), "{story:?}: {:?}", p.text);
+        assert_eq!(notes(&s, story), count, "{story:?}");
+    }
+    // The note's own mark goes back where it was cut from, and only once.
+    let note = StoryRef::Part(own);
+    s.sel = Selection { anchor: Pos { off: 0, ..s.doc.end_of(note) }, ..Selection::caret(s.doc.end_of(note)) };
+    s.run("edit.cut", &json!({})).unwrap();
+    for _ in 0..2 {
+        s.run("edit.paste", &json!({})).unwrap();
+    }
+    assert_eq!(notes(&s, note), 1);
+}
