@@ -15,7 +15,8 @@ use wordcraft_doc::chart::{ChartAxis, ChartSeries, ChartSpec, ChartType, LegendP
 use wordcraft_doc::graphic::{Graphic, GraphicKind};
 use wordcraft_doc::para::{Float, InlineObject};
 use wordcraft_doc::props::Rgb;
-use wordcraft_docx::{PartChart, PartData, PartEdit, PartSeries, edit_part, part_chart, part_items};
+pub use wordcraft_docx::PartChart;
+use wordcraft_docx::{PartData, PartEdit, PartSeries, edit_part, part_chart, part_items};
 
 use super::objects::selected;
 use super::{delete_selection, sel_result};
@@ -307,11 +308,22 @@ pub(super) fn refit(s: &mut Session, pos: &Pos) {
 fn part_data(now: &PartChart, cats: Option<&[String]>, rows: Option<&[Option<usize>]>, series: Option<&[SeriesData]>) -> PartData {
     let old = now.categories.len();
     let from = |i: usize| rows.map_or(Some(i), |r| r.get(i).copied().flatten()).filter(|i| *i < old);
-    let mut categories: Vec<_> = cats.unwrap_or(&now.categories).iter().enumerate().map(|(i, t)| (t.clone(), from(i))).collect();
+    // A text in the file can have spaces and line breaks that a command doesn't take: they aren't
+    // a change.
+    let text = |new: &String, old: Option<&String>| old.filter(|o| wordcraft_doc::chart::clean_text(o) == *new).unwrap_or(new).clone();
+    let category = |(i, t): (usize, &String)| (text(t, from(i).and_then(|f| now.categories.get(f))), from(i));
+    let mut categories: Vec<_> = cats.unwrap_or(&now.categories).iter().enumerate().map(category).collect();
     let series: Vec<PartSeries> = match series {
         Some(s) => {
             let was = |j: usize, s: &SeriesData| s.from.unwrap_or(Some(j)).filter(|j| *j < now.series.len());
-            s.iter().enumerate().map(|(j, s)| PartSeries { name: s.name.clone(), values: s.values.clone(), from: was(j, s) }).collect()
+            s.iter()
+                .enumerate()
+                .map(|(j, s)| {
+                    let from = was(j, s);
+                    let name = text(&s.name, from.and_then(|f| now.series.get(f)).map(|(name, _)| name));
+                    PartSeries { name, values: s.values.clone(), from }
+                })
+                .collect()
         }
         None => now
             .series
