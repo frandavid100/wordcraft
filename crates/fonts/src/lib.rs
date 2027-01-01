@@ -211,6 +211,8 @@ fn shape_dir(
     for r in script::script_runs(text) {
         let Some(sub) = text.get(r.clone()) else { continue };
         let mut buf = Buffer::new();
+        // At once: each `push` past the end grows the buffer's two lists.
+        buf.reserve(sub.chars().count());
         for (i, c) in sub.char_indices() {
             buf.push(without_separator(map(c)) as u32, (r.start + i) as u32);
         }
