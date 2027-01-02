@@ -8161,6 +8161,63 @@ fn freeform_arrow_end_draws_at_the_last_point() {
 }
 
 #[test]
+fn a_freeform_casts_its_shadow_and_dashes_its_open_lines() {
+    crate::test_fonts();
+    use std::sync::Arc;
+    use wordcraft_doc::connector::ShapeExtra;
+    use wordcraft_doc::effects::{Shadow, ShapeEffects};
+    use wordcraft_doc::freeform::{FreePath, Freeform};
+    use wordcraft_doc::graphic::PathSeg;
+    use wordcraft_doc::para::{Float, ShapeKind};
+    use wordcraft_doc::props::Rgb;
+
+    let (ink, grey) = (Rgb(0, 0, 200), Rgb(90, 90, 90));
+    let draw = |closed: bool, extra: ShapeExtra| {
+        let shadow = Shadow { color: grey, transparency: 0.0, blur: 0.0, distance: 5.0, angle: 0.0, rot_with_shape: false };
+        let pts = vec![[0.0, 40.0], [30.0, 0.0], [60.0, 40.0]];
+        let shape = InlineObject::Shape {
+            kind: ShapeKind::Freeform,
+            w: 60.0,
+            h: 40.0,
+            fill: closed.then(|| wordcraft_doc::fill::Fill::solid(ink)),
+            stroke: Some(ink),
+            stroke_width: 1.0,
+            float: Float::default(),
+            story: None,
+            freeform: Some(Arc::new(Freeform {
+                w: 60.0,
+                h: 40.0,
+                paths: vec![FreePath { pts, closed, ..Default::default() }],
+                ..Default::default()
+            })),
+            effects: ShapeEffects { shadow: Some(shadow), ..Default::default() },
+            extra,
+        };
+        let mut doc = Document::from_text("Star");
+        doc.insert_object(&Pos::body(0, 0), shape, &Default::default()).unwrap();
+        // Where each draw starts, in which colour, and whether it is dashed.
+        let draws = flat(display::page_display(&doc, &lay(&doc).pages[0], &Default::default()));
+        let of = |d: &display::Draw| match d {
+            display::Draw::Path { segs, fill, stroke, dash, .. } => {
+                let Some(PathSeg::Move(x, _)) = segs.first() else { return None };
+                let fill = fill.as_ref().map(|f| if let display::Paint::Solid(c, _) = f { *c } else { panic!("{f:?}") });
+                Some((*x, fill.or(*stroke)?, !dash.is_empty()))
+            }
+            display::Draw::Ink { pts, color, .. } => Some((pts.first()?.0, *color, false)),
+            _ => None,
+        };
+        draws.iter().filter_map(of).collect::<Vec<_>>()
+    };
+    for closed in [true, false] {
+        let drawn = draw(closed, ShapeExtra::default());
+        let [(behind, first, _), (x, second, false)] = drawn[..] else { panic!("{drawn:?}") };
+        assert!(first == grey && second == ink && behind > x, "{drawn:?}");
+    }
+    let dashed = draw(false, ShapeExtra { dash: wordcraft_doc::line_dash::LineDash::Dash, ..Default::default() });
+    assert!(dashed.last().is_some_and(|&(_, color, dashed)| color == ink && dashed), "{dashed:?}");
+}
+
+#[test]
 fn an_arrowhead_is_as_long_and_wide_as_its_sizes_make_it() {
     // Word draws an arrowhead 2, 3 or 5 times the line's width long and wide (small, medium,
     // large), and a line thinner than 2 points as if it were 2 points (measured in Word's PDFs).

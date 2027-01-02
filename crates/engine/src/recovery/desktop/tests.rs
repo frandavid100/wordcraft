@@ -273,6 +273,7 @@ fn a_copy_read_back_a_piece_at_a_time_is_only_the_document_written() {
     s.document.body.insert(1, std::sync::Arc::new(wordcraft_doc::Block::Table(t)));
     s.document.add_part(wordcraft_doc::PartKind::Header, s.document.body.clone());
     s.document.add_media(vec![1, 2, 3], "png");
+    s.document.add_media(vec![4, 5, 6], "png");
     let json = serde_json::to_string(&s).unwrap();
     let reads = |s: Option<&Snapshot>| ReadThrough(s).deserialize(&mut serde_json::Deserializer::from_str(&json));
     reads(None).unwrap();
@@ -280,11 +281,15 @@ fn a_copy_read_back_a_piece_at_a_time_is_only_the_document_written() {
     let broken = json.replacen("\"cells\":[", "\"cells\":[7,", 1);
     assert_ne!(broken, json);
     assert!(ReadThrough(None).deserialize(&mut serde_json::Deserializer::from_str(&broken)).is_err(), "a cell that isn't one");
-    let changes: [(&str, fn(&mut Document)); 5] = [
+    let changes: [(&str, fn(&mut Document)); 9] = [
         ("a paragraph", |d| d.body[0] = d.body[2].clone()),
         ("one block less", |d| drop(d.body.pop())),
         ("one block more", |d| d.body.push(d.body[0].clone())),
         ("the title", |d| d.core.title.push('x')),
+        ("a picture", |d| *d.media.values_mut().last().unwrap() = Arc::new(vec![4, 5, 7])),
+        ("one picture less", |d| drop(d.media.pop_last())),
+        ("one picture more", |d| drop(d.add_media(vec![9], "png"))),
+        ("a part kept as it was, when the copy has none", |d| drop(d.passthrough.insert("a.xml".into(), Arc::new(vec![1])))),
         ("a cell", |d| {
             if let wordcraft_doc::Block::Table(t) = std::sync::Arc::make_mut(&mut d.body[1]) {
                 t.rows[2].cells[1].blocks.push(wordcraft_doc::para_block(Default::default()));

@@ -46,6 +46,14 @@ impl PageDraws {
         }
     }
 
+    /// Let go of the decoded pictures of `doc` that none of the `shown` pages draws: tens of
+    /// megabytes after going through a document with photos. They are decoded again when drawn.
+    /// For an app that has had nothing to draw for a while.
+    pub fn keep_only_pictures_of<'a>(doc: &Document, shown: impl Iterator<Item = &'a PageDraws>) {
+        let draws = shown.flat_map(|page| page.layers.iter().flat_map(|(_, draws)| draws));
+        crate::media::keep_pictures(doc, draws, doc.settings.page_picture.as_ref().map(|p| p.media.as_str()));
+    }
+
     /// What `self` draws differently from `old`. Both must come from the same document with the
     /// same options.
     pub fn changed_since(&self, old: &PageDraws) -> PageChange {

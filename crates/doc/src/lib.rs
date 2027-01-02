@@ -60,6 +60,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+pub use byte_store::PartBytes;
 pub use control::{ContentControl, ControlKind, ControlLock, ControlRange, ControlWrap, ControlsIndex};
 pub use fields::FieldRange;
 pub use numbering::{ListKind, Numbering};

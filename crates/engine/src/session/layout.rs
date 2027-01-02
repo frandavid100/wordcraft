@@ -99,7 +99,8 @@ impl Session {
     }
 
     /// Lets `copy`, a new session on a copy of this one's document, take its page numbers from
-    /// the pages this one shows while its document stays as it is, field locks aside.
+    /// the pages this one shows while its document stays as it is, field locks aside. Then it lays
+    /// out again only the paragraphs that changed.
     pub fn share_pages(&self, copy: &mut Session) {
         let revisions = copy.revision_layout_options();
         let deleted = (revisions.hide_deleted, revisions.hide_marked, revisions.deletions_in_balloons);
@@ -114,6 +115,8 @@ impl Session {
                 && *numeral == copy.view.numeral
                 && *shows == shown
         };
+        // What changes there is laid out with the paragraphs of this one.
+        copy.cache = self.cache.shared();
         copy.shared_pages =
             self.layout.iter().flatten().find(fits).map(|e| Box::new(SharedPages { doc: self.doc.clone(), pages: Arc::clone(&e.5), seen: None }));
     }
@@ -415,6 +418,21 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A copy lays out what changed in it, not the document again, and comes to the same pages.
+    #[test]
+    fn a_copy_lays_out_only_the_paragraphs_that_change() {
+        let text: Vec<String> = (0..300).map(|i| format!("Paragraph {i} with some words in it")).collect();
+        let mut s = Session::new(Document::from_text(&text.join("\n")));
+        s.layout();
+        let mut copy = Session::new(s.doc.clone());
+        s.share_pages(&mut copy);
+        copy.run("text.insert", &serde_json::json!({"text": "New words. ".repeat(60)})).unwrap();
+        let pages = copy.layout();
+        assert!(copy.cache.misses < 30, "{} paragraphs laid out", copy.cache.misses);
+        let fresh = Session::new(copy.doc.clone()).layout();
+        assert_eq!(format!("{:?}", pages.pages), format!("{:?}", fresh.pages));
+    }
 
     #[test]
     fn layout_drops_stale_revision_slot_but_keeps_same_revision_mode() {

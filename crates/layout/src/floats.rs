@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use super::boxes::text_runs_over;
 use super::ctx::Ctx;
 use super::headers::header_areas;
 use super::page::{PageBuilder, PageFrame, margin_y, page_frame};
@@ -1065,7 +1066,9 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
                 (rect, Point::new(at.col.0, origin_y))
             };
             let (mut behind, mut front) = (Vec::new(), Vec::new());
-            let layer = if float.wrap == Wrap::BehindText { &mut behind } else { &mut front };
+            // One under the text that a legacy header's or footer's text runs over is behind it too.
+            let back = float.wrap == Wrap::BehindText || (float.is_under() && path.len() == 1 && text_runs_over(ctx, story, float.wrap));
+            let layer = if back { &mut behind } else { &mut front };
             // Floating ones are drawn here; inline ones with their line.
             if floating {
                 layer.extend(float_items(obj, rect, (Spin::default(), Point::default()), story, path, c.start()));
@@ -1125,7 +1128,7 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
             });
             for shown in boxes {
                 let items = textbox::box_items(ctx, shown, depth);
-                let layer = if float.wrap == Wrap::BehindText { &mut behind } else { &mut front };
+                let layer = if back { &mut behind } else { &mut front };
                 layer.extend(items);
             }
             // Placed on the page from a header or footer cell: drawn with the header, once.

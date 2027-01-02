@@ -16,7 +16,9 @@
 //! the text as it is. Mode 11 (Word 2003's layout, measured on .doc files) behaves like 14: the
 //! single line stays at the top and the body starts at 54.0 pt (mode 12: 54.0, mode 14: 54.8), and
 //! no paragraph of the three-paragraph header moves. A 60 pt logo with Square, Tight or Through
-//! wrap leaves three short header paragraphs in place at mode 14. At mode 15 each line shifts
+//! wrap leaves three short header paragraphs in place at mode 14; so do Tight banners at mode 11, by
+//! the page counts Word saved in three .doc files (10, 3 and 3 pages; 12, 4 and 4 with the text
+//! below the banner). At mode 15 each line shifts
 //! right of the logo. Footers (which differ) and header table cells are outside this test.
 
 use super::{lay, rect_shape};
@@ -111,7 +113,7 @@ fn mode_14_square_banner_across_the_page_makes_the_header_taller() {
 }
 
 #[test]
-fn mode_14_header_text_ignores_a_narrow_logo_with_square_tight_or_through_wrap() {
+fn legacy_header_text_ignores_a_narrow_logo_with_square_tight_or_through_wrap() {
     crate::test_fonts();
     let layout = |mode, wrap| {
         let mut d = Document::from_text("Body text.");
@@ -155,7 +157,7 @@ fn mode_14_header_text_ignores_a_narrow_logo_with_square_tight_or_through_wrap()
             assert_eq!(positions.len(), control.len(), "mode {mode}, {wrap:?}: {positions:?}");
             for (&(x, y), &(plain_x, plain_y)) in positions.iter().zip(&control) {
                 assert!((y - plain_y).abs() < 0.5, "mode {mode}, {wrap:?}: line moved vertically from {plain_y} to {y}");
-                if mode == 14 || (mode < 14 && wrap == Wrap::Square) {
+                if mode < 15 {
                     assert!((x - plain_x).abs() < 0.5, "mode {mode}, {wrap:?}: line moved from {plain_x} to {x}");
                 } else {
                     assert!(x > plain_x + 59.5, "mode {mode}, {wrap:?}: line at {x} does not clear the logo");
@@ -242,4 +244,26 @@ fn mode_11_header_text_stays_beside_its_own_top_and_bottom_object_like_mode_14()
         assert!((body_top(l) - body_top(&m14)).abs() < 0.5, "body at {}, {} at mode 14", body_top(l), body_top(&m14));
     }
     assert!(header_line_top(&m15) > header_line_top(&m11) + 5.0, "mode 15 line at {}, mode 11 at {}", header_line_top(&m15), header_line_top(&m11));
+}
+
+/// A banner across the page with Tight wrap, behind the text: the text stays on it, drawn over it,
+/// and the body still goes below.
+#[test]
+fn legacy_header_text_is_drawn_over_a_banner_behind_it() {
+    crate::test_fonts();
+    let mut d = Document::from_text("Body text.");
+    d.settings.compat_mode = Some(11);
+    d.last_section.header = HEADER_TOP;
+    d.last_section.margin_top = 20.0;
+    let mut p = Paragraph::with_text("Header line", Default::default());
+    let float = Float { wrap: Wrap::Tight, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: -20.0, behind: true, ..Default::default() };
+    p.insert_object(0, rect_shape(d.last_section.text_width() + 40.0, 80.0, float), &Default::default()).unwrap();
+    let id = d.add_part(PartKind::Header, vec![para_block(p)]);
+    d.last_section.headers.default = Some(id);
+    let l = lay(&d);
+    let at = |what: fn(&Placed) -> bool| l.pages[0].header.iter().position(what);
+    let (banner, line) = (at(|i| matches!(i, Placed::Shape { .. })), at(|i| matches!(i, Placed::Lines { .. })));
+    assert!(banner.is_some() && banner < line, "banner at {banner:?}, text at {line:?}");
+    assert!(header_line_top(&l) < HEADER_TOP + 20.0, "header line at {}", header_line_top(&l));
+    assert!(body_top(&l) >= HEADER_TOP + 79.0, "body at {}", body_top(&l));
 }
