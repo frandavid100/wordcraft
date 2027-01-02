@@ -61,6 +61,22 @@ pub fn is_cluster_boundary(text: &str, off: usize) -> bool {
     !matches!((prev, next), (Some(p), Some(n)) if joins_cluster(p, n))
 }
 
+/// Whether `c` is a cluster whatever is beside it, among the characters most Latin, Greek and
+/// Cyrillic text is written with: none of them extends, joins or is joined by another (UAX #29).
+/// The carriage return, which a line feed follows in one cluster, isn't one.
+fn stands_alone(c: char) -> bool {
+    matches!(c,
+        '\0'..='\u{0C}'
+        | '\u{0E}'..='\u{02FF}'
+        | '\u{0370}'..='\u{0482}'
+        | '\u{048A}'..='\u{052F}'
+        | '\u{1E00}'..='\u{1FFE}'
+        | '\u{2010}'..='\u{2027}'
+        | '\u{2030}'..='\u{205E}'
+        | '\u{20A0}'..='\u{20C0}'
+        | '\u{FFFC}')
+}
+
 /// Byte offsets where clusters start (graphemes, joined per [`joins_cluster`]), in order; the
 /// first is 0 for non-empty text.
 pub fn cluster_starts(text: &str) -> Vec<usize> {
@@ -68,6 +84,10 @@ pub fn cluster_starts(text: &str) -> Vec<usize> {
     if text.is_ascii() {
         let b = text.as_bytes();
         return (0..b.len()).filter(|&i| !(i > 0 && b.get(i - 1) == Some(&b'\r') && b.get(i) == Some(&b'\n'))).collect();
+    }
+    // So does every other character of plain text in these alphabets.
+    if text.chars().all(stands_alone) {
+        return text.char_indices().map(|(i, _)| i).collect();
     }
     let mut out: Vec<usize> = Vec::new();
     let mut prev: Option<char> = None;
@@ -217,6 +237,21 @@ mod tests {
                 assert_eq!(cluster_starts(&t), graphemes(&t), "{t:?}");
             }
         }
+    }
+
+    /// So does the one for the other characters that stand alone, each beside every kind of them.
+    #[test]
+    fn plain_text_cluster_starts_match_the_graphemes() {
+        let graphemes = |t: &str| -> Vec<usize> { t.grapheme_indices(true).map(|(i, _)| i).collect() };
+        let alone: Vec<char> = ('\0'..='\u{FFFF}').filter(|&c| stands_alone(c)).collect();
+        assert!(!alone.iter().any(|&c| is_stacker(c) || is_dependent(c)));
+        for &c in &alone {
+            for other in ['\n', '\u{7}', ' ', 'a', '\u{A9}', '\u{AD}', 'é', 'ω', 'я', '\u{2019}', '\u{203C}', '\u{FFFC}', c] {
+                let t = format!("{other}{c}{other}{c}");
+                assert_eq!(cluster_starts(&t), graphemes(&t), "{t:?}");
+            }
+        }
+        assert_eq!(cluster_starts("é\r\né\u{301}"), [0, 2, 4]);
     }
 
     #[test]

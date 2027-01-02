@@ -4270,14 +4270,15 @@ fn change_case_follows_turkic_case_mapping() {
 /// The words body paragraph `i` has a spelling squiggle under, in order.
 fn squiggles(s: &mut Session, i: usize) -> Vec<String> {
     let path = wordcraft_doc::Path::top(i);
-    let text = s.doc.para(StoryRef::Body, &path).map(|p| p.text.clone()).unwrap_or_default();
     let l = s.layout();
+    let Some(p) = s.doc.para(StoryRef::Body, &path) else { return Vec::new() };
+    let text = &p.text;
     l.pages
         .iter()
         .flat_map(|pg| pg.items.iter())
         .filter_map(|it| match it {
-            wordcraft_layout::Placed::Lines { para, path: p, l0: 0, .. } if *p == path => {
-                Some(para.issues.iter().filter(|i| !i.2).filter_map(|i| text.get(i.0..i.1).map(str::to_string)).collect::<Vec<_>>())
+            wordcraft_layout::Placed::Lines { para, path: at, l0: 0, .. } if *at == path => {
+                Some(para.issues(p).iter().filter(|i| !i.2).filter_map(|i| text.get(i.0..i.1).map(str::to_string)).collect::<Vec<_>>())
             }
             _ => None,
         })

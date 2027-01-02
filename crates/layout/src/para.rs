@@ -87,8 +87,8 @@ pub struct ParaLayout {
     pub has_page_fields: bool,
     /// Note references (part id) in this paragraph, by cluster index.
     pub notes: Vec<(usize, u32)>,
-    /// Proofing issues: (byte start, byte end, grammar?).
-    pub issues: Vec<(usize, usize, bool)>,
+    /// What marks its spelling and grammar, when they are marked ([`ParaLayout::issues`]).
+    pub(crate) proofing: Option<Box<proof::Proofing>>,
     /// Drop cap: (clusters at the start that form it, lines it drops, the indent of those lines:
     /// the letter's width and its distance from the text, or 0 in the margin).
     pub drop_cap: Option<(usize, u8, f32)>,

@@ -6,7 +6,7 @@ use super::grid::{auto_space, snap_chars};
 use super::justify::hyphenation_points;
 use super::lines::{break_lines, break_lines_from};
 use super::model::{ClKind, Enclosed, Glyph, Label, LabelRun, ParaEnv, RubyLayout, StyleRun, undrawable_bullet};
-use super::proof::{ProofRun, is_list_item, proof_issues};
+use super::proof::{ProofRun, Proofing, is_list_item};
 use wordcraft_fonts::ShapeContext;
 
 use super::{
@@ -625,12 +625,13 @@ fn mark_break_opportunities(clusters: &mut [Cluster], bt: &BreakText, rp: &Resol
     // A note's mark never starts a line: Word keeps it with the word or punctuation before it.
     let before_mark =
         |i: usize| bt.text.split_at_checked(i).is_some_and(|(before, after)| after.starts_with(NOTE_MARK) && !before.ends_with(char::is_whitespace));
-    let opps: std::collections::HashSet<usize> =
+    let mut opps: Vec<usize> =
         break_positions(&bt.text, rp, &cs_slash).into_iter().filter(|i| !before_mark(*i)).filter_map(|i| bt.to_para(i)).collect();
+    opps.sort_unstable();
     // Inside a field's result the breaks are its own text's ([`Builder::shape_field`]).
     let inner: Vec<bool> = clusters.windows(2).map(|w| matches!(w, [a, b] if a.start() == b.start() && a.end() > a.start())).collect();
     for (c, _) in clusters.iter_mut().zip(inner.into_iter().chain([false])).filter(|(_, inner)| !inner) {
-        c.break_after = opps.contains(&c.end()) || matches!(c.kind(), ClKind::Object(_) | ClKind::Tab);
+        c.break_after = opps.binary_search(&c.end()).is_ok() || matches!(c.kind(), ClKind::Object(_) | ClKind::Tab);
     }
     glue_objects(clusters);
 }
@@ -921,7 +922,7 @@ fn layout_para_with(p: &Paragraph, env: &ParaEnv, db: &wordcraft_fonts::FontDb, 
         joined_cluster_starts,
         has_page_fields,
         notes,
-        issues: env.proofing.map(|o| proof_issues(p, &runs, &o, env.typing_word, is_list_item(doc, p))).unwrap_or_default(),
+        proofing: env.proofing.and_then(|o| Proofing::of(p, &runs, o, env.typing_word, is_list_item(doc, p))),
         drop_cap,
         hyph_after: Vec::new(),
         bidi_levels: b.levels,

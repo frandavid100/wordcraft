@@ -10,6 +10,10 @@ use unicode_script::{Script, UnicodeScript};
 /// The script of `c` for itemisation: `None` for characters that take the script of the text
 /// around them (spaces, punctuation, digits, combining marks, joiners).
 fn real_script(c: char) -> Option<Script> {
+    // Nearly all of most documents.
+    if c.is_ascii() {
+        return c.is_ascii_alphabetic().then_some(Script::Latin);
+    }
     match c.script() {
         Script::Common | Script::Inherited | Script::Unknown => None,
         // Japanese and Chinese mix these within a word: one run.

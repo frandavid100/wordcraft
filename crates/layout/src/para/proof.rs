@@ -1,4 +1,4 @@
-use super::{CharProps, Document, Paragraph, ResolvedChar};
+use super::{CharProps, Document, ParaLayout, Paragraph, ResolvedChar};
 
 /// One run's proofing: its bytes in the paragraph, its language (`w:lang`, resolved through the
 /// styles: the document default, paragraph and character styles, direct formatting) and whether
@@ -155,8 +155,58 @@ pub fn is_list_item(doc: &Document, p: &Paragraph) -> bool {
     p.props.numbering.or_else(|| doc.styles.resolve_para(&p.props).numbering).is_some_and(|n| n.num != 0)
 }
 
+/// A laid-out paragraph's spelling and grammar, checked when it is first drawn: nothing it finds
+/// moves text, and checking a long document while it is laid out keeps its first page waiting.
+/// What the check depends on besides the text is taken from the layout.
+#[derive(Clone, Debug)]
+pub(crate) struct Proofing {
+    /// The paragraph's runs, neighbours checked alike joined.
+    runs: Box<[ProofRun]>,
+    opts: crate::ProofOptions,
+    typing: Option<(usize, usize)>,
+    list_item: bool,
+    found: std::sync::OnceLock<Box<[(usize, usize, bool)]>>,
+}
+
+impl Proofing {
+    /// `None` when there is no text to check.
+    pub(super) fn of(
+        p: &Paragraph,
+        runs: &[ProofRun],
+        opts: crate::ProofOptions,
+        typing: Option<(usize, usize)>,
+        list_item: bool,
+    ) -> Option<Box<Proofing>> {
+        if p.text.trim().is_empty() {
+            return None;
+        }
+        let mut joined: Vec<ProofRun> = Vec::with_capacity(1);
+        for run in runs {
+            match joined.last_mut() {
+                Some(last) if (last.lang, last.skip, last.range.end) == (run.lang, run.skip, run.range.start) => last.range.end = run.range.end,
+                _ => joined.push(run.clone()),
+            }
+        }
+        Some(Box::new(Proofing { runs: joined.into(), opts, typing, list_item, found: std::sync::OnceLock::new() }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_checked(&self) -> bool {
+        self.found.get().is_some()
+    }
+}
+
+impl ParaLayout {
+    /// The spelling and grammar issues of `p`, the paragraph laid out here: (byte start, byte end,
+    /// grammar?). None when they aren't marked, or when `p` has changed since.
+    pub fn issues(&self, p: &Paragraph) -> &[(usize, usize, bool)] {
+        let Some(proofing) = self.proofing.as_ref().filter(|_| p.text.len() == self.text_len) else { return &[] };
+        proofing.found.get_or_init(|| proof_issues(p, &proofing.runs, &proofing.opts, proofing.typing, proofing.list_item).into())
+    }
+}
+
 /// Spelling and grammar issues as squiggles (start, end, is grammar), less spelling issues overlapping `typing`.
-pub(super) fn proof_issues(
+fn proof_issues(
     p: &Paragraph,
     runs: &[ProofRun],
     opts: &crate::ProofOptions,
